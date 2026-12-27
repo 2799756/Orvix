@@ -2808,6 +2808,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const previous=new Map(saved.value.map(s=>[s.ID,s]))
     let viewChanged=false
     for(const s of Chats){
+      // 手机和自动化也能推进会话轮次，桌面下一次发送必须使用更大的编号。
+      if (s.SendID > serial) serial = s.SendID
       const old=previous.get(s.ID)
       const before=old?.Status
       // 快速完成时可能跳过运行快照，用轮次变化补上提醒。
@@ -2842,11 +2844,22 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     saved.value = Chats
     for (const s of Chats) {
+      // HTTP 返回失败时命令仍可能已送达，迟到的快照只收回本轮自动回填的草稿。
+      const owner = drafts.value[s.ID]
+      const recovered = owner && state.channel.restoredSends.get(owner)
+      if (recovered && s.SendID >= recovered.seq) {
+        state.channel.restoredSends.delete(owner)
+        if (s.SendID === recovered.seq && s.Status !== '失败' && owner.text === recovered.text) {
+          owner.text = ''
+          owner.files = owner.files.filter(file => !recovered.files?.includes(file))
+          owner.images = owner.images.filter(image => !recovered.images?.includes(image))
+        }
+      }
       const request = submitting.get(s.ID)
       if (!request) continue
       const replied = request.steer && s.SteerID === request.id
       const accepted = request.steer ? replied && !s.SteerError : s.Follows?.some(f => f.ID === request.id) || s.SendID === request.id
-      if (accepted || replied || Notice || !busy(s)) submitting.delete(s.ID)
+      if (accepted || replied || packet.FailedFollow === request.id || !busy(s)) submitting.delete(s.ID)
       if (replied && s.SteerError) showToast(s.SteerError)
       if (request.steer && !replied && !busy(s)) showToast(request.queued ? '本轮已结束，追加未确认' : '本轮已结束，引导未确认，已保留草稿')
       if (request.queued) continue
@@ -2876,16 +2889,18 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     empty.value = empty.value.filter(s => ids.has(s.Project) && !Chats.some(c => c.ID === s.ID))
     for (const [id, request] of pending.value) {
-      if (!ProcessedSend || ProcessedSend < request.seq) continue
-      const preparing=treeStages.value.delete(id)
+      // 合并推送或重连时，全局回执可能落后于会话本身的轮次。
+      const processed = ProcessedSend >= request.seq
       const sent = Chats.find(c =>
         c.ID === id && (
           c.SendID === request.seq ||
-          (!!c.ParentID && c.Status !== '失败' && request.prompt &&
+          (processed && !!c.ParentID && c.Status !== '失败' && request.prompt &&
             (c.Messages?.length || 0) > (request.prevMsgCount ?? Infinity) &&
             c.Messages!.slice(request.prevMsgCount!).some(m => m.User && m.Body === request.prompt))
         ),
       )
+      if (!sent && !processed) continue
+      const preparing=treeStages.value.delete(id)
       if (!sent || sent.Status === '失败') {
         if(ProcessedSend===request.seq && Notice && (preparing || packet.TreeFailed===id)){
           treeFailures.value.set(id,Notice)
@@ -2900,7 +2915,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         rememberPreference?.(sent.Project,preference)
       }
       const d = drafts.value[id]
-      if (request.text && d) {
+      if (request.prompt && d) {
         d.plan = false
         d.fast = sent.Lead === 'Codex' ? undefined : false
         d.pendingSwitch = undefined
@@ -3927,6 +3942,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const profile = sw?.lead === 'Codex' && sw.profile ? sw.profile : s.Profile
     const claudeProfile = sw?.lead === 'Claude Code' && sw.claudeProfile ? sw.claudeProfile : s.ClaudeProfile
     const prevMsgCount = s.ParentID ? sessions.value.find(row => row.ID === s.ID)?.Messages?.length || 0 : undefined
+    state.channel.restoredSends.delete(d)
     pending.value.set(s.ID, { seq, text: d.text, prompt, prevMsgCount, files: [...d.files], images: [...d.images] })
     d.text = ''
     const useFast = effectiveFast.value
@@ -4808,8 +4824,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         },
       })
     } catch (err) {
-      submitting.delete(s.ID)
-      notice.value = String(err)
+      if (submitting.get(s.ID)?.id === FollowID) {
+        submitting.delete(s.ID)
+        notice.value = String(err)
+      }
     }
   }
 

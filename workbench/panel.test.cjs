@@ -696,6 +696,49 @@ test('发送首条和续聊立即显示气泡，回执替换气泡，通信失�
   assert.equal(vm.draft.text, '继续')
 })
 
+test('发送断线后迟到的成功回执只清理自动恢复的原文', async () => {
+  for(const next of ['', '下一条草稿']){
+    const {vm,window,push}=panel()
+    const chat={...vm.active,Status:'已完成',SendID:7}
+    push([chat])
+    let seq
+    window.workbenchCommand=async cmd=>{
+      if(cmd.Action==='send'){seq=cmd.SendID;throw Error('连接中断')}
+    }
+    vm.draft.text='已到达服务端'
+    vm.send(vm.active)
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(vm.draft.text,'已到达服务端')
+    if(next)vm.draft.text=next
+    push([{...chat,SendID:seq,Messages:[{User:true,Body:'已到达服务端'}]}])
+    assert.equal(vm.draft.text,next)
+    assert.equal(vm.composerAction.kind,'send')
+  }
+})
+
+test('发送回执按轮次确认，其他通知不影响追加草稿', () => {
+  const {vm,actions,push,window}=panel()
+  const running={...vm.active,Status:'进行中',SendID:8}
+  push([running])
+  vm.draft.text='补充说明'
+  const enter=()=>vm.keydown({key:'Enter',preventDefault(){}})
+  enter()
+  const first=actions.at(-1).FollowID
+  assert.ok(first)
+  const notify=FailedFollow=>window.receiveWorkspace({Chats:[running],State:{Projects:[{ID:'p'}]},Notice:'操作失败',FailedFollow})
+  notify(0)
+  assert.match(vm.followHint,/正在加入队列/)
+  notify(first)
+  assert.equal(vm.draft.text,'补充说明')
+  enter()
+  const second=actions.at(-1).FollowID
+  assert.ok(second>first)
+  notify(first)
+  push([{...running,Status:'已完成',SendID:second}])
+  assert.equal(vm.draft.text,'')
+  assert.equal(vm.composerAction.kind,'send')
+})
+
 test('发送失败保留输入，审批操作带有当前请求编号', () => {
   const {vm, actions, push} = panel()
   vm.draft.text = '请检查'

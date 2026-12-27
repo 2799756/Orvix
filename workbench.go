@@ -194,6 +194,7 @@ type workspacePacket struct {
 	Delta                       string `json:",omitempty"`
 	Limit                       int
 	ProcessedSend               int64
+	FailedFollow                int64
 	State                       workspaceState
 	Chats                       []chatSession
 	Selected                    int
@@ -1978,6 +1979,10 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					}
 					saveAfterSchedule = true
 				}
+			}
+			// 追加和引导异步确认，其他操作的通知不能解除它们的发送锁。
+			if (cmd.Action == "enqueueFollow" || cmd.Action == "steer") && packet.Notice != "" {
+				packet.FailedFollow = cmd.FollowID
 			}
 		}
 		if packet.CLIBusy != "installCLI" && packet.CLIBusy != "updateCLI" && !reviewer.writing && store.schedule(packet.State.dirs, func(q agentRequest, dir string) error {

@@ -410,6 +410,7 @@ export type Packet = {
   TreeFailed?: number
   TreeSetup?: { ID:number; Seq:number; Stage:string }
   ProcessedSend: number
+  FailedFollow?: number
   State: { LogDraft?: string; Projects: Project[]; Select: string }
   Selected: number
   Chats: Session[]

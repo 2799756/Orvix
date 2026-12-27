@@ -50,7 +50,9 @@ function createChannel(){
   const saved = ref<Session[]>([])
   const empty = ref<Session[]>([])
   const drafts = ref<Record<number, Draft>>({})
-  const pending = ref(new Map<number, { seq: number; text: string; prompt?: string; files?: Draft['files']; images?: string[]; prevMsgCount?: number }>())
+  type PendingSend = { seq: number; text: string; prompt?: string; files?: Draft['files']; images?: string[]; prevMsgCount?: number }
+  const pending = ref(new Map<number, PendingSend>())
+  const restoredSends = new WeakMap<Draft, PendingSend>()
   const cliDefaults = ref<Record<string, { Model?: string; Effort?: string; Fast?: boolean }>>({})
   const agyCatalog = ref<Packet['AgyCatalog']>()
   const agyError = ref('')
@@ -65,7 +67,7 @@ function createChannel(){
   const packet=shallowRef<Packet>()
   const submitting=shallowReactive(new Map<number,{id:number;text:string;images:string[];files:Draft['files'];steer:boolean;promoteTurn?:number;queued?:boolean}>())
   const previewAttach=shallowRef<(image:HTMLImageElement)=>Promise<void>>()
-  return {previewAttach,previewImages:ref<string[]>([]),previewIndex:ref(0),isBrowser,mockHost,packet,submitting,projects,saved,empty,drafts,pending,cliDefaults,agyCatalog,agyError,stars,limit,connectionState,darkTheme,hasFork,openers,sidebarOpen,pinned}
+  return {quoteSource:ref(0),previewAttach,previewImages:ref<string[]>([]),previewIndex:ref(0),isBrowser,mockHost,packet,submitting,projects,saved,empty,drafts,pending,restoredSends,cliDefaults,agyCatalog,agyError,stars,limit,connectionState,darkTheme,hasFork,openers,sidebarOpen,pinned}
 }
 
 // 分屏共享会话、草稿和回执，选中项、滚动位置、菜单和 DOM 引用各自独立。
@@ -112,10 +114,13 @@ function createState(channel=createChannel(),paneID=0, displayMessages?:()=>Mess
   })
 
   // 发送未被接受时恢复主会话或子线程原文，避免覆盖等待期间输入的新草稿。
-  function rejectSend(id: number) {
+  function rejectSend(id: number, disconnected = false) {
     const request = pending.value.get(id)
     const d = drafts.value[id]
-    if (request?.text && d && !d.text) d.text = request.text
+    if (request?.prompt && d && !d.text) {
+      d.text = request.text
+      if (disconnected) channel.restoredSends.set(d, request)
+    }
     pending.value.delete(id)
   }
   // 自动应用期间也锁定会话，避免向即将清理的工作树发送任务。
@@ -129,7 +134,7 @@ function createState(channel=createChannel(),paneID=0, displayMessages?:()=>Mess
       await window.workbenchCommand({ Action, ID, Request, ApprovalID, SendID, ...(paneID && Action==='send'?{KeepSelection:true}:{}), ...extra })
     } catch (err) {
       if (SendID && pending.value.get(ID)?.seq === SendID) {
-        rejectSend(ID)
+        rejectSend(ID, true)
       }
       notice.value = String((err as Error)?.message || err)
     }
