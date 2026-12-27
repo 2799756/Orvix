@@ -19,6 +19,7 @@
             <svg v-if="cat.key==='git'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle class="duotoneFill" cx="5" cy="5" r="2"/><circle class="duotoneFill" cx="5" cy="19" r="2"/><circle class="duotoneFill" cx="18" cy="5" r="2"/><path d="M5 7v10m13-10c0 9-13 2-13 10"/></svg>
             <svg v-if="cat.key==='notifications'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="duotoneFill" d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3z"/><path d="M10 20q2 2 4 0"/></svg>
             <svg v-if="cat.key==='shortcuts'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h1m4 0h1m4 0h1M7 15h10"/></svg>
+            <svg v-if="cat.key==='remote'" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="5.5" y="2.5" width="9" height="15" rx="2"/><path d="M8.8 14.8h2.4"/></svg>
             <svg v-if="cat.key==='system'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="duotoneFill" d="M12 3l8 3v6q0 6-8 10-8-4-8-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
             {{ cat.label }}
             <span class="settingsCount" v-if="settingsQuery || modifiedOnly">{{ cat.fields.size }}</span>
@@ -346,17 +347,10 @@
           </section>
         </div>
 
-        <!-- 6. 数据与系统 -->
+        <!-- include:remote_settings.html -->
+
+        <!-- 7. 数据与系统 -->
         <div class="formStack" v-if="globalTab === 'system'">
-          <section v-if="visibleSettings.has('remoteAccess')" class="settingGroupCard">
-            <div class="settingRow">
-              <div class="settingLabel">
-                <strong>手机控制</strong>
-                <small>{{ remote.enabled ? (remote.code ? '等待核对校验码 ' + remote.code : remote.paired ? '已开启并配对设备，授权最长 30 天' : '已开启，等待手机扫码配对') : '在侧边栏「手机控制」自动识别网络、勾选项目并一键扫码配对' }}</small>
-              </div>
-              <button type="button" class="ghostBtn sm" @click="openRemoteFromSettings()">前往手机控制</button>
-            </div>
-          </section>
           <section v-if="hasVisibleSettings('maxSessions','pollIntervalMs')" class="settingGroupCard">
             <div v-if="visibleSettings.has('maxSessions')" class="settingRow">
               <div class="settingLabel">

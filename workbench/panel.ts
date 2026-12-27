@@ -4,6 +4,7 @@ import { confirmOpen, showNoticeDialog } from './confirm'
 import { highlightCode } from './format'
 import { createSettings } from './settings'
 import { remoteSettings } from './remoteSettings'
+import { remoteWorkspaces } from './remoteWorkspaces'
 import { createChat } from './chat'
 import { createDesk } from './desk'
 import { createWorkflow } from './workflow'
@@ -559,17 +560,14 @@ function setup() {
   const desk = createDesk(state,api,chat,services)
   const workflow = createWorkflow(state,api,chat,settings,services)
   const automation = createAutomation(state,api,chat,settings,services)
-  const remoteControl = remoteSettings(state,api,services)
-  async function openRemoteFromSettings() {
-    await settings.requestCloseSettings()
-    if (!settings.globalSettingsOpen.value) remoteControl.openRemote()
-  }
+  const remoteControl = remoteSettings(state,api,settings)
+  const workspaces = remoteWorkspaces(state,api,services,remoteControl.account)
   chat.setPreferenceRecorder(workflow.capture)
   const hub = createAgentHub(state, chat, usage, settings, api)
   chat.setAgentHubCloser(() => { void hub.closeHub() })
   // 任意全屏弹层、模态确认框、菜单或图片灯箱打开时自动暂隐右侧原生 WebView2，避免原生子窗口穿透覆盖弹层。
   const browserObscured = computed(() =>
-    !!desk.mode || !!desk.markup.src || workflow.visible || automation.visible || remoteControl.remoteVisible.value || confirmOpen.value || chat.secretOpen.value || services.filePreviewOpen.value || settings.globalSettingsOpen.value || usage.agentHubOpen.value ||
+    !!desk.mode || !!desk.markup.src || workflow.visible || automation.visible || confirmOpen.value || chat.secretOpen.value || services.filePreviewOpen.value || settings.globalSettingsOpen.value || usage.agentHubOpen.value ||
     chat.palette.value || usage.dashboard.value || !!git.review.value || services.settingsOpen.value ||
     !!chat.controls.lightbox.value || chat.treePicker.value || !!chat.treePreview.value || services.ctxMenu.value.open ||
     services.svcPickerOpen.value || services.filterMenuOpen.value,
@@ -674,9 +672,9 @@ function setup() {
     })
   }
   const bindings = {
-    ...state, ...services, ...settings, ...remoteControl, openRemoteFromSettings, ...usage, ...git, ...controls, ...chatBindings, ...browser,
+    ...state, ...services, ...settings, ...remoteControl, ...workspaces, ...usage, ...git, ...controls, ...chatBindings, ...browser,
     mountSelectLabel, revealModalTab, toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
-    openGitFileMenu, openGitCommitMenu, ...hub, standaloneChat, workflow, automation, desk, mark:desk.markup,
+    openGitFileMenu, openGitCommitMenu, ...hub, standaloneChat, workflow, automation, desk, sessionDrag:desk, mark:desk.markup,
     quotaOverview, refreshQuotaAll, refreshQuotaAccount, runQuotaAction,
     ...createChatView(state,chat),
     groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),

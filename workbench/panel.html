@@ -138,12 +138,6 @@
           <span v-if="totalIssueCount" class="navIssueBadge" :title="totalIssueCount + ' 项异常'">{{ totalIssueCount }}</span>
           <small v-if="live.length">{{ live.length }} 运行中</small>
         </button>
-        <button class="navItem" :class="{ active: remoteVisible }" aria-label="手机控制" @click="openRemote()" title="手机远程控制、扫码配对与项目授权">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="5.5" y="2.5" width="9" height="15" rx="2"/><path d="M8.8 14.8h2.4"/></svg>
-          <span class="flex1 textLeft">手机控制</span>
-          <span v-if="remote.enabled && remote.code" class="navIssueBadge" title="等待核对手机校验码">1</span>
-          <small v-else-if="remote.enabled">{{ remote.paired ? '已连接' : '待配对' }}</small>
-        </button>
       </div>
 
       <nav class="projectTree">
@@ -162,7 +156,7 @@
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
           <span>返回会话</span>
         </button>
-        <span v-else>项目</span>
+        <span v-else>{{ remoteHosts.length ? '本机项目' : '项目' }}</span>
         <div class="rowGapSm">
           <button v-if="filter !== '已归档'" class="tinyBtn projectAdd" @click.stop="addProjects" title="添加本地项目文件夹">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4a1 1 0 0 1 1-1h4l1.5 2h5.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1zM8 7v4M6 9h4"/></svg>添加项目
@@ -194,7 +188,7 @@
       </div>
 
 
-        <div v-if="!filteredProjects.length && !visible(standaloneChat).length" class="sideEmpty">
+        <div v-if="!filteredProjects.length && !visible(standaloneChat).length && !remoteHosts.length" class="sideEmpty">
           <p v-if="filter === '已归档'">{{ query ? '没有匹配的归档会话' : '暂无归档会话' }}</p>
           <p v-else-if="!projects.length">暂无本地项目</p>
           <p v-else>无匹配的项目或会话</p>
@@ -232,6 +226,28 @@
           </div>
         </section>
         </div>
+        <div v-if="remoteHosts.length || hostsError || movingChat" class="sideSectionHead">
+          <span>{{ movingChat ? '正在迁移对话…' : '远程项目' }}</span>
+          <button class="textBtn" @click="refreshHosts" :disabled="hostsLoading">{{ hostsLoading ? '刷新中' : '刷新' }}</button>
+        </div>
+        <div v-if="hostsError" class="sideEmpty">{{ hostsError }}</div>
+        <section class="projGroup remoteHost" v-for="host in remoteHosts" :key="host.ID">
+          <button class="remoteHostName" :disabled="!host.Online" @click="openRemote(host)" :title="host.Name">
+            <span class="sessionTitle">{{ host.Name }}</span>
+            <small>{{ !host.Online ? '离线' : host.Unavailable ? '列表不可用' : host.Worker ? '执行服务器' : '电脑' }}</small>
+          </button>
+          <details v-for="p in host.Projects" :key="p.ID || p.Name" open>
+            <summary :title="p.Name">{{ p.Name }}</summary>
+            <div class="sessionList">
+              <div class="sessionItem" v-for="s in p.Chats" :key="s.ID" @contextmenu.prevent.stop="remoteMenu($event,host,s)">
+                <button class="sessionRow" @click="openRemote(host,p.ID,s.ID)" :title="s.Title">
+                  <span class="sessionTitle">{{ s.Title }}</span>
+                  <small :class="{remoteRunning:s.Status==='运行中'}">{{ s.Status }}</small>
+                </button>
+              </div>
+            </div>
+          </details>
+        </section>
       </nav>
 
       <div v-if="live.length" class="liveList">
@@ -274,7 +290,6 @@
       <!-- include:service_overview.html -->
       <!-- include:workflow.html -->
       <!-- include:automation.html -->
-      <!-- include:remote_settings.html -->
 
       <!-- 模式 B：主 Agent 对话工作台 -->
       <main v-else-if="active && draft" v-show="!expanded" class="chatMain" @click.capture="markSessionViewed(active)">

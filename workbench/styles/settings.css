@@ -316,24 +316,133 @@ details.reviewSection[open] > summary::after { transform: rotate(90deg); }
   .fileDrawer { width: var(--file-width, 220px); }
 }
 
-.remoteContent { display: flex; flex-direction: column; gap: 14px; }
+.remoteBoard.remoteContent { gap: 14px; background: transparent; }
+.remoteBoard .remoteTabs.segTabs {
+  align-self: flex-start; max-width: 100%; flex-wrap: wrap;
+}
+.remoteBoard .remoteTabs.segTabs > button {
+  height: 28px; padding: 0 12px; border: 0; border-radius: var(--radius-pill);
+  font-size: var(--fs-control); font-weight: var(--fw-medium); color: var(--muted); gap: 6px;
+}
+.remoteBoard .remoteTabs.segTabs > button:enabled:hover { background: transparent; color: var(--ink); }
+.remoteBoard .remoteTabs.segTabs > button[aria-pressed=true] { color: var(--ink); }
+.remoteTabDot {
+  width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--muted);
+}
+.remoteTabDot[data-tone="live"] { background: var(--green); }
+.remoteTabDot[data-tone="brand"] { background: var(--blue); }
+.remoteTabDot[data-tone="warn"] { background: var(--amber); }
+.remoteTabDot[data-tone="danger"] { background: var(--red); }
+
+.remoteSectionHead {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 30px;
+}
+.remoteBoard h2 {
+  margin: 0; font-family: var(--font-display); font-size: var(--fs-base);
+  font-weight: var(--fw-semibold); letter-spacing: var(--ls-heading); color: var(--ink);
+}
+.remoteModeChip {
+  flex: none; padding: 2px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45;
+  color: var(--muted); background: var(--bg-subtle); border: 1px solid var(--line);
+}
 .remoteHeaderActions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.remoteBoard .planAlert { margin-bottom: 0; }
+.remoteNotice {
+  margin: 0; padding: 9px 13px; border-radius: var(--radius-sm);
+  background: var(--notice-bg); border: 1px solid var(--notice-border);
+  color: var(--notice-fg); font-size: var(--fs-control); line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .remoteBoard .planSecondary.remoteDangerBtn { color: var(--red); border-color: color-mix(in srgb, var(--red) 30%, var(--line-strong)); }
 .remoteBoard .planSecondary.remoteDangerBtn:enabled:hover { background: var(--red-soft); color: var(--red); border-color: color-mix(in srgb, var(--red) 46%, transparent); }
 
+.remoteAccess small, .remoteAccess strong { overflow-wrap: anywhere; }
 .remoteAccess .settingRow { flex-wrap: wrap; gap: 8px 12px; }
-.remoteAccess .settingLabel { min-width: 0; flex: 1 1 200px; }
-.remoteAccess input[type=url], .remoteInvite { flex: 1 1 240px; min-width: 0; }
+.remoteAccess .settingLabel { min-width: 0; }
+.remoteAccess :is(.settingRow, .remotePairedRow) > .settingLabel { flex: 1 1 200px; }
+.remoteAccess .settingRow > input[type=url], .remoteInvite { flex: 1 1 240px; min-width: 0; }
 .remoteInvite { display: grid; gap: 10px; justify-items: start; grid-template-columns: minmax(0, 1fr); }
-.remoteInvite input { width: 100%; min-width: 0; }
 .remoteInlineActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.remoteOriginCard {
+  width: 100%; min-width: 0; padding: 7px 11px; border-radius: var(--radius-sm);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+}
+.remoteOriginText {
+  display: block; font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.5;
+  color: var(--ink-2); overflow-wrap: anywhere; user-select: text;
+}
+
+.remoteCallout {
+  display: grid; gap: 4px; padding: 11px 13px; border-radius: var(--radius-sm);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+}
+.remoteCallout strong { font-size: var(--fs-label); font-weight: var(--fw-semibold); color: var(--ink); }
+.remoteCallout p { margin: 0; font-size: var(--fs-sm); line-height: 1.55; color: var(--ink-2); overflow-wrap: anywhere; }
+.remoteCallout[data-tone="brand"] {
+  background: var(--notice-bg); border-color: var(--notice-border);
+}
+.remoteCallout[data-tone="brand"] strong { color: var(--notice-fg); }
+.remoteCallout[data-tone="warn"] {
+  background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 26%, transparent);
+}
+.remoteCallout[data-tone="warn"] strong { color: var(--amber); }
+.remoteCallout[data-tone="danger"] {
+  background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 28%, transparent);
+}
+.remoteCallout[data-tone="danger"] strong { color: var(--red); }
+
+.remoteCardFoot {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding-top: 10px; border-top: 1px solid var(--line);
+}
+
+.remoteMetaGrid {
+  margin: 0; display: grid; border-radius: var(--radius-sm);
+  background: var(--bg-subtle); border: 1px solid var(--line); overflow: hidden;
+}
+.remoteMetaRow {
+  display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 10px;
+  padding: 9px 12px;
+}
+.remoteMetaRow + .remoteMetaRow { border-top: 1px solid var(--line); }
+.remoteMetaRow dt { font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--muted); white-space: nowrap; }
+.remoteMetaRow dd { margin: 0; min-width: 0; font-size: var(--fs-control); color: var(--ink); overflow-wrap: anywhere; }
+.remoteMetaUrl { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.remoteMetaUrl .remoteOriginText { flex: 1; min-width: 0; }
+.remoteBoard .remoteCopyMini {
+  height: 24px; padding: 0 8px; font-size: var(--fs-xs); font-weight: var(--fw-medium);
+  color: var(--blue); border-radius: var(--radius-pill); flex: none;
+}
+.remoteBoard .remoteCopyMini:enabled:hover { background: var(--blue-soft); color: var(--blue); }
+
+.remoteAccount { display: grid; gap: 11px; min-width: 0; }
+.remoteFormBody { display: grid; gap: 10px; min-width: 0; }
+.remoteFormSection {
+  display: grid; gap: 8px; min-width: 0;
+  padding-top: 10px; border-top: 1px solid var(--line);
+}
+.remoteFormSection:first-child { padding-top: 0; border-top: 0; }
+.remoteField { display: grid; gap: 4px; min-width: 0; }
+.remoteFieldLabel { font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--ink-2); }
+.remoteAccount .textField { min-width: 0; width: 100%; }
+.remoteAccount .textField.monoText { font-size: var(--fs-control); }
+.remoteFields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 12px; }
+.remoteSshFields { display: grid; grid-template-columns: minmax(0, 1fr) 104px; gap: 12px; }
+.remoteSshFields .settingNum { width: 100%; text-align: left; }
+.remoteHostField { max-width: 340px; width: 100%; }
+.remoteModeRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.remoteModeRow select { width: min(220px, 100%); flex: 0 1 220px; }
+.remoteHint { display: block; font-size: var(--fs-xs); line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
 
 .remoteQrBox { display: flex; align-items: flex-start; gap: 18px; flex-wrap: wrap; }
 .remoteQrFrame {
   flex: none; padding: 6px; border-radius: 12px; background: #ffffff;
   border: 1px solid var(--line-strong); box-shadow: var(--shadow-sm); line-height: 0;
 }
-.remoteQrFrame img { display: block; width: 172px; height: 172px; image-rendering: pixelated; }
+.remoteQrFrame img { display: block; width: 164px; height: 164px; image-rendering: pixelated; }
 
 .remoteVerifyBox {
   display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
@@ -351,83 +460,20 @@ details.reviewSection[open] > summary::after { transform: rotate(90deg); }
 }
 
 .remotePairedRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.remoteRouteCtrl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1 1 240px; justify-content: flex-end; min-width: 0; }
+.remoteAccess label[for=remoteRoute] { flex-basis: 86px; }
+.remoteAccess #remoteRoute { width: min(100%, 250px); flex: 1 1 180px; min-width: 0; }
 
-.remoteFingerprintBox {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 11px 13px; border-radius: var(--radius-md);
-  background: var(--bg-subtle); border: 1px solid var(--line);
-}
-.remoteFingerprintValue {
-  display: block; max-width: 100%; margin-top: 2px;
-  font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.5;
-  color: var(--ink); word-break: break-all; overflow-wrap: anywhere; user-select: text;
-  background: transparent !important; border: 0 !important; padding: 0 !important;
+@container settingsDialog (max-width: 590px) {
+  .remoteQrFrame img { width: 148px; height: 148px; }
+  .remoteMetaRow { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .remoteSshFields { grid-template-columns: minmax(0, 1fr) 92px; }
+  .remoteModeRow select { flex: 1 1 180px; }
+  .remoteRouteCtrl { justify-content: flex-start; }
+  .remoteHostField { max-width: none; }
 }
 
-.remoteActiveRoute {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 10px 12px; border-radius: var(--radius-md);
-  background: var(--bg-subtle); border: 1px solid var(--line);
-}
-.remoteBoard .remoteRoutes {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 9px;
-}
-.remoteRouteCard {
-  display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px;
-  border-radius: var(--radius-md); border: 1px solid var(--line-strong);
-  background: var(--bg-subtle); cursor: pointer; min-width: 0;
-  transition: border-color .14s ease, background-color .14s ease, box-shadow .14s ease;
-}
-.remoteRouteCard:hover { border-color: var(--line-bright); background: var(--surface-hover); }
-.remoteRouteCard.selected {
-  background: var(--selected);
-  border-color: color-mix(in srgb, var(--blue) 42%, var(--line-strong));
-  box-shadow: var(--shadow-sm);
-}
-.remoteRouteCard input[type="radio"] { margin-top: 3px; flex: none; accent-color: var(--blue); }
-.remoteRouteMain { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
-.remoteRouteTop { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
-.remoteRouteTop strong { font-size: var(--fs-control); font-weight: var(--fw-medium); color: var(--ink); overflow-wrap: anywhere; }
-.remoteRouteOrigin {
-  font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-2);
-  overflow-wrap: anywhere; word-break: break-all;
-}
-.remoteRouteEmpty { margin: 0; font-size: var(--fs-xs); color: var(--muted); }
-
-.remoteBoard .remoteProjectList {
-  display: flex; flex-direction: column; gap: 6px;
-}
-.remoteProjectRow {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-  padding: 8px 11px; border-radius: var(--radius-sm);
-  border: 1px solid var(--line); background: var(--bg-subtle);
-}
-.remoteProjectRow.checked { background: var(--surface); border-color: var(--line-strong); }
-.remoteProjectRow.primary { border-color: color-mix(in srgb, var(--blue) 36%, var(--line-strong)); }
-.remoteProjectCheck {
-  display: flex; align-items: center; gap: 8px; flex: 1 1 160px; min-width: 0; cursor: pointer;
-}
-.remoteProjectCheck input { flex: none; accent-color: var(--blue); }
-.remoteProjectName { font-size: var(--fs-control); font-weight: var(--fw-medium); color: var(--ink); overflow-wrap: anywhere; }
-.remoteBoard .remotePrimaryBtn { height: 24px; padding: 0 8px; font-size: var(--fs-xs); color: var(--blue); }
-.remoteEmptyInline { margin: 0; padding: 18px 14px; }
-
-.remoteBoard .remoteGrants,
-.remoteGrants { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 0; border: 0; padding: 0; min-width: 0; }
-.remoteGrants label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-body); overflow-wrap: anywhere; cursor: pointer; }
-.remoteGrants input { flex: none; accent-color: var(--blue); }
-.remoteRoutes:disabled .remoteRouteCard,
-.remoteProjectList:disabled .remoteProjectRow { opacity: .76; cursor: default; }
-.remoteRoutes:disabled .remoteRouteCard:hover { background: var(--bg-subtle); border-color: var(--line-strong); }
-.remoteRoutes:disabled .remoteRouteCard.selected:hover { background: var(--selected); border-color: color-mix(in srgb, var(--blue) 42%, var(--line-strong)); }
-
-@container workspaceStage (max-width: 590px) {
-  .remoteHeaderActions { width: 100%; margin-left: 0; }
-  .remoteActiveRoute {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 10px 12px; border-radius: var(--radius-md);
-  background: var(--bg-subtle); border: 1px solid var(--line);
-}
-.remoteBoard .remoteRoutes { grid-template-columns: minmax(0, 1fr); }
-  .remoteQrFrame img { width: 156px; height: 156px; }
-}
+.remoteOptions { font-size: var(--fs-control); color: var(--ink-body); }
+.remoteOptions summary { cursor: pointer; }
+.remoteBoard .remoteOptions label { display:flex; align-items:center; gap:6px; margin-top:9px; }
+.remoteOptions small { display:block; margin-top:5px; color:var(--muted); line-height:1.55; }

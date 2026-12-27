@@ -179,6 +179,7 @@ test('需求管理已合并记录不依赖原会话是否存在',async()=>{
 test('自动化任务旧刷新晚到不覆盖新保存，编辑期间保持可输入',async()=>{
   let resolveRead
   const {vm,sandbox}=panel(async(url,opts)=>{
+    if(url!=='/api/automations')return {ok:true,text:async()=>'{}'}
     const tasks=opts.body ? [{...JSON.parse(opts.body).Task,ID:2}] : await new Promise(resolve=>{resolveRead=resolve})
     return {ok:true,text:async()=>JSON.stringify(tasks)}
   })
@@ -2414,7 +2415,7 @@ test('全局设置独立预览外观，取消恢复系统主题并清除字体�
   const {vm,sandbox}=panel(()=>assert.fail('模拟宿主不应访问网络'))
   const css=new Map(),dataset={}
   sandbox.document={documentElement:{dataset,style:{setProperty:(k,v)=>css.set(k,v),removeProperty:k=>css.delete(k)}}}
-  assert.equal(vm.settingsCategories.length,6)
+  assert.equal(vm.settingsCategories.length, 7)
   assert.equal(Object.keys(vm.globalSettings).length,12)
   vm.openGlobalSettings('appearance')
   assert.equal(vm.globalTab,'general')
@@ -2961,7 +2962,7 @@ test('设置按关键词定位分类，切换时保留草稿并标记改动', as
   vm.settingsQuery = '不存在的分类'
   assert.match(await renderPanel(vm), /没有匹配的设置分类/)
   vm.settingsQuery = ''
-  assert.equal(vm.settingsCategories.length, 6)
+  assert.equal(vm.settingsCategories.length, 7)
   assert.ok(vm.changedTabs.has('general'))
   assert.equal(vm.globalDraft.general.startView, 'services')
   vm.globalDraft.general.startView = 'chat'
@@ -10535,7 +10536,7 @@ test('宿主提示通过统一玻璃弹框排队展示并支持快捷跳转设�
   assert.match(chatTS, /addEventListener\('host-notice'/)
 })
 
-test('手机控制支持侧边栏进入、自动识别网络、多项目勾选、一键开启二维码与重启恢复', async () => {
+test('手机控制支持从设置的远程控制进入、自动识别网络、默认全部项目和权限、一键开启二维码与重启恢复', async () => {
   const requests = []
   let remoteState = {
     enabled: false, paired: false, mode: 'lan', origin: '', port: 17836,
@@ -10566,7 +10567,7 @@ test('手机控制支持侧边栏进入、自动识别网络、多项目勾选�
       remoteState = {
         enabled: true, paired: false, mode: body.mode, origin: body.origin, port: body.port,
         project: body.project, projects: body.projects, remember: body.remember,
-        fingerprint: body.mode === 'lan' ? 'AA:BB:CC:DD:EE:FF' : '',
+        fingerprint: body.mode === 'lan' ? 'AB'.repeat(32) : '',
         grants: body.grants, code: '', invite: 'start-invite-token',
       }
       return { ok: true, status: 200, text: async () => JSON.stringify(remoteState) }
@@ -10584,57 +10585,35 @@ test('手机控制支持侧边栏进入、自动识别网络、多项目勾选�
   })
   const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)) }
 
-  vm.openRemote()
+  vm.openGlobalSettings('remote')
   await flush()
-  assert.equal(vm.workspaceView, 'remote')
+  assert.equal(vm.workspaceView, 'chat')
   assert.equal(vm.remoteVisible, true)
-  // 自动识别路线并默认勾选首选项目及对应服务列表。
-  assert.equal(vm.remoteRoutes.length, 2)
-  assert.equal(vm.remote.mode, 'tailscale')
-  assert.equal(vm.remote.origin, 'https://pc.tail.ts.net')
-  assert.deepEqual([...vm.remote.projects], ['p1'])
-  assert.equal(vm.remote.project, 'p1')
-  assert.equal(vm.remoteServices[0]?.id, 'web')
-
-  // 勾选多项目并切换首选项目后，服务列表仅跟随首选项目刷新且首选始终在 projects 内。
-  vm.toggleRemoteProject('p2')
-  assert.deepEqual([...vm.remote.projects], ['p1', 'p2'])
-  vm.remote.grants.services = ['web']
-  vm.setPrimaryRemoteProject('p2')
-  await flush()
-  assert.equal(vm.remote.project, 'p2')
-  assert.deepEqual([...vm.remote.projects], ['p2', 'p1'])
-  assert.deepEqual([...vm.remote.grants.services], [])
-  assert.equal(vm.remoteServices[0]?.id, 'api')
-
-  // 切换到局域网路线、开启执行审批与记住设备，一键开启直接返回邀请二维码和指纹。
-  vm.selectRemoteRoute(vm.remoteRoutes[1])
-  vm.remote.grants.execute = true
-  vm.remote.grants.approve = true
-  vm.remote.remember = true
+  assert.equal(vm.remoteRoutes.length, 1)
+  assert.equal(vm.remote.mode, 'lan')
+  assert.equal(vm.canStartRemote, true)
+  assert.doesNotMatch(await renderPanel(vm), /授权项目|设备权限|设为首选/)
   await vm.remoteAction('start')
   const startReq = requests.find(r => r.action === 'start')
   assert.equal(startReq.mode, 'lan')
   assert.equal(startReq.origin, 'https://192.168.1.10:17836')
-  assert.equal(startReq.project, 'p2')
-  assert.deepEqual(startReq.projects, ['p2', 'p1'])
+  assert.equal(startReq.project, 'p1')
+  assert.deepEqual(startReq.projects, ['p1', 'p2'])
   assert.equal(startReq.remember, true)
-  assert.equal(startReq.grants.approve, true)
-  assert.equal(vm.remoteLink, 'https://192.168.1.10:17836/#invite=start-invite-token')
+  assert.equal(startReq.grants.fullAccess, true)
+  assert.ok(!requests.some(r => r.action === 'services'))
+  assert.equal(vm.remoteLink, 'https://192.168.1.10:17836/#invite=start-invite-token&sha256=' + 'AB'.repeat(32))
   assert.ok(vm.remoteQR.startsWith('data:image/'))
-  assert.equal(vm.remote.fingerprint, 'AA:BB:CC:DD:EE:FF')
-
   const html = await renderPanel(vm)
   assert.match(html, /手机控制/)
-  assert.match(html, /AA:BB:CC:DD:EE:FF/)
-  assert.match(html, /授权最长 30 天/)
+  assert.doesNotMatch(html, /指纹|AA:BB:CC:DD:EE:FF/)
 
   // 离开再返回页面时保留 2 分钟内有效的二维码，不丢失状态。
-  vm.workspaceView = 'chat'
+  vm.closeGlobalSettings()
   await flush()
-  vm.openRemote()
+  vm.openGlobalSettings('remote')
   await flush()
-  assert.equal(vm.remoteLink, 'https://192.168.1.10:17836/#invite=start-invite-token')
+  assert.equal(vm.remoteLink, 'https://192.168.1.10:17836/#invite=start-invite-token&sha256=' + 'AB'.repeat(32))
 
   // 关闭服务后重新发现，手动地址模式不被发现覆盖。
   await vm.remoteAction('stop')
@@ -10647,11 +10626,11 @@ test('手机控制支持侧边栏进入、自动识别网络、多项目勾选�
   assert.equal(vm.remote.mode, 'manual')
   assert.equal(vm.remote.origin, 'https://custom.example.com')
 
-  // 从全局设置跳转手机控制。
-  vm.workspaceView = 'chat'
-  vm.openGlobalSettings('system')
-  assert.match(await renderPanel(vm), /前往手机控制/)
-  await vm.openRemoteFromSettings()
-  assert.equal(vm.globalSettingsOpen, false)
-  assert.equal(vm.workspaceView, 'remote')
+  vm.globalTab = 'system'
+  assert.equal(vm.remoteVisible, false)
+  vm.settingsQuery = '手机控制'
+  await flush()
+  assert.equal(vm.globalTab, 'remote')
+  assert.equal(vm.remoteVisible, true)
+  assert.equal(vm.globalSettingsOpen, true)
 })

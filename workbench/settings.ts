@@ -24,7 +24,7 @@ export function defaultGlobalSettings(): GlobalSettings {
   }
 }
 
-type TabKey = 'general' | 'agent' | 'git' | 'notifications' | 'shortcuts' | 'system'
+type TabKey = 'general' | 'agent' | 'git' | 'notifications' | 'shortcuts' | 'remote' | 'system'
 type FieldSpec = {
   id: string
   section?: keyof GlobalSettings
@@ -43,6 +43,7 @@ const tabAliases: Record<string, TabKey> = {
   git: 'git', terminal: 'git',
   notifications: 'notifications', usage: 'notifications',
   shortcuts: 'shortcuts',
+  remote: 'remote',
   system: 'system', privacy: 'system', advanced: 'system',
 }
 
@@ -104,9 +105,14 @@ const settingsTabSpecs: TabSpec[] = [
     ],
   },
   {
+    key: 'remote', label: '远程控制',
+    fields: [
+      { id:'remoteAccess', keywords:'手机 手机控制 远程访问 配对 授权 邀请 HTTPS Tailscale 局域网 私网 账号 服务器 部署 SSH 我的设备' },
+    ],
+  },
+  {
     key: 'system', label: '数据与系统',
     fields: [
-      { id:'remoteAccess', keywords:'手机 手机控制 远程访问 配对 授权 邀请 HTTPS Tailscale 局域网' },
       { id:'maxSessions', section:'privacy', keywords:'活跃会话上限 数量 归档 隐私' },
       { id:'pollIntervalMs', section:'advanced', keywords:'前台采样间隔 性能 轮询 ms' },
       { id:'openDataDir', keywords:'配置数据目录 本地配置 文件夹 打开目录' },

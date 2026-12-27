@@ -1,284 +1,375 @@
-<main v-else-if="remoteVisible" class="planBoard remoteBoard" aria-label="手机控制">
-  <header class="mainTop planHeader">
-    <button v-if="!sidebarOpen" class="iconBtn sm" @click.stop="sidebarOpen=true" title="展开侧边栏" aria-label="展开侧栏">
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
-    </button>
-    <button class="planBack" @click="workspaceView='chat'" title="切换到对话工作台">
-      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 3.5-4.5 4.5 4.5 4.5"/></svg>
-      返回对话
-    </button>
-    <h2>手机控制</h2>
-    <span class="planStatus" :data-tone="remote.enabled ? (remote.code ? 'warn' : remote.paired ? 'live' : 'brand') : 'muted'">
-      {{ remote.enabled ? (remote.code ? '待核对校验码' : remote.paired ? '已连接' : '等待配对') : '未开启' }}
-    </span>
-    <div class="remoteHeaderActions">
-      <button v-if="!remote.enabled" type="button" class="planPrimary" :disabled="!canStartRemote || remoteBusy" @click="remoteAction('start')">开启并生成二维码</button>
-      <template v-else>
-        <button type="button" class="planSecondary" :disabled="remoteBusy" @click="remoteAction('status')">刷新状态</button>
-        <button type="button" class="planSecondary remoteDangerBtn" :disabled="remoteBusy" @click="remoteAction('stop')">关闭远程访问</button>
-      </template>
-    </div>
-  </header>
+<section v-if="remoteVisible" class="planBoard remoteBoard remoteContent" aria-label="手机控制">
+  <div class="remoteTabs segTabs" role="group" aria-label="连接方式">
+    <button type="button" :aria-pressed="remoteTab === 'scan'" @click="remoteTab='scan'"><span v-if="scanTabDot" class="remoteTabDot" :data-tone="scanTabDot" aria-hidden="true"></span>手机直连</button>
+    <button type="button" :aria-pressed="remoteTab === 'account' || remoteTab === 'install'" @click="remoteTab='account'"><span v-if="accountTabDot" class="remoteTabDot" :data-tone="accountTabDot" aria-hidden="true"></span>个人服务器</button>
+    <button type="button" :aria-pressed="remoteTab === 'tail'" @click="remoteTab='tail'"><span v-if="tailTabDot" class="remoteTabDot" :data-tone="tailTabDot" aria-hidden="true"></span>Tailscale 私网</button>
+  </div>
 
-  <div class="planBody">
-    <div class="planContent remoteContent">
-      <p v-if="remoteError" class="planAlert" role="alert">{{ remoteError }}</p>
+  <!-- Tailscale 私网 -->
+  <template v-if="remoteTab === 'tail'">
+    <header class="remoteSectionHead">
+      <h2>Tailscale 私网</h2>
+      <span class="planStatus" :data-tone="tailTone">{{ tailBadge }}</span>
+      <span v-if="tail.enabled" class="remoteModeChip">内置节点</span>
+      <div v-if="tail.enabled" class="remoteHeaderActions">
+        <button type="button" class="planSecondary remoteDangerBtn" :disabled="tailBusy" @click="tailAction('tailStop')">关闭私网</button>
+      </div>
+    </header>
 
-      <!-- 运行状态 / 校验码核对 / 一键二维码 -->
-      <section v-if="remote.enabled" class="settingGroupCard remoteAccess remoteLiveCard" aria-label="连接与配对状态">
-        <div v-if="remote.code" class="remoteVerifyBox">
-          <div class="remoteVerifyMeta">
-            <span class="planStatus" data-tone="warn">新设备请求配对</span>
-            <strong>请核对手机校验码</strong>
-            <small>{{ remote.paired ? '确认后原窗口将退出。' : '' }}授权最长 30 天{{ remote.remember ? '，重启后自动恢复' : '，仅本次运行有效' }}。</small>
-          </div>
-          <code class="remoteVerifyCode" aria-label="6 位校验码">{{ remote.code }}</code>
-          <div class="remoteInlineActions" :inert="remoteBusy">
-            <button type="button" class="planPrimary" @click="remoteAction('approve')">核对一致，授权</button>
-            <button type="button" class="planSecondary" @click="remoteAction('cancel')">取消配对</button>
-          </div>
-        </div>
+    <p v-if="tailError" class="planAlert" role="alert">{{ tailError }}</p>
 
-        <div v-else-if="remote.pin && !remoteLink" class="remoteVerifyBox">
-          <div class="remoteVerifyMeta">
-            <strong>主屏幕配对码</strong>
-            <small>从手机桌面打开 Orvix，输入这 8 位数字。2 分钟内有效，确认前原窗口仍可使用。</small>
-          </div>
-          <code class="remoteVerifyCode">{{ remote.pin }}</code>
-          <div class="remoteInlineActions" :inert="remoteBusy">
-            <button type="button" class="planSecondary" @click="remoteAction(remote.paired ? 'transfer' : 'invite')">重新生成</button>
-            <button type="button" class="planGhost" @click="remoteAction('cancel')">取消配对</button>
-          </div>
-        </div>
-        <div v-else-if="remote.paired" class="remotePairedRow">
-          <div class="settingLabel">
-            <strong>已配对一台手机设备</strong>
-            <small>{{ remoteModeLabel(remote.mode) }} · {{ remote.origin }}（端口 {{ remote.port }}）· 授权最长 30 天{{ remote.remember ? ' · 重启后自动恢复' : ' · 仅本次运行有效' }}</small>
-            <small v-if="authorizedRemoteProjectNames.length">授权项目：{{ authorizedRemoteProjectNames.join('、') }}（首选：{{ preferredRemoteProjectName || authorizedRemoteProjectNames[0] }}）</small>
-          </div>
-          <div class="remoteInlineActions" :inert="remoteBusy">
-            <button type="button" class="planPrimary" @click="remoteAction('transfer')">主屏幕配对</button>
-            <button type="button" class="planSecondary remoteDangerBtn" @click="remoteAction('revoke')">撤销授权</button>
-          </div>
-        </div>
-
-        <template v-else>
-          <div v-if="remoteLink" class="remoteQrBox">
-            <div v-if="remoteQR" class="remoteQrFrame">
-              <img :src="remoteQR" width="172" height="172" alt="手机扫码配对">
-            </div>
-            <div class="remoteInvite">
-              <div class="settingLabel">
-                <strong>扫码配对</strong>
-                <small>{{ remoteModeLabel(remote.mode) }} · {{ remote.origin }} · 授权最长 30 天{{ remote.remember ? '，重启自动恢复' : '' }}</small>
-              </div>
-              <div v-if="remote.pin" class="remoteInlineActions"><span>主屏幕配对码</span><code class="remoteVerifyCode">{{ remote.pin }}</code></div>
-              <input class="textField" aria-label="一次性邀请链接" readonly :value="remoteLink" @focus="$event.target.select()">
-              <div class="remoteInlineActions" :inert="remoteBusy">
-                <button type="button" class="planSecondary" @click="copyRemoteLink()">复制链接 · 2 分钟有效</button>
-                <button type="button" class="planSecondary" @click="remoteAction('invite')">重新生成邀请</button>
-                <button type="button" class="planGhost" @click="remoteAction('cancel')">取消配对</button>
-              </div>
-            </div>
-          </div>
-          <div v-else class="settingRow">
+    <section class="settingGroupCard remoteAccess remoteTailCard" aria-label="Tailscale 私网状态">
+      <template v-if="tail.enabled && tail.origin && !tail.failed">
+        <div class="remoteQrBox">
+          <div class="remoteQrFrame"><img :src="remoteQR" width="164" height="164" alt="Tailscale 私网地址"></div>
+          <div class="remoteInvite">
             <div class="settingLabel">
-              <strong>等待设备配对</strong>
-              <small>{{ remoteModeLabel(remote.mode) }} · {{ remote.origin }} · 邀请已过期或尚未生成</small>
+              <strong>手机扫码访问</strong>
+              <small>在手机上登录同一 Tailscale 账号后扫码，即可访问本机与私网内其他设备。</small>
+            </div>
+            <div class="remoteOriginCard">
+              <code class="remoteOriginText">{{ tail.origin }}</code>
+            </div>
+            <div class="remoteInlineActions" :inert="tailBusy">
+              <button type="button" class="planPrimary" @click="tailAction('tailOpen')">我的设备</button>
+              <button type="button" class="planSecondary" @click="copyTailLink()">复制地址</button>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <template v-else-if="tail.failed">
+        <div class="remoteCallout" data-tone="danger" role="status">
+          <strong>私网连接未就绪</strong>
+          <p>{{ tail.status || 'Tailscale 私网启动失败，请检查配置后重试。' }}</p>
+        </div>
+        <div class="remoteCardFoot" :inert="tailBusy">
+          <button type="button" class="planPrimary" :disabled="!projects.length" @click="tailAction('tailStart')">重试</button>
+          <button v-if="tail.status.includes('MagicDNS') || tail.status.includes('HTTPS 证书')" type="button" class="planSecondary" @click="tailAction('tailDNS')">DNS 与证书设置</button>
+        </div>
+      </template>
+
+      <template v-else-if="tail.enabled">
+        <div class="remoteCallout" :data-tone="tail.login ? 'warn' : 'brand'" role="status">
+          <strong>{{ tail.login ? '等待浏览器授权登录' : '正在接入 Tailscale 私网' }}</strong>
+          <p>{{ tail.login ? '请在浏览器中登录你的个人 Tailscale 账号，授权完成后会自动上线。' : (tail.status || '正在连接…') }}</p>
+        </div>
+        <div v-if="tail.login" class="remoteCardFoot" :inert="tailBusy">
+          <button type="button" class="planPrimary" @click="tailAction('tailLogin')">登录 Tailscale</button>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="settingRow">
+          <div class="settingLabel">
+            <strong>个人私网访问</strong>
+            <small>{{ projects.length ? '开启后，同一 Tailscale 个人账号下的设备可操作本机所有项目和独立对话。首次使用需在浏览器中授权 Orvix 内置节点。' : '请先在侧边栏添加项目后再开启私网。' }}</small>
+          </div>
+          <button type="button" class="planPrimary" :disabled="tailBusy || !projects.length" @click="tailAction('tailStart')">开启私网</button>
+        </div>
+      </template>
+    </section>
+  </template>
+
+  <!-- 账号连接 -->
+  <template v-else-if="remoteTab === 'account'">
+    <header class="remoteSectionHead">
+      <h2>{{ account.linked ? '我的设备' : '连接个人服务器' }}</h2>
+      <span class="planStatus" :data-tone="accountTone">{{ account.linked ? (account.status || '已连接') : '未连接' }}</span>
+      <div class="remoteHeaderActions">
+        <button type="button" class="planGhost" :disabled="accountBusy" @click="remoteTab='install'">自动部署</button>
+        <button v-if="account.linked" type="button" class="planSecondary remoteDangerBtn" :disabled="accountBusy" @click="accountAction('disconnect')">断开本机</button>
+      </div>
+    </header>
+
+    <p v-if="accountError" class="planAlert" role="alert">{{ accountError }}</p>
+    <p v-if="installMessage" class="remoteNotice" role="status">{{ installMessage }}</p>
+
+    <section v-if="account.linked" class="settingGroupCard remoteAccess remoteLinkedCard" aria-label="已连接个人服务器">
+      <div class="settingRow">
+        <div class="settingLabel"><strong>{{ account.user }}</strong><small>{{ account.origin }}</small></div>
+        <button type="button" class="planSecondary" :disabled="deviceBusy" @click="loadDevices()">{{ deviceBusy ? '连接中…' : '刷新' }}</button>
+      </div>
+      <p v-if="deviceError" class="planAlert" role="alert">{{ deviceError }}</p>
+      <div v-for="device in devices" :key="device.ID" class="settingRow">
+        <div class="settingLabel"><strong>{{ device.Name }}</strong>
+          <small>{{ device.ID === deviceSelf ? '本机 · ' : device.Worker ? '执行服务器 · ' : '' }}{{ device.Online ? '在线' : '离线' }}</small>
+        </div>
+        <button v-if="device.Online" type="button" class="planSecondary" :disabled="deviceBusy" @click="loadDevices(device.ID)">打开</button>
+      </div>
+      <div class="remoteCardFoot">
+        <button type="button" class="planSecondary" :disabled="accountBusy" @click="accountAction('open')">浏览器管理</button>
+        <button type="button" class="planGhost" @click="copyAccountOrigin()">复制地址</button>
+      </div>
+    </section>
+
+    <form v-else class="settingGroupCard remoteAccess remoteAccount" novalidate @submit.prevent="accountAction('connect')">
+      <div class="settingLabel">
+        <strong>登录个人服务器</strong>
+        <small>{{ projects.length ? '连接后，同一账号下的手机和电脑可操作本机所有项目和独立对话。' : '请先在侧边栏添加项目后再连接本机。' }}</small>
+      </div>
+      <div class="remoteFormBody">
+        <label class="remoteField">
+          <span class="remoteFieldLabel">服务器地址</span>
+          <input class="textField monoText" type="url" v-model="account.origin" placeholder="https://orvix.example.com" :disabled="accountBusy">
+        </label>
+        <div class="remoteFields">
+          <label class="remoteField">
+            <span class="remoteFieldLabel">账号</span>
+            <input class="textField" autocomplete="username" placeholder="个人账号名称" v-model="account.user" :disabled="accountBusy">
+          </label>
+          <label class="remoteField">
+            <span class="remoteFieldLabel">密码</span>
+            <input class="textField" type="password" autocomplete="current-password" placeholder="登录密码" v-model="accountPassword" :disabled="accountBusy">
+          </label>
+        </div>
+        <label class="remoteField remoteHostField">
+          <span class="remoteFieldLabel">本机名称</span>
+          <input class="textField" v-model="account.name" maxlength="32" placeholder="在设备列表中显示的名称" :disabled="accountBusy">
+        </label>
+      </div>
+      <div class="remoteCardFoot">
+        <button type="submit" class="planPrimary" :disabled="accountBusy || !account.origin || !account.user || !accountPassword || !account.name || !projects.length">{{ accountBusy ? '连接中…' : '连接本机' }}</button>
+        <button type="button" class="planSecondary" :disabled="accountBusy || !account.origin" @click="accountAction('open')">浏览器登录</button>
+      </div>
+    </form>
+  </template>
+
+  <!-- 部署服务器 -->
+  <template v-else-if="remoteTab === 'install'">
+    <header class="remoteSectionHead">
+      <h2>自动部署</h2>
+      <span class="planStatus" :data-tone="deployTail ? 'brand' : (account.linked ? 'live' : 'muted')">
+        {{ deployRole === 'hub' ? '只负责连接' : '执行任务' }}
+      </span>
+      <div class="remoteHeaderActions">
+        <button type="button" class="planGhost" @click="remoteTab='account'">收起部署</button>
+      </div>
+    </header>
+
+    <p v-if="accountError" class="planAlert" role="alert">{{ accountError }}</p>
+    <p v-if="installMessage" class="remoteNotice" role="status">{{ installMessage }}</p>
+
+    <form class="settingGroupCard remoteAccess remoteAccount" novalidate @submit.prevent="accountAction('install')">
+
+
+      <div class="remoteFormSection">
+        <div class="remoteModeRow">
+          <label class="remoteFieldLabel" for="remoteDeployMode">服务器角色</label>
+          <select id="remoteDeployMode" class="selectCtrl" v-model="deployRole" :disabled="accountBusy" @change="accountPassword=''; accountError=''; installMessage=''">
+            <option value="hub" :disabled="account.linked">认证服务器</option>
+            <option value="worker">执行服务器</option>
+            <option value="tail">独立私网节点（Tailscale）</option>
+          </select>
+        </div>
+        <small class="remoteHint">
+          {{ deployRole === 'hub' ? '管理账号、设备和中转。任务由另外的执行服务器或电脑运行。' : deployTail ? '使用内置私网，手机需要 Tailscale。' : '请填写另一台 VPS 的 SSH 主机。它会主动连接认证服务器。' }}
+          <span v-if="deployRole !== 'hub'">需已登录 Codex，新建目录 ~/projects/orvix-workspace。</span>
+        </small>
+      </div>
+
+      <div class="remoteFormSection">
+        <div class="remoteSshFields">
+          <label class="remoteField">
+            <span class="remoteFieldLabel">SSH 主机</span>
+            <input class="textField monoText" v-model="sshHost" placeholder="用户@主机或 SSH 别名" :disabled="accountBusy">
+          </label>
+          <label class="remoteField">
+            <span class="remoteFieldLabel">SSH 端口</span>
+            <input class="textField settingNum" type="number" min="1" max="65535" v-model.number="sshPort" :disabled="accountBusy">
+          </label>
+        </div>
+      </div>
+
+      <div v-if="!deployTail" class="remoteFormSection">
+        <label class="remoteField">
+          <span class="remoteFieldLabel">认证服务器地址</span>
+          <input class="textField monoText" type="url" v-model="account.origin" placeholder="https://orvix.example.com" :disabled="accountBusy || account.linked">
+        </label>
+        <div class="remoteFields">
+          <label class="remoteField">
+            <span class="remoteFieldLabel">账号</span>
+            <input class="textField" autocomplete="username" placeholder="个人账号名称" v-model="account.user" :disabled="accountBusy || account.linked">
+          </label>
+          <label class="remoteField">
+            <span class="remoteFieldLabel">{{ deployRole === 'hub' ? '设置密码' : '认证账号密码' }}</span>
+            <input class="textField" type="password" :autocomplete="deployRole === 'hub' ? 'new-password' : 'current-password'"  placeholder="至少 12 字节" v-model="accountPassword" :disabled="accountBusy">
+          </label>
+        </div>
+      </div>
+
+      <details class="remoteOptions" :open="autoHTTPS || ownSTUN">
+        <summary>高级设置</summary>
+        <label v-if="deployRole === 'hub'"><input type="checkbox" v-model="autoHTTPS" :disabled="accountBusy">自动申请和续签 HTTPS 证书</label>
+        <small v-if="deployRole === 'hub'">{{ autoHTTPS ? '使用独立域名和空闲的 TCP 443。需要免密 sudo，将安装系统转发服务并接受 Let’s Encrypt 条款。' : '使用已有 HTTPS 代理，转发到 127.0.0.1:17837，需支持 WebSocket 和实时输出。' }}</small>
+        <label v-if="deployRole === 'hub'"><input type="checkbox" v-model="ownSTUN" :disabled="accountBusy">内置穿透服务（需允许 UDP 3478）</label>
+        <label><input type="checkbox" v-model="linger" :disabled="accountBusy">SSH 退出后保持运行（可能需要 sudo）</label>
+      </details>
+      <div class="remoteCardFoot">
+        <button v-if="deployTail" type="submit" class="planPrimary" :disabled="accountBusy || !sshHost || !sshPort">{{ accountBusy ? '正在连接…' : '部署到私网' }}</button>
+        <button v-if="deployTail" type="button" class="planSecondary" :disabled="accountBusy || !sshHost || !sshPort" @click="accountAction('tailCheck')">检查连接</button>
+        <button v-if="!deployTail" type="submit" class="planPrimary" :disabled="accountBusy || !account.origin || !account.user || !accountPassword || !sshHost || !sshPort">{{ accountBusy ? '正在部署…' : deployRole === 'worker' ? '部署执行节点' : '部署认证服务' }}</button>
+      </div>
+    </form>
+  </template>
+
+  <!-- 扫码直连 -->
+  <template v-else>
+    <template v-if="account.linked && !localOnly">
+      <header class="remoteSectionHead">
+        <h2>手机连接</h2>
+        <span class="planStatus" :data-tone="accountTone">{{ account.status || '已连接' }}</span>
+        <div class="remoteHeaderActions">
+          <button type="button" class="planGhost" @click="localOnly=true">{{ remote.enabled ? '管理局域网连接' : '仅用局域网' }}</button>
+        </div>
+      </header>
+      <p v-if="accountError" class="planAlert" role="alert">{{ accountError }}</p>
+      <section class="settingGroupCard remoteAccess remoteTailCard">
+        <div v-if="phoneLink" class="remoteQrBox">
+          <div class="remoteQrFrame"><img :src="remoteQR" width="164" height="164" alt="扫码登录我的设备"></div>
+          <div class="remoteInvite">
+            <div class="settingLabel"><strong>用手机相机扫码</strong>
+              <small>扫码即可登录并操作账号下的所有设备。二维码 2 分钟内有效，仅限一次，请勿分享。</small>
+            </div>
+            <div class="remoteInlineActions">
+              <button type="button" class="planSecondary" :disabled="phoneBusy" @click="phoneInvite()">重新生成</button>
+              <button type="button" class="planGhost" :disabled="phoneBusy" @click="phoneInvite(true)">取消</button>
+            </div>
+          </div>
+        </div>
+        <div v-else class="settingRow">
+          <div class="settingLabel"><strong>扫码登录我的设备</strong>
+            <small>手机浏览器即可使用。优先直连，无法直连时自动通过服务器转发。</small>
+          </div>
+          <button type="button" class="planPrimary" :disabled="phoneBusy" @click="phoneInvite()">{{ phoneBusy ? '正在生成…' : '生成登录二维码' }}</button>
+        </div>
+      </section>
+    </template>
+    <template v-else>
+    <header class="remoteSectionHead">
+      <h2>手机控制</h2>
+      <button v-if="account.linked" type="button" class="planGhost" @click="localOnly=false">返回扫码登录</button>
+      <span class="planStatus" :data-tone="remote.enabled ? (remote.code ? 'warn' : remote.paired ? 'live' : 'brand') : 'muted'">
+        {{ remote.enabled ? (remote.code ? '待核对校验码' : remote.paired ? '已连接' : '等待配对') : '未开启' }}
+      </span>
+      <div v-if="remote.enabled" class="remoteHeaderActions">
+        <button type="button" class="planSecondary remoteDangerBtn" :disabled="remoteBusy" @click="remoteAction('stop')">关闭远程访问</button>
+      </div>
+    </header>
+
+    <p v-if="remoteError" class="planAlert" role="alert">{{ remoteError }}</p>
+
+    <!-- 运行状态 / 校验码核对 / 一键二维码 -->
+    <section v-if="remote.enabled" class="settingGroupCard remoteAccess remoteLiveCard" aria-label="连接与配对状态">
+      <div v-if="remote.code" class="remoteVerifyBox">
+        <div class="remoteVerifyMeta">
+          <strong>请核对手机校验码</strong>
+          <small>{{ remote.paired ? '原窗口将退出。' : '' }}确认后手机可操作所有项目和独立对话。</small>
+        </div>
+        <code class="remoteVerifyCode" aria-label="6 位校验码">{{ remote.code }}</code>
+        <div class="remoteInlineActions" :inert="remoteBusy">
+          <button type="button" class="planPrimary" @click="remoteAction('approve')">确认配对</button>
+          <button type="button" class="planSecondary" @click="remoteAction('cancel')">取消配对</button>
+        </div>
+      </div>
+
+      <div v-else-if="remote.pin && !remoteLink" class="remoteVerifyBox">
+        <div class="remoteVerifyMeta">
+          <strong>主屏幕配对码</strong>
+          <small>从手机桌面打开 Orvix，输入这 8 位数字。2 分钟内有效。{{ remote.paired ? (remote.mode === 'lan' ? '输入后原窗口将退出。' : '确认前原窗口仍可使用。') : '' }}</small>
+        </div>
+        <code class="remoteVerifyCode">{{ remote.pin }}</code>
+        <div class="remoteInlineActions" :inert="remoteBusy">
+          <button type="button" class="planSecondary" @click="remoteAction(remote.paired ? 'transfer' : 'invite')">重新生成</button>
+          <button type="button" class="planGhost" @click="remoteAction('cancel')">取消配对</button>
+        </div>
+      </div>
+      <div v-else-if="remote.paired" class="remotePairedRow">
+        <div class="settingLabel">
+          <strong>手机已配对</strong>
+          <small>{{ remoteModeLabel(remote.mode) }} · {{ remote.remember ? '重启后自动连接' : '仅本次运行有效' }}</small>
+        </div>
+        <div class="remoteInlineActions" :inert="remoteBusy">
+          <button type="button" class="planPrimary" @click="remoteAction('transfer')">主屏幕配对</button>
+          <button type="button" class="planSecondary remoteDangerBtn" @click="remoteAction('revoke')">撤销授权</button>
+        </div>
+      </div>
+
+      <template v-else>
+        <div v-if="remoteLink" class="remoteQrBox">
+          <div v-if="remoteQR" class="remoteQrFrame">
+            <img :src="remoteQR" width="164" height="164" alt="手机扫码配对">
+          </div>
+          <div class="remoteInvite">
+            <div class="remoteVerifyMeta">
+              <template v-if="remote.mode === 'lan' && remote.pin">
+                <strong>主屏幕配对码</strong>
+                <code class="remoteVerifyCode">{{ remote.pin }}</code>
+                <small>在手机桌面打开 Orvix 输码，或扫码连接。2 分钟内任选一次，可操作所有项目和独立对话。</small>
+              </template>
+              <template v-else>
+                <strong>扫码配对</strong>
+                <small>扫码即连接，可操作所有项目和独立对话。二维码 2 分钟内有效，仅限一次。</small>
+              </template>
             </div>
             <div class="remoteInlineActions" :inert="remoteBusy">
-              <button type="button" class="planPrimary" @click="remoteAction('invite')">生成邀请链接</button>
+              <button type="button" class="planSecondary" @click="copyRemoteLink()">复制链接</button>
+              <button type="button" class="planSecondary" @click="remoteAction('invite')">重新生成</button>
+              <button type="button" class="planGhost" @click="remoteAction('cancel')">取消配对</button>
             </div>
           </div>
-        </template>
-
-        <div v-if="remote.fingerprint" class="remoteFingerprintBox">
+        </div>
+        <div v-else class="settingRow">
           <div class="settingLabel">
-            <strong>局域网自签证书指纹 (SHA-256)</strong>
-            <code class="remoteFingerprintValue">{{ remote.fingerprint }}</code>
-            <small>首次在局域网浏览器访问时，请核对证书指纹一致后再继续。</small>
+            <strong>等待设备配对</strong>
+            <small>{{ remoteModeLabel(remote.mode) }} · {{ remote.origin }} · 邀请已过期或尚未生成</small>
           </div>
-          <button type="button" class="planSecondary" @click="copyRemoteFingerprint()">复制指纹</button>
-        </div>
-      </section>
-
-      <!-- 连接方式与重启恢复 -->
-      <section class="settingGroupCard remoteAccess" aria-label="网络连接与恢复">
-        <div class="settingRow">
-          <div class="settingLabel">
-            <strong>连接方式</strong>
-            <small>{{ remote.enabled ? '当前运行中的访问入口，关闭服务后可切换网络或端口。' : '自动识别局域网与 Tailscale 可用地址，也可手动填写自管 HTTPS 反向代理地址。' }}</small>
-          </div>
-          <button v-if="!remote.enabled" type="button" class="planSecondary" :disabled="remoteBusy || remoteDiscovering" @click="discoverRoutes()">
-            {{ remoteDiscovering ? '检测中…' : '重新检测' }}
-          </button>
-        </div>
-
-        <div v-if="remote.enabled" class="remoteActiveRoute">
-          <span class="planStatus" :data-tone="remote.mode === 'tailscale' ? 'brand' : remote.mode === 'lan' ? 'live' : 'muted'">{{ remoteModeLabel(remote.mode) }}</span>
-          <code class="remoteRouteOrigin">{{ remote.origin }}</code>
-        </div>
-        <template v-else>
-          <fieldset class="remoteRoutes" :disabled="remoteBusy">
-            <label
-              v-for="route in remoteRoutes"
-              :key="route.mode + '|' + route.origin"
-              class="remoteRouteCard"
-              :class="{ selected: remote.mode === route.mode && remote.origin === route.origin }"
-            >
-              <input
-                type="radio"
-                name="remoteRoute"
-                :checked="remote.mode === route.mode && remote.origin === route.origin"
-                @change="selectRemoteRoute(route)"
-              >
-              <span class="remoteRouteMain">
-                <span class="remoteRouteTop">
-                  <span class="planStatus" :data-tone="route.mode === 'tailscale' ? 'brand' : 'live'">{{ remoteModeLabel(route.mode) }}</span>
-                  <strong>{{ route.label }}</strong>
-                </span>
-                <code class="remoteRouteOrigin">{{ route.origin }}</code>
-              </span>
-            </label>
-
-            <label class="remoteRouteCard" :class="{ selected: remote.mode === 'manual' }">
-              <input
-                type="radio"
-                name="remoteRoute"
-                :checked="remote.mode === 'manual'"
-                @change="selectManualRoute()"
-              >
-              <span class="remoteRouteMain">
-                <span class="remoteRouteTop">
-                  <span class="planStatus">手动地址</span>
-                  <strong>自管 HTTPS 反向代理</strong>
-                </span>
-                <small v-if="remote.mode !== 'manual'">填写固定私网 HTTPS 来源并代理到下方本机端口</small>
-              </span>
-            </label>
-          </fieldset>
-
-          <p v-if="!remoteDiscovering && !remoteRoutes.length" class="remoteRouteEmpty">
-            未自动检测到局域网或 Tailscale 地址，已切换为手动输入 HTTPS 地址。
-          </p>
-
-          <div v-if="remote.mode === 'manual'" class="settingRow">
-            <label class="settingLabel" for="remoteOrigin">
-              <strong>HTTPS 地址</strong>
-              <small>不含路径与凭据，代理需保留原始 Host</small>
-            </label>
-            <input
-              id="remoteOrigin"
-              type="url"
-              class="textField"
-              placeholder="https://pc.example.ts.net"
-              :value="remote.origin"
-              :disabled="remoteBusy"
-              @input="onManualOriginInput($event.target.value)"
-            >
-          </div>
-        </template>
-
-        <div class="settingRow">
-          <label class="settingLabel" for="remotePort">
-            <strong>监听端口</strong>
-            <small>{{ remote.mode === 'lan' ? '局域网自签 HTTPS 监听端口' : '本机回环监听端口 · 127.0.0.1' }}</small>
-          </label>
-          <input
-            id="remotePort"
-            class="textField xs settingNum"
-            type="number"
-            min="1"
-            max="65535"
-            v-model.number="remote.port"
-            :disabled="remote.enabled || remoteBusy"
-          >
-        </div>
-
-        <div class="settingRow">
-          <div class="settingLabel">
-            <strong id="remote-remember-label">记住设备与重启恢复</strong>
-            <small>保留已配对设备（最长 30 天），下次启动 Orvix 自动恢复远程控制</small>
-          </div>
-          <label class="toggleSwitch">
-            <input
-              type="checkbox"
-              aria-labelledby="remote-remember-label"
-              v-model="remote.remember"
-              :disabled="remote.enabled || remoteBusy"
-            >
-            <span class="toggleTrack"></span>
-          </label>
-        </div>
-      </section>
-
-      <!-- 授权项目与权限 -->
-      <section class="settingGroupCard remoteAccess" aria-label="授权项目与权限">
-        <div class="settingRow">
-          <div class="settingLabel">
-            <strong>授权项目</strong>
-            <small>可勾选多个项目供手机切换；服务启停与日志仅开放给首选项目。</small>
-          </div>
-          <div v-if="projects.length > 1 && !remote.enabled" class="remoteInlineActions">
-            <button type="button" class="planGhost" :disabled="remoteBusy" @click="selectAllRemoteProjects(true)">全选</button>
-            <button type="button" class="planGhost" :disabled="remoteBusy" @click="selectAllRemoteProjects(false)">仅选首选</button>
+          <div class="remoteInlineActions" :inert="remoteBusy">
+            <button type="button" class="planPrimary" @click="remoteAction('invite')">{{ remote.mode === 'lan' ? '生成配对码和二维码' : '生成二维码' }}</button>
           </div>
         </div>
+      </template>
+    </section>
 
-        <p v-if="!projects.length" class="planEmpty remoteEmptyInline">请先在侧边栏添加至少一个项目。</p>
-        <fieldset v-else class="remoteProjectList" :disabled="remote.enabled || remoteBusy">
-          <div
-            v-for="p in projects"
-            :key="p.ID"
-            class="remoteProjectRow"
-            :class="{ checked: remote.projects.includes(p.ID), primary: remote.project === p.ID }"
-          >
-            <label class="remoteProjectCheck">
-              <input
-                type="checkbox"
-                :checked="remote.projects.includes(p.ID)"
-                @change="toggleRemoteProject(p.ID)"
-              >
-              <span class="remoteProjectName">{{ p.Name }}</span>
-            </label>
-            <span v-if="remote.project === p.ID" class="planStatus" data-tone="brand">首选项目</span>
-            <button
-              v-else-if="remote.projects.includes(p.ID)"
-              type="button"
-              class="planGhost remotePrimaryBtn"
-              :disabled="remote.enabled || remoteBusy"
-              @click="setPrimaryRemoteProject(p.ID)"
-            >设为首选</button>
-          </div>
-        </fieldset>
-
-        <div class="settingRow">
-          <div class="settingLabel">
-            <strong>设备权限</strong>
-            <small>默认仅查看。执行可消耗模型额度，写入与审批可直接影响项目或主机命令。</small>
-          </div>
-          <fieldset class="remoteGrants" :disabled="remote.enabled || remoteBusy">
-            <label><input type="checkbox" v-model="remote.grants.execute">执行主机上的 CLI 任务</label>
-            <label v-if="remote.grants.execute"><input type="checkbox" v-model="remote.grants.write">允许项目写入</label>
-            <label><input type="checkbox" v-model="remote.grants.respond">回答普通问题</label>
-            <label><input type="checkbox" v-model="remote.grants.approve">执行审批与拒绝</label>
-            <label><input type="checkbox" v-model="remote.grants.changes">查看代码差异</label>
-          </fieldset>
+    <section v-else class="settingGroupCard remoteAccess" aria-label="手机连接">
+      <div class="settingRow">
+        <div class="settingLabel">
+          <strong>同一局域网扫码</strong>
+          <small>{{ projects.length ? '配对后可操作所有项目和独立对话，包括写入文件、审批和管理服务。' : '请先在侧边栏添加项目。' }}</small>
         </div>
-
-        <div class="settingRow" v-if="remoteServices.length">
-          <div class="settingLabel">
-            <strong>允许启停的服务</strong>
-            <small>仅针对首选项目{{ preferredRemoteProjectName ? '（' + preferredRemoteProjectName + '）' : '' }}的脚本</small>
-          </div>
-          <fieldset class="remoteGrants" :disabled="remote.enabled || remoteBusy">
-            <label v-if="remote.grants.services.length"><input type="checkbox" v-model="remote.grants.logs">查看所选服务的近期日志</label>
-            <label v-for="item in remoteServices" :key="item.id">
-              <input type="checkbox" :value="item.id" v-model="remote.grants.services">{{ item.name }}
-            </label>
-          </fieldset>
+        <button type="button" class="planPrimary" :disabled="!canStartRemote || remoteBusy || remoteDiscovering" @click="remoteAction('start')">开启并生成二维码</button>
+      </div>
+      <div class="settingRow">
+        <label class="settingLabel" for="remoteRoute"><strong>连接方式</strong></label>
+        <div class="remoteRouteCtrl">
+          <select id="remoteRoute" class="textField" :disabled="remoteBusy || remoteDiscovering"
+            :value="remote.mode === 'manual' ? '' : remote.origin"
+            @change="selectRemoteOrigin($event.target.value)">
+            <option v-for="route in remoteRoutes" :key="route.origin" :value="route.origin">{{ route.label }}</option>
+            <option value="">手动填写 HTTPS 地址</option>
+          </select>
+          <button type="button" class="planSecondary" :disabled="remoteBusy || remoteDiscovering" @click="discoverRoutes()">{{ remoteDiscovering ? '检测中…' : '重新检测' }}</button>
         </div>
-      </section>
-    </div>
-  </div>
-</main>
+      </div>
+      <div v-if="remote.mode === 'manual'" class="settingRow">
+        <label class="settingLabel" for="remoteOrigin">
+          <strong>HTTPS 地址</strong>
+          <small v-if="!remoteRoutes.length">未检测到可用网络，请检查网络或填写反向代理地址。</small>
+        </label>
+        <input id="remoteOrigin" type="url" class="textField monoText" placeholder="https://pc.example.ts.net" :value="remote.origin" :disabled="remoteBusy" @input="onManualOriginInput($event.target.value)">
+      </div>
+      <div class="settingRow">
+        <label class="settingLabel" for="remotePort"><strong>端口</strong></label>
+        <input id="remotePort" class="textField xs settingNum" type="number" min="1" max="65535" v-model.number="remote.port" :disabled="remoteBusy">
+      </div>
+      <div class="settingRow">
+        <label class="settingLabel" for="remoteRemember"><strong>记住手机</strong><small>重启后自动连接，最长 30 天</small></label>
+        <label class="toggleSwitch">
+          <input id="remoteRemember" type="checkbox" v-model="remote.remember" :disabled="remoteBusy">
+          <span class="toggleTrack"></span>
+        </label>
+      </div>
+    </section>
+    </template>
+  </template>
+</section>
