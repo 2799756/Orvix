@@ -5,6 +5,7 @@ import (
 	"fmt"
 	w "github.com/lxn/win"
 	"golang.org/x/sys/windows"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -329,11 +330,11 @@ func openDashboard() {
 	}()
 }
 
-// openURL 通过系统资源管理器交给默认浏览器（startExternal 内部负责先移交前台焦点）。
-func openURL(url string) error {
-	root, err := windows.GetWindowsDirectory()
-	if err != nil {
-		return err
+// openURL 直接调用系统默认浏览器，避免资源管理器将网址当成目录参数。
+func openURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return fmt.Errorf("仅支持有效的 HTTP 或 HTTPS 网址")
 	}
-	return startExternal(filepath.Join(root, "explorer.exe"), url)
+	return shellExecuteOpen(raw)
 }

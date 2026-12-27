@@ -1,4 +1,5 @@
 <!-- ========== 右侧内置交互式浏览器面板 ========== -->
+<component :is="BrowserPane">
 <aside v-if="htmlDemo" class="browserPane demoPane" :style="{ '--browser-w': browserWidth + 'px' }" aria-label="交互预览">
   <div class="browserResize" @pointerdown.prevent="resizeBrowserPane" title="拖动调整预览宽度"></div>
   <header class="browserTabBar">
@@ -17,7 +18,11 @@
 
   <!-- 顶部标签栏（46px，与主顶栏水平对齐，无边框模式自动避让右上角窗口三键） -->
   <header class="browserTabBar">
-    <div class="browserTabs" role="tablist" aria-label="浏览器标签页">
+    <span v-if="!browserState.tabs.length" class="browserTabEmptyLabel">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>
+      <span>内置浏览器</span>
+    </span>
+    <div v-else class="browserTabs" role="tablist" aria-label="浏览器标签页">
       <div
         v-for="tab in browserState.tabs"
         :key="tab.id"
@@ -40,7 +45,12 @@
           <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m3 3 6 6m0-6-6 6"/></svg>
         </button>
       </div>
-      <span v-if="!browserState.tabs.length" class="browserTabEmptyLabel">内置浏览器</span>
+    </div>
+    <div class="browserTabActs">
+      <span v-if="browserState.agentBusy" class="browserAgentPill" role="status" :title="browserState.agentLabel || 'Thinking...'">
+        <i class="browserAgentDot" aria-hidden="true"></i>
+        <span>{{ browserState.agentLabel || 'Thinking...' }}</span>
+      </span>
       <button
         type="button"
         class="iconBtn xs browserNewTabBtn"
@@ -51,15 +61,8 @@
       >
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
       </button>
-    </div>
-
-    <div class="browserTabActs">
-      <span v-if="browserState.agentBusy" class="browserAgentPill" role="status">
-        <i class="browserAgentDot" aria-hidden="true"></i>
-        <span>{{ browserState.agentLabel || 'Thinking...' }}</span>
-      </span>
-      <button type="button" class="iconBtn xs" title="收起内置浏览器" aria-label="收起内置浏览器" @click="closeBrowser()">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+      <button type="button" class="iconBtn xs browserCollapse" title="收起内置浏览器" aria-label="收起内置浏览器" @click="closeBrowser()">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2.5"/><path d="M13 3v14M6.5 7.5 9 10l-2.5 2.5"/></svg>
       </button>
     </div>
   </header>
@@ -264,3 +267,4 @@
     </div>
   </section>
 </aside>
+</component>

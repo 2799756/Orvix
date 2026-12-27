@@ -165,23 +165,52 @@
   background: var(--red-soft);
   color: var(--red);
 }
-.browserNewTabBtn {
-  flex: none;
-}
 .browserTabEmptyLabel {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-left: 3px;
+  min-width: 0;
   font-size: var(--fs-sm);
   font-weight: var(--fw-medium);
   color: var(--ink-2);
-  padding: 0 4px 0 2px;
   white-space: nowrap;
+}
+.browserTabEmptyLabel svg {
+  width: 16px;
+  height: 16px;
+  color: var(--blue);
+  flex: none;
+}
+.browserTabActs .iconBtn svg {
+  width: 16px;
+  height: 16px;
+}
+.browserTabEmptyLabel span,
+.browserAgentPill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .browserTabActs {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: none;
 }
+.browserCollapse {
+  position: relative;
+  margin-left: 7px;
+}
+.browserCollapse::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  height: 13px;
+  width: 1px;
+  background: var(--line-strong);
+}
 .browserAgentPill {
+  max-width: min(120px, 22cqi);
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -300,6 +329,15 @@
     margin-left: auto;
     gap: 2px;
   }
+  .browserAgentPill span { display: none; }
+  .browserAgentPill { padding: 0 5px; height: 18px; }
+}
+@container browserPane (max-width: 315px) {
+  .browserTabEmptyLabel span { display: none; }
+  .browserTab .browserTabDot:not(.loading) { display: none; }
+  .browserTabActs { gap: 1px; }
+  .browserCollapse { margin-left: 0; }
+  .browserCollapse::before { display: none; }
 }
 @container browserPane (max-width: 340px) {
   .browserTabBar {
@@ -313,6 +351,10 @@
     min-width: 52px;
     padding: 0 4px 0 7px;
     gap: 4px;
+  }
+  .browserTabs .browserTab:only-child {
+    gap: 1px;
+    padding: 0 2px 0 5px;
   }
 }
 .browserErrCount {

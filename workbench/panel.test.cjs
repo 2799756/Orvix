@@ -9737,6 +9737,30 @@ test('内联子线程卡片、右侧分栏抽屉直接续聊与审批、Esc 关�
   assert.equal(vm.activeSubtask, undefined)
 })
 
+test('右侧内置浏览器收起后忽略迟到的新标签响应，仍允许 Agent 再次打开', async () => {
+  let finish
+  const pending = new Promise(resolve => { finish = resolve })
+  const sandbox = {module:{exports:{}}, require:()=>vue, window:{addEventListener(){}}}
+  moduleScript('./browser.ts').runInNewContext(sandbox)
+  const browser = sandbox.module.exports.createBrowser(
+    {isBrowser:true, current:vue.ref(1), projects:vue.ref([]), project:vue.ref()},
+    {apiRequest:(_, __, {op}) => op === 'newTab' ? pending : {open:false, tabs:[]}},
+    {framed:vue.ref(false), obscured:vue.ref(false)},
+  )
+  const opening = browser.browserNewTab()
+  const closing = browser.closeBrowser()
+  const live = {open:true, tabs:[{id:'1', url:'http://localhost:5173'}], activeTabId:'1'}
+  browser.receiveBrowserState(live)
+  assert.equal(browser.browserOpen.value, false)
+  await closing
+  finish(live)
+  await opening
+  assert.equal(browser.browserOpen.value, false)
+  browser.receiveBrowserState(live)
+  assert.equal(browser.browserOpen.value, true)
+
+})
+
 test('右侧内置浏览器面板支持顶栏切换、Agent 状态自动展开、元素拾取入稿与报错一键发给 Agent', async () => {
   const { vm, window } = panel()
   window.receiveWorkspace({

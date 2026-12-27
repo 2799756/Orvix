@@ -1,4 +1,4 @@
-import { computed, getCurrentScope, nextTick, onScopeDispose, ref, watch, type Ref } from 'vue'
+import { computed, defineComponent, getCurrentScope, nextTick, onScopeDispose, ref, watch, type Ref } from 'vue'
 import type {
   BrowserConsoleEntry,
   BrowserNetworkEntry,
@@ -9,6 +9,13 @@ import type {
 } from './types'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
+
+// 面板独立订阅显示状态，收起时无需等待主工作区的消息列表完成更新。
+const BrowserPane = defineComponent({
+  setup(_, { slots }) {
+    return () => slots.default?.()
+  },
+})
 
 type BrowserDeps = {
   attach: (file: Blob) => Promise<boolean>
@@ -166,6 +173,8 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
     })
   }
 
+  let paneRevision = 0
+  let closingRevision = 0
   // 统一调用主进程内置浏览器控制接口，在纯前端预览模式下自动降级为本地模拟状态。
   async function browserAction<T = any>(payload: Record<string, unknown>): Promise<T | null> {
     browserError.value = ''
@@ -173,8 +182,11 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
       simulateBrowserAction(payload)
       return null
     }
+    const revision = paneRevision
     try {
-      return await apiRequest<T>('/api/browser/action', 'POST', payload)
+      const result = await apiRequest<T>('/api/browser/action', 'POST', payload)
+      if (revision !== paneRevision && result && typeof result === 'object' && 'tabs' in result) return null
+      return result
     } catch (e: any) {
       browserError.value = String(e?.message || e)
       return null
@@ -223,7 +235,6 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
 
   function applyState(next?: Partial<BrowserState> | null) {
     if (!next || typeof next !== 'object') return
-    const prevOpen = browserState.value.open
     browserState.value = {
       open: !!next.open,
       tabs: Array.isArray(next.tabs) ? next.tabs : [],
@@ -233,10 +244,6 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
       pickerActive: !!next.pickerActive,
       consoleErrors: Number(next.consoleErrors || 0),
       networkErrors: Number(next.networkErrors || 0),
-    }
-    // Agent 通过 MCP 首次打开页面时自动展开右侧内置浏览器，让用户实时看到并可直接点击。
-    if (browserState.value.open && !prevOpen && !browserOpen.value) {
-      browserOpen.value = true
     }
     if (!browserState.value.tabs.length && browserLogsOpen.value) {
       browserLogsOpen.value = false
@@ -249,6 +256,10 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
 
   // 接收 SSE 推送的浏览器最新状态。
   function receiveBrowserState(next: BrowserState) {
+    // 只有宿主主动推送的打开事件能自动展开，普通操作的返回值只更新标签。
+    if (next?.open && !closingRevision && !browserState.value.open && !browserOpen.value) {
+      browserOpen.value = true
+    }
     applyState(next)
   }
 
@@ -274,10 +285,13 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   }
 
   async function openBrowser(url?: string, newTab = false) {
+    const revision = ++paneRevision
+    closingRevision = 0
     htmlDemo.value = undefined
     browserOpen.value = true
     browserError.value = ''
     await nextTick()
+    if (revision !== paneRevision) return
     syncBrowserLayout(true)
     const target = (url || '').trim()
     if (!target) {
@@ -299,10 +313,13 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   }
 
   async function closeBrowser() {
+    const revision = ++paneRevision
+    closingRevision = revision
     browserOpen.value = false
     browserLogsOpen.value = false
     syncBrowserLayout(true)
     const res = await browserAction<BrowserState>({ op: 'closePane' })
+    if (closingRevision === revision) closingRevision = 0
     if (res && 'tabs' in res) applyState(res)
   }
 
@@ -508,6 +525,7 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   }
 
   return {
+    BrowserPane,
     htmlDemo, openDemo,
     browserOpen,
     browserWidth,
