@@ -40,6 +40,11 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   const idleChildren=location.hash==='#childrenIdle'
   const worker='12345678-abcd-4321-abcd-123456789abc'
   window.fetch=async(url,opt={})=>{
+    if(url==='/api/quit'){
+      if(opt.method!=='POST'||JSON.parse(opt.body).confirm!==true)throw Error('无效退出请求')
+      window.quitRequests=(window.quitRequests||0)+1
+      return new Response(JSON.stringify({error:'主进程未能退出'}),{status:400})
+    }
     if(String(url).startsWith('/api/agy-children?'))return new Response(JSON.stringify(singleChild?[{ID:worker,Role:'SVG Illustrator',Status:'进行中'}]:[
       {ID:worker,Role:'检查工作区目录',Model:'gemini-4-hydrogen-high',Status:'已完成',Steps:url.endsWith(worker)?[
         {At:'2026-12-26T10:59:40Z',Title:'主代理派发',Detail:'检查工作区根目录，列出文件和子目录。'},
@@ -48,6 +53,39 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         {At:'2026-12-26T10:59:54Z',Title:'发送消息',Detail:'已检查工作区根目录，未发现文件或子目录。'},
       ]:null},{ID:'second',Role:'复核巡检结果',Model:'gemini-helium',Status:idleChildren?'已完成':'进行中',Steps:[]}
     ]))
+    if(url==='/api/local-update'){
+      if(opt.method!=='POST'||JSON.parse(opt.body).confirm!==true)throw Error('无效更新请求')
+      window.updateRequests=(window.updateRequests||0)+1
+      if(window.updateRequests===1)return new Response(JSON.stringify({error:'没有新的本地编译版本'}),{status:400})
+      return new Response(JSON.stringify({started:true}))
+    }
+    if(url==='/api/remote/workspaces'&&location.hash.startsWith('#handoff')){
+      const q=JSON.parse(opt.body)
+      if(q.action!=='list'){if(q.action==='push')window.pushed=q;window.lastMove=q;return new Response(JSON.stringify({message:'已迁移',id:'9'}))}
+      return new Response(JSON.stringify({linked:true,self:'pc',hosts:[
+        {ID:'pc',Name:'Studio PC',Online:true},
+        {ID:'linux',Name:'Linux 01',Worker:true,Online:true,Projects:[{Name:'个人博客',ID:'blog',Chats:[
+          {ID:'7',Title:'开发登录功能',Status:'运行中',Version:'2'},
+          {ID:'8',Title:'优化数据库查询和页面加载速度',Status:'已完成',Version:'3'}]}]},
+        {ID:'office',Name:'办公室电脑',Online:false}
+      ]}))
+    }
+    if(url==='/api/remote/account'){
+      const q=JSON.parse(opt.body)
+      if(q.action.startsWith('tail')){
+        if(q.action==='tailStart')window.tailState=location.hash==='#remoteSettingsTailError'
+          ?{enabled:true,failed:true,status:'请在 Tailscale 管理台开启 MagicDNS 和 HTTPS 证书'}
+          :{enabled:true,login:true,status:'等待登录授权'}
+        if(q.action==='tailLogin')window.tailState={enabled:true,status:'在线',origin:'https://studio-pc.example.ts.net:17838'}
+        if(q.action==='tailStop')window.tailState=null
+        return new Response(JSON.stringify(window.tailState||{enabled:false}))
+      }
+      if(q.action==='phoneInvite')return new Response(JSON.stringify({link:'https://orvix.example.com/connect/phone#one-time-browser-test'}))
+      if(q.action==='devices')return new Response(JSON.stringify({self:'pc',devices:[{ID:'linux',Name:'Linux 01',Online:true,Worker:true},{ID:'pc',Name:'Studio PC',Online:true},{ID:'office',Name:'Office',Online:false}]}))
+      if(q.action==='connect')window.linkedAccount={linked:true,status:'在线',name:q.name,user:q.user,origin:q.origin}
+      if(q.action==='disconnect')window.linkedAccount=null
+      return new Response(JSON.stringify(window.linkedAccount||{name:'Studio PC'}))
+    }
     if(url==='/api/remote'){
       const body=JSON.parse(opt.body)
       const {action}=body
@@ -59,11 +97,11 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         ]}))
       }
       if(action==='services')return new Response(JSON.stringify([{id:'svc',name:'预览服务'}]))
-      const qr=location.hash==='#remoteSettingsQR'||location.hash==='#remoteSettingsDark'
+      const qr=location.hash==='#remoteSettingsStart'||location.hash==='#remoteSettingsQR'||location.hash==='#remoteSettingsDark'
       if(!window.__remoteMock){
         window.__remoteMock=qr
           ? {enabled:false,paired:false,mode:'lan',origin:'',port:17836,project:'p',projects:['p'],remember:true,fingerprint:'',code:'',invite:''}
-          : {enabled:true,paired:false,mode:'tailscale',origin:'https://pc.example.ts.net',port:17836,project:'p',projects:['p','q'],remember:true,fingerprint:'',code:'192837',invite:''}
+          : {enabled:true,paired:false,mode:'lan',origin:'https://192.168.1.24:17836',port:17836,project:'p',projects:['p','q'],remember:true,fingerprint:'',code:'192837',invite:''}
       }
       if(action==='start'){
         window.__remoteMock={
@@ -98,7 +136,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     if(url.startsWith('/api/chat/history?')){
       const before=Number(new URLSearchParams(url.split('?')[1]).get('before'))
       const Start=Math.max(0,before-60)
-      const Messages=Array.from({length:before-Start},(_,i)=>({Label:'Codex',Body:Start+i===1?'早期记录':'第 '+(Start+i+1)+' 条消息'}))
+      const Messages=Array.from({length:before-Start},(_,i)=>({Context:true,Label:'Codex',Body:Start+i===1?'早期记录':'第 '+(Start+i+1)+' 条消息'}))
       return new Response(JSON.stringify({Start,Total:125,Key:'sample',Messages}))
     }
     if(url.startsWith('/api/files/read?'))return new Response(JSON.stringify({Path:'main.go',Size:1500,Lines:90,Content:Array.from({length:90},(_,i)=>'// line '+(i+1)).join('\\n')}))
@@ -153,6 +191,9 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     }
     if(location.hash.startsWith('#htmlDemo'))Chats[0].Messages[1].Body='已完成交互原型。 **[打开完整交互演示](D:/repo/build/demo.html)**'
     if(location.hash==='#fileLine')Chats[0].Messages[1].Body='请检查 [启动入口](main.go:42:3)。'
+    if(location.hash==='#linkMenu')Object.assign(Chats[0].Messages[1],{Body:'请查看 [登录页预览](https://example.com/login?lang=zh&theme=light#form)。',Context:true})
+    // 手机在桌面启动后发起一轮，最新发送编号领先桌面本地计数器。
+    if(location.hash==='#sendReply')Object.assign(Chats[0],{Lead:'Antigravity',AgyModel:'gemini-helium',AgyEffort:'high',SendID:Date.now()+120000})
     if(location.hash==='#searchReply'){
       Chats[0].Lead='Antigravity'
       Chats[0].Messages[1]={Label:'Antigravity',Millis:118000,At:Date.now(),
@@ -165,13 +206,25 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       {User:true,Body:'',ImageIDs:['a','b','c','d','e']},
       {User:true,Body:'搜一下这个',ImageIDs:['f']}
     ]
+    if(location.hash==='#referenceSend')Object.assign(Chats[1],{Messages:null,HistoryKey:'sample',HistoryCount:125})
+    if(location.hash==='#referenceLive')Chats[1].Messages=null
+    if(location.hash==='#reference'||location.hash==='#referenceBody'){
+      Chats[1].Messages=[
+        {Label:'你',User:true,Context:true,Body:'检查服务启动'},
+        {Label:'Codex',Context:true,Done:true,Body:'正在检查前端启动命令和后端健康检查。'},
+        {Label:'Orvix',Maintenance:true,User:true,Body:'内部维护信息'},
+        {Label:'权限审批',Body:'待审批信息'}
+      ]
+    }
     if(location.hash.startsWith('#historyFind'))Object.assign(Chats[0],{Messages:[],HistoryKey:'sample',HistoryCount:125})
     if(location.hash==='#typography'){
       const Activities=[{ID:'note',Kind:'commentary',Status:'done',Detail:'正在核对配置和启动日志。'}]
       Chats[0].Messages=[
         {User:true,Body:'检查一下工作台的启动情况。'},
-        {Label:'Codex',Body:'已检查 **工作台** 和本地服务。\\n\\n- 正文字号 **14px**\\n- 行高 **1.625 倍**\\n- **\`正文\`** 和 **\`14px\`**\\n\\n| 项目 | 状态 |\\n| --- | --- |\\n| 工作台 | 正常 |\\n| 本地服务 | 正常 |',Activities},
+        {Label:'Codex',Millis:12500,At:Date.now(),Body:'已检查 **工作台** 和本地服务。\\n\\n- 正文字号 **14px**\\n- 行高 **1.625 倍**\\n- **\`正文\`** 和 **\`14px\`**\\n\\n| 项目 | 状态 |\\n| --- | --- |\\n| 工作台 | 正常 |\\n| 本地服务 | 正常 |',Activities},
         {Role:'subtask-sync',Label:'子线程同步',Body:'已验证窄窗口下的消息换行。',Subtasks:[5]},
+        {Label:'Antigravity',Millis:4300,Body:'已收到，连接正常。'},
+        {Label:'Antigravity',Millis:7100,Body:'收到，响应正常。有具体任务直接发我即可。'},
       ]
       Chats.push({ID:5,ParentID:1,Project:'p',Lead:'Codex',SubTask:'检查窄窗口',Title:'检查窄窗口',Status:'进行中',
         Messages:[{Label:'Codex',Body:'已检查侧栏和正文区域。',Activities}],Partial:'正在检查长代码的横向滚动。'})
@@ -182,6 +235,22 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     }
     window.receiveWorkspace({Chats,InstanceReady:location.hash.startsWith('#hub'),AgyCatalog:{Models:['gemini-helium','gemini-4-hydrogen'],DefaultModel:'gemini-helium'},State:{Projects:[{ID:'p',Name:'Orvix'}]},Models:[{Model:'gpt-5',InputModalities:['text','image']}],Selected:1})
     await wait();document.querySelectorAll('.brandLogo img').forEach(i=>i.src=logo)
+    if(location.hash==='#linkMenu'){
+      const link=$('.msgItem a[href]'),rect=link.getBoundingClientRect()
+      let copied
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{copied=text}}})
+      const menu=async(x,y)=>{
+        link.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:x,clientY:y}))
+        await wait()
+        const box=$('.contextMenu').getBoundingClientRect()
+        if(box.right>innerWidth||box.bottom>innerHeight||$('.ctxItem').innerText.trim()!=='复制链接')throw Error('链接菜单位置或首项异常')
+      }
+      await menu(innerWidth-2,innerHeight-2)
+      await click('复制链接')
+      if(copied!=='https://example.com/login?lang=zh&theme=light#form')throw Error('复制网址不完整')
+      await menu(rect.right,rect.bottom)
+      return
+    }
     if(location.hash.startsWith('#children')){
       const link=$('[data-conversation]')
       if(link?.textContent!=='查看过程'||$('.chatCanvas').innerText.includes(worker))throw Error('子代理链接异常')
@@ -259,6 +328,23 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         const bad=selectors.filter(s=>!$(s)||![...document.querySelectorAll(s)].every(matches))
         if(bad.length)throw Error(size+' 回复排版不一致 '+bad.join(', '))
       }
+      for(const theme of ['light','dark']){
+        document.documentElement.dataset.theme=theme
+        const toggled=$('.chatCanvas .agentHead:has(.replyToggle) .replyTime')
+        const plainHead=$('.chatCanvas .agentHead:not(:has(.replyToggle)) .replyTime')
+        const plainReply=$('.chatCanvas .replyHead:not(:has(.replyToggle)) .replyTime')
+        const plainName=$('.chatCanvas .agentHead:not(:has(.replyToggle)) .agentName')
+        if(!toggled||!plainHead||!plainReply||!plainName)throw Error('缺少无过程或有过程的回复耗时节点')
+        if(theme==='dark')await new Promise(r=>setTimeout(r,200))
+        const mutedColor=getComputedStyle(toggled).color
+        const nameColor=getComputedStyle(plainName).color
+        const bodyColor=getComputedStyle($('.chatCanvas .isAgent > .mdBody p')).color
+        if(mutedColor===nameColor||mutedColor===bodyColor)throw Error(theme+' 耗时文字未与标题和正文拉开色差 '+mutedColor)
+        if(getComputedStyle(plainHead).color!==mutedColor||getComputedStyle(plainReply).color!==mutedColor){
+          throw Error(theme+' 无过程回复的耗时颜色未弱化: '+getComputedStyle(plainHead).color+' / '+getComputedStyle(plainReply).color+' (期望 '+mutedColor+')')
+        }
+      }
+      delete document.documentElement.dataset.theme
       return
     }
     if(location.hash==='#searchReply'){
@@ -276,31 +362,160 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       if(reply.scrollWidth>reply.clientWidth+1)throw Error('执行过程横向溢出')
       return
     }
+    if(location.hash==='#sendReply'){
+      let cmd
+      window.workbenchCommand=async c=>{if(c.Action==='send')cmd=c}
+      const field=()=>$('.composerInput'),button=()=>$('.sendBtn')
+      const prompt='可以沿用我的浏览器配置吗？'
+      input(field(),prompt);await wait()
+      field().dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));await wait()
+      if(!cmd||field().value||!button().querySelector('rect'))throw Error('发送未清空 '+button().title+' '+document.title)
+      if(cmd.ID!==Chats[0].ID||cmd.SendID<=Chats[0].SendID)throw Error('电脑接续手机会话时发送编号过旧')
+      const messages=[...Chats[0].Messages,{User:true,Body:prompt}]
+      const push=(Status,Messages)=>window.receiveWorkspace({Chats:[{...Chats[0],Status,SendID:cmd.SendID,Messages}],ProcessedSend:0,Selected:1,State:{Projects:[{ID:'p',Name:'Orvix'}]},AgyCatalog:{Models:['gemini-helium'],DefaultModel:'gemini-helium'}})
+      push('进行中',messages);await wait()
+      push('已完成',[...messages,{Label:'Antigravity',Body:'请在客户端设置里查看。',Context:true}]);await wait()
+      if(field().value||button().querySelector('rect')||!button().disabled)throw Error('回复完成后未复位 '+button().title+' '+document.title)
+      return
+    }
     if(location.hash==='#chat')return
+    if(location.hash==='#windowClose'){
+      const button=reachable('.windowButtons [aria-label="关闭窗口"]')
+      button.click();button.click()
+      await new Promise(resolve=>setTimeout(resolve,1350))
+      if(window.quitRequests!==1)throw Error('窗口消息无响应时未向主进程发送一次退出请求')
+      if(button.disabled||!document.body.innerText.includes('主进程未能退出'))throw Error('退出失败未恢复按钮或未显示错误')
+      return
+    }
+    if(location.hash==='#localUpdate'){
+      await click('设置')
+      const update=reachable('.globalSettingsModal .modalPageActions button')
+      update.click();await wait()
+      reachable('#confirmCancel').click();await wait()
+      if(window.updateRequests)throw Error('取消后仍触发更新')
+      update.click();await wait()
+      reachable('#confirmAccept').click();await wait()
+      if(window.updateRequests!==1||update.disabled||!document.body.innerText.includes('没有新的本地编译版本'))throw Error('更新失败后没有提示或无法重试')
+      update.click();await wait()
+      reachable('#confirmAccept').click();await wait()
+      update.click();await wait()
+      if(window.updateRequests!==2||$('#confirmDialog').open)throw Error('重复发送更新请求')
+      if(document.body.innerText.includes('没有新的本地编译版本'))throw Error('重试后仍显示旧错误')
+      if(!update.disabled||!update.textContent.includes('重启中'))throw Error('等待宿主重启时按钮没有反馈，仍可重复点击')
+      return
+    }
+    if(location.hash.startsWith('#handoff')){
+      const rows=[...document.querySelectorAll('.remoteHost .sessionRow')]
+      if(rows.length!==2||document.querySelectorAll('.remoteHost').length!==2)throw Error('远程项目列表异常')
+      const menu=async el=>{el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:148,clientY:382}));await wait()}
+      rows[0].click();await wait()
+      if(window.lastMove.session!=='7'||window.lastMove.project!=='blog')throw Error('打开了错误的会话')
+      await menu(rows[0])
+      if(document.body.innerText.includes('移至本机'))throw Error('运行任务不应可迁移')
+      await menu(rows[1]);await click('移至本机')
+      $('#confirmCancel').click();await wait()
+      if(window.lastMove.action!=='open')throw Error('取消仍然迁移')
+      await menu(rows[1]);await click('移至本机');$('#confirmAccept').click();await wait()
+      if(window.lastMove.action!=='pull'||window.lastMove.version!=='3')throw Error('接收异常')
+      await menu($('.sessionItem.active .sessionRow'));await click('移至服务器 · Linux 01')
+      if(location.hash==='#handoffConfirm')return
+      $('#confirmAccept').click();await wait()
+      if(window.pushed.project!=='p'||window.pushed.target!=='linux'||window.lastMove.action!=='open'||window.lastMove.session!=='9')throw Error('发送或打开目标异常')
+      return
+    }
     if(location.hash.startsWith('#remoteSettings')){
-      await click('手机控制')
+      if($('.sideQuickNav').textContent.includes('手机控制'))throw Error('侧栏仍显示手机控制')
+      await click('设置');await click('远程控制')
       await wait()
       const board=reachable('.remoteBoard')
+      const activeTab=()=>board.querySelector('.remoteTabs [aria-pressed=true]')?.textContent.trim()
+      if([...board.querySelectorAll('.remoteTabs button')].map(b=>b.textContent.trim()).join('/')!=='手机直连/个人服务器/Tailscale 私网'||activeTab()!=='手机直连'||board.textContent.includes('外出使用'))throw Error('远程连接入口异常')
+      if(location.hash.startsWith('#remoteSettingsTail')){
+        await click('Tailscale 私网')
+        if(activeTab()!=='Tailscale 私网'||board.textContent.includes('返回我的设备'))throw Error('私网导航异常')
+        await click('开启私网')
+        if(location.hash==='#remoteSettingsTailError'){
+          if(!board.textContent.includes('DNS 与证书设置'))throw Error('缺少证书入口')
+          return
+        }
+        await click('登录 Tailscale')
+        reachable('.remoteQrFrame img')
+        if(!board.textContent.includes('我的设备')||board.scrollWidth>board.clientWidth+1)throw Error('私网设备入口异常')
+        await click('关闭私网')
+        if(board.querySelector('.remoteQrFrame'))throw Error('关闭后仍显示地址')
+        await click('开启私网');await click('登录 Tailscale')
+        return
+      }
+      if(location.hash==='#remoteSettingsPhone'||['#remoteSettingsWorker','#remoteSettingsInstall'].includes(location.hash)||location.hash==='#remoteSettingsAccount'||location.hash==='#remoteSettingsLinked'){
+        await click('个人服务器')
+        if(['#remoteSettingsWorker','#remoteSettingsInstall'].includes(location.hash)){
+          await click('自动部署')
+          if(activeTab()!=='个人服务器')throw Error('部署时未选中个人服务器')
+          await click('收起部署')
+          reachable('.remoteAccount input[autocomplete=username]')
+          await click('自动部署')
+        }
+        const form=reachable('.remoteAccount')
+        if(board.scrollWidth>board.clientWidth+1)throw Error('远程账号界面异常')
+        if(['#remoteSettingsWorker','#remoteSettingsInstall'].includes(location.hash)){
+          if(!form.textContent.includes('SSH 主机')||!form.querySelector('input[type=password]'))throw Error('默认浏览器部署表单异常')
+          const mode=form.querySelector('select')
+          mode.selectedIndex=1;mode.dispatchEvent(new Event('change'));await wait()
+          if(!form.textContent.includes('部署执行节点')||form.textContent.includes('HTTPS 证书'))throw Error('执行节点角色异常')
+          if(location.hash==='#remoteSettingsWorker')return
+          mode.selectedIndex=2;mode.dispatchEvent(new Event('change'));await wait()
+          if(form.querySelector('input[type=password]'))throw Error('私网部署表单异常')
+          mode.selectedIndex=0;mode.dispatchEvent(new Event('change'));await wait()
+          return
+        }
+        if(location.hash==='#remoteSettingsLinked'||location.hash==='#remoteSettingsPhone'){
+          input(form.querySelector('input[type=url]'),'https://orvix.example.com')
+          input(form.querySelector('input[autocomplete=username]'),'demo')
+          input(form.querySelector('input[type=password]'),'demo-only')
+          await wait()
+          await click('连接本机')
+          if(!board.textContent.includes('在线')||board.querySelector('input[type=password]'))throw Error('账号未连接')
+          if(location.hash==='#remoteSettingsPhone'){
+            await click('手机直连');await click('生成登录二维码')
+            reachable('.remoteQrFrame img')
+            await click('取消')
+            if(board.querySelector('.remoteQrFrame'))throw Error('二维码未撤回')
+            await click('生成登录二维码')
+            return
+          }
+          await click('自动部署')
+          if(board.querySelector('#remoteDeployMode').value!=='worker')throw Error('已连接时应默认部署执行服务器')
+          await click('收起部署')
+          await click('断开本机')
+          if(board.querySelector('input[type=password]').value)throw Error('密码仍在表单')
+          input(board.querySelector('input[type=password]'),'demo-only')
+          await wait();await click('连接本机')
+        }
+        return
+      }
+      if(location.hash==='#remoteSettingsStart'){
+        if(!board.querySelector('#remoteRoute')||board.querySelector('details')||/指纹|授权项目|高级设置|设备权限/.test(board.textContent))throw Error('连接设置异常')
+        return
+      }
       if(location.hash==='#remoteSettingsQR'||location.hash==='#remoteSettingsDark'){
-        if(board.querySelectorAll('.remoteRouteCard').length<3)throw Error('未展示局域网、Tailscale 与手动地址选项')
+        if(board.querySelectorAll('#remoteRoute option').length!==2||board.querySelector('#remoteRoute').value!=='https://192.168.1.24:17836')throw Error('扫码直连应自动选中局域网并排除系统 Tailscale')
         await click('开启并生成二维码')
         await wait()
         const qr=board.querySelector('.remoteQrFrame img')
         if(!qr)throw Error('一键开启未直接生成二维码')
+        if(!board.textContent.includes('主屏幕配对码')||!board.textContent.includes('12345678'))throw Error('二维码旁没有主屏幕配对码')
         await qr.decode()
         qr.scrollIntoView({block:'center'})
-        const link=board.querySelector('input[readonly]')
-        if(link.offsetHeight>48||link.offsetWidth<150)throw Error('邀请链接输入框尺寸异常 '+link.offsetWidth+'×'+link.offsetHeight)
-        if(!qr.naturalWidth||board.scrollWidth>board.clientWidth+1||!link.value.endsWith('#invite=demo-test-invitation'))throw Error('配对二维码或邀请链接异常')
-        if(!board.textContent.includes('3A:91:F0:88'))throw Error('局域网自签证书指纹未展示')
+        if(!qr.naturalWidth||board.scrollWidth>board.clientWidth+1)throw Error('配对二维码异常')
+        if(/3A:91:F0:88|指纹|授权项目|高级设置|设备权限/.test(board.textContent))throw Error('配对页出现多余设置')
         return
       }
       if(location.hash==='#remoteSettingsTransfer'){
-        await click('核对一致，授权')
+        await click('确认配对')
         await click('主屏幕配对')
         if(!board.textContent.includes('12345678')||board.scrollWidth>board.clientWidth+1)throw Error('切换配对码显示异常')
         await click('取消配对')
-        if(!board.textContent.includes('已配对一台手机设备'))throw Error('取消后丢失原授权')
+        if(!board.textContent.includes('手机已配对'))throw Error('取消后丢失原授权')
         await click('主屏幕配对')
         return
       }
@@ -336,13 +551,14 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       return
     }
     if(location.hash.startsWith('#automation')){
-      await click('自动化任务')
+      if($('.sideQuickNav').textContent.includes('自动化任务'))throw Error('侧栏仍显示自动化任务')
+      await click('需求管理');await click('自动化任务')
       if(!$('.autoRow:last-child .planSecondary').disabled)throw Error('已移除项目仍允许执行')
       await click('编辑')
       input($('.automationBoard textarea'),'检'.repeat(5400));await wait()
       if(!$('.autoLimit') || !$('.planEditor .planPrimary').disabled)throw Error('未提示超长输入')
       input($('.automationBoard textarea'),'检查服务启动和日志');await wait()
-      await click('返回对话');await click('自动化任务')
+      await click('返回对话');await click('需求管理');await click('自动化任务')
       if($('.automationBoard textarea').value!=='检查服务启动和日志')throw Error('切换后丢失草稿')
       if($('.planBody').scrollWidth>$('.planBody').clientWidth+1)throw Error('表单溢出')
       if(location.hash==='#automationSmall')return
@@ -417,6 +633,33 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       return
     }
     const box=$('.composerInput')
+    if(location.hash==='#focus'){
+      const resume=async()=>{
+        window.receiveWindowActive(false)
+        await wait()
+        window.receiveWindowActive(true)
+        await wait()
+      }
+      input(box,'继续编辑草稿')
+      box.focus()
+      box.setSelectionRange(2,2)
+      box.blur()
+      await resume()
+      if(document.activeElement!==box||box.selectionStart!==2)throw Error('切回窗口未恢复输入位置')
+      const search=document.createElement('input')
+      document.body.append(search)
+      search.focus()
+      await resume()
+      if(document.activeElement!==search)throw Error('切回窗口抢走其他输入框焦点')
+      search.remove()
+      const modal=$('#confirmDialog')
+      modal.showModal()
+      await resume()
+      if(!modal.contains(document.activeElement))throw Error('切回窗口弹窗失焦')
+      modal.close()
+      await resume()
+      return
+    }
     // 校验实际命中元素，避免脚本 click 穿透窗口按钮或停靠面板。
     function reachable(selector){
       const el=$(selector),r=el?.getBoundingClientRect()
@@ -618,12 +861,40 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     if($('button[aria-label="暂存草稿"]'))throw Error('删除最后一条暂存后未隐藏按钮')
     await click('关闭面板')
     if(box.value!=='保留这段需求')throw Error('删除暂存影响了当前草稿')
-    if(location.hash==='#quote'){
+    if(location.hash==='#copyID'||location.hash==='#copyMenu'){
+      let copied=''
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{copied=text}}})
+      const menu=async i=>{
+        document.querySelectorAll('.sessionRow')[i].dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:120,clientY:235}))
+        await wait();if(location.hash!=='#copyMenu')await click('复制 ID')
+      }
+      if(location.hash==='#copyMenu'){await menu(1);return}
+      await menu(0)
+      if(copied!=='1')throw Error('当前对话 ID 复制错误')
+      await menu(1)
+      if(copied!=='2')throw Error('其他对话 ID 复制错误')
+      const pasteID=text=>{
+        const clipboardData=new DataTransfer()
+        clipboardData.setData('text/plain',text)
+        return box.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}))
+      }
+      if(!pasteID('123456')||!pasteID('版本 2')||!pasteID('1'))throw Error('误拦截普通文本或当前对话')
+      if(pasteID(copied))throw Error('粘贴 ID 未引用')
+      await wait()
+      if(!$('.quoteLink')||box.value!=='保留这段需求'||sends.length)throw Error('粘贴引用影响草稿')
+      return
+    }
+    if(location.hash==='#quote'||location.hash==='#quoteHover'){
       const dataTransfer=new DataTransfer()
       document.querySelectorAll('.sessionRow')[1].dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer}))
-      for(const type of ['dragover','drop'])box.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}))
+      const drag=(el,type)=>el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}))
+      drag($('.chatMain'),'dragover');await wait()
+      drag(box,'dragover');await wait()
+      if($('.deskDropHint')||!$('.composerCard.quoteTarget'))throw Error('输入框拖动提示错误')
+      if(location.hash==='#quoteHover')return
+      drag(box,'drop')
       await wait()
-      if($('.deskDialog')||!$('.deskSides .composerInput'))throw Error('拖到输入区没有直接分屏')
+      if($('.deskDialog,.deskSides,.quoteTarget')||!$('.quoteLink')||box.value!=='保留这段需求'||sends.length)throw Error('拖到输入区没有直接引用')
       return
     }
     if($('button[aria-label="引用其他对话"]'))throw Error('仍有独立引用按钮')
@@ -637,7 +908,41 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     }else row.click()
     await wait()
     if(box.value!=='保留这段需求')throw Error('引用未保留原文')
-    $('.deskList .deskRow').click();await wait();await click('加入草稿')
+    $('.deskList .deskRow').click();await wait()
+    if(location.hash==='#referenceLive'){
+      if(!commands.some(c=>c.Action==='observe'&&c.IDs.includes(2))||!$('.attachStrip [role=status]'))throw Error('未等待实时正文')
+      window.receiveWorkspace({Chats:Chats.map(c=>c.ID===2?{...c,Messages:[{User:true,Context:true,Body:'实时内容'}]}:c),Selected:1,State:{Projects:[{ID:'p',Name:'Orvix'}]}})
+      await wait()
+    }
+    if($('.deskDialog')||!$('.quoteLink')?.textContent.includes('检查服务启动')||box.value!=='保留这段需求'||sends.length)throw Error('未直接引用对话或改变了草稿')
+    if(location.hash==='#reference')return
+    if(location.hash==='#referenceLive'){
+      $('[aria-label="移除引用"]').click();await wait()
+      if($('.quoteLink')||box.value!=='保留这段需求')throw Error('移除引用影响草稿')
+      return
+    }
+    if(location.hash==='#referenceBody'){
+      $('.sendBtn').click();await wait()
+      const text=JSON.parse(sends.at(-1)).Request.UploadedFiles[0].Text
+      if(!text.includes('用户：检查服务启动')||!text.includes('Codex：正在检查前端启动命令')||/内部维护信息|待审批信息/.test(text))throw Error('引用正文筛选错误')
+      if($('.sentFiles')?.textContent.trim()!=='@检查服务启动')throw Error('发送中未显示引用标题')
+      const {SendID}=JSON.parse(sends.at(-1))
+      const Messages=[
+        {User:true,Context:true,Label:'你 · 附件 会话-2.txt',Body:'这个对话说了什么'},
+        {User:true,Context:true,Label:'你 · 附件 说明.txt、会话-2.txt、会话-3.txt · Fast 请求',Body:'对比这两段对话'}
+      ]
+      window.receiveWorkspace({Chats:Chats.map(c=>c.ID===1?{...c,SendID,Messages}:c),ProcessedSend:SendID,Selected:1,State:{Projects:[{ID:'p',Name:'Orvix'}]}})
+      await wait()
+      const labels=[...document.querySelectorAll('.sentFiles')].map(el=>el.textContent.trim())
+      if(labels.join('|')!=='@检查服务启动|说明.txt、@检查服务启动、@校验权限')throw Error('历史引用标题错误 '+labels)
+      return
+    }
+    if(location.hash==='#referenceSend'){
+      $('.sendBtn').click();await wait()
+      const req=JSON.parse(sends.at(-1)).Request,text=req.UploadedFiles[0].Text
+      if(req.Prompt!=='保留这段需求'||!text.includes('早期记录')||!text.includes('第 125 条消息'))throw Error('未随正文发送分页引用')
+      return
+    }
     if(!$('.attachFileChip'))throw Error('引用未添加')
     async function dragSession(index,cancel=false){
       const dataTransfer=new DataTransfer(),row=document.querySelectorAll('.sessionRow')[index]
@@ -663,6 +968,19 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       if(!$('.deskSides '+selector))throw Error('副屏缺少主对话控件 '+selector)
     }
     input($('.deskSides .composerInput'),'副屏独立草稿');await wait()
+    if(location.hash==='#split'){
+      const pane=$('.deskSides .composerInput')
+      const dataTransfer=new DataTransfer()
+      document.querySelectorAll('.sessionRow')[2].dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer}))
+      for(const type of ['dragover','drop'])pane.closest('.composerCard').dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}))
+      await wait()
+      if(!$('.deskSides .quoteLink')?.textContent.includes('校验权限')||document.querySelectorAll('.quoteLink').length!==2||pane.value!=='副屏独立草稿')throw Error('副屏拖入引用归属错误')
+      pane.focus()
+      pane.blur()
+      window.receiveWindowActive(false);await wait()
+      window.receiveWindowActive(true);await wait()
+      if(document.activeElement!==pane)throw Error('切回窗口未恢复副屏焦点')
+    }
     if(location.hash==='#replyPane'){
       const link=document.createElement('button'),img=new Image()
       link.className='chatPreview';img.src=sample.toDataURL();link.append(img)
@@ -774,19 +1092,23 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   check().then(()=>{if(!document.title.startsWith('ERROR'))document.title='CHECK_OK'}).catch(e=>document.title='ERROR '+e.message)
   </script>`)
   for(const [name,size] of [
-    ['remoteSettingsTransfer','900,720'],['remoteSettingsQR','900,720'],['remoteSettingsDark','560,640'],['remoteSettings','900,720'],['remoteSettingsSmall','560,640'],['settingsSmall','560,610'],['settings','1120,795'],['hubSmall','560,610'],['hub','1120,795'],['historyFindSmall','540,600'],
+    ['focus','1000,760'],
+    ['windowClose','1000,760'],['localUpdate','1000,760'],['handoff','1100,850'],['handoffConfirm','800,690'],
+    ['remoteSettingsWorker','900,760'],['remoteSettingsPhone','900,720'],['remoteSettingsTail','900,720'],['remoteSettingsTailSmall','560,690'],['remoteSettingsTailError','560,640'],
+    ['remoteSettingsAccount','900,720'],['remoteSettingsInstall','560,690'],['remoteSettingsLinked','900,720'],['remoteSettingsStart','900,720'],['remoteSettingsTransfer','900,720'],['remoteSettingsQR','900,720'],['remoteSettingsDark','560,640'],['remoteSettings','900,720'],['remoteSettingsSmall','560,640'],['settingsSmall','560,610'],['settings','1120,795'],['hubSmall','560,610'],['hub','1120,795'],['historyFindSmall','540,600'],
     ['automation','1110,740'],['automationSmall','540,650'],
     ['htmlDemo','1280,760'],['htmlDemoSmall','540,640'],
+    ['linkMenu','900,650'],
     ['services','1210,790'],['servicesFind','590,690'],['servicesTable','1120,720'],['fileLine','1050,730'],['historyFind','1120,720'],
-    ['sentImages','710,710'],
+    ['sentImages','710,710'],['sendReply','1150,810'],
     ['childrenSingle','1280,760'],['childrenIdle','1440,820'],['childrenList','1440,820'],['children','1440,820'],['childrenSmall','570,660'],['typography','1360,840'],['searchReply','1200,920'],
     ['fullAccess','900,690'],['fullAccessMenu','570,620'],
     ['splitPicker','640,540'],['splitPickerWide','720,540'],['shortTerminal','640,480'],['fileDrawer','640,480'],['fileDrawerTall','680,720'],['fileDrawerWide','1320,800'],
-    ['snip','1180,800'],['snipNew','760,740'],['replyImage','1280,840'],['replySmall','570,700'],['replyPane','1360,850'],['gallery','1280,840'],['gallerySmall','570,700'],['gallerySave','1060,760'],['paste','1060,760'],['paneSend','1440,900'],['permission','1240,820'],['models','1440,900'],['fourNarrow','720,800'],['four','1440,920'],['drag','1120,760'],['dragNarrow','720,800'],['mention','960,760'],['split','1440,900'],['chat','1150,810'],['markup','1280,840'],['small','610,760'],['narrow','720,800'],['quote','1060,760'],['stash','1060,760']]){
+    ['snip','1180,800'],['snipNew','760,740'],['replyImage','1280,840'],['replySmall','570,700'],['replyPane','1360,850'],['gallery','1280,840'],['gallerySmall','570,700'],['gallerySave','1060,760'],['paste','1060,760'],['paneSend','1440,900'],['permission','1240,820'],['models','1440,900'],['fourNarrow','720,800'],['four','1440,920'],['drag','1120,760'],['dragNarrow','720,800'],['referenceBody','960,760'],['referenceSend','960,760'],['referenceLive','620,760'],['reference','960,760'],['mention','960,760'],['split','1440,900'],['chat','1150,810'],['markup','1280,840'],['small','610,760'],['narrow','720,800'],['quoteHover','720,760'],['copyMenu','900,760'],['copyID','720,760'],['quote','1060,760'],['stash','1060,760']]){
     if(process.env.ORVIX_DESK_CASES&&!process.env.ORVIX_DESK_CASES.split(',').includes(name))continue
     const shot=path.join(dir,name+'.png')
     // 私有管道等待真实图片解码与编码，不依赖浏览器虚拟时钟。
-    const child=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--disable-sync','--remote-debugging-pipe',...(['markup','servicesFind','automationSmall','hubSmall','settingsSmall','remoteSettingsDark'].includes(name)?['--force-dark-mode']:[]),'--user-data-dir='+path.join(dir,'profile-'+name),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']})
+    const child=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--disable-sync','--remote-debugging-pipe',...(['markup','servicesFind','automationSmall','hubSmall','settingsSmall','remoteSettingsInstall','remoteSettingsDark','handoffConfirm'].includes(name)?['--force-dark-mode']:[]),'--user-data-dir='+path.join(dir,'profile-'+name),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']})
     let seq=0,buffer='',sessionId
     const calls=new Map()
     child.stdio[4].setEncoding('utf8').on('data',data=>{
