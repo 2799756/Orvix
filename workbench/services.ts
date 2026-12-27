@@ -3118,19 +3118,63 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       if (typeof document === 'undefined' || !document.hidden) desktop()
     }, 80)
   }
-  // 用户确认且设置写入完成后再通知主进程更新并退出。
-  async function restartForUpdate() {
-    if (await confirmAction('重启并更新', '将应用本地编译版本，停止当前 Agent、终端和受管服务。请先保存工作。', true)) {
-      if (!await settings.waitForSettings() && !await settings.persistSettings()) {
-        showToast('设置未能保存，已取消重启。请检查后重试。')
-        return
+  const updateStage = ref('')
+  const closingWindow = ref(false)
+  let closeTimer: number | undefined
+  let updateTimer: number | undefined
+  if (getCurrentScope()) onScopeDispose(() => {
+    if (updateTimer !== undefined) window.clearTimeout(updateTimer)
+    if (closeTimer !== undefined) window.clearTimeout(closeTimer)
+  })
+  // 正常关闭会销毁页面。若消息未送达，仍存活的页面可通过本机服务请求正常退出。
+  function closeWindow() {
+    if (!framed.value || closingWindow.value) return
+    closingWindow.value = true
+    const sent = frameAction('close')
+    closeTimer = window.setTimeout(async () => {
+      try {
+        const result = await apiRequest('/api/quit', 'POST', {confirm:true}, AbortSignal.timeout(4000))
+        if (!result?.exiting) throw Error('未收到退出回执，请按 Alt+F4 关闭窗口')
+        closeTimer = window.setTimeout(() => {
+          closingWindow.value = false
+          showToast('窗口尚未关闭，请按 Alt+F4 退出')
+        }, 5000)
+      } catch (err) {
+        closingWindow.value = false
+        showToast(err instanceof Error && !(err instanceof TypeError || err instanceof DOMException) ? err.message : '无法联系主进程，请按 Alt+F4 退出')
       }
-      frameAction('localUpdate')
+    }, sent ? 800 : 0)
+  }
+  // 设置写入超时后不再发送重启请求，避免恢复连接后意外退出。
+  async function restartForUpdate() {
+    if (!framed.value || updateStage.value || settings.globalSaving.value) return
+    if (!await confirmAction('重启并更新', '将应用本地编译版本，停止当前 Agent、终端和受管服务。请先保存工作。', true)) return
+    api.toast.value = ''
+    updateStage.value = '正在保存…'
+    try {
+      const saved = await Promise.race([
+        settings.waitForSettings().then(ok => ok || settings.persistSettings()),
+        new Promise<boolean>(resolve => { updateTimer = window.setTimeout(() => resolve(false), 10000) }),
+      ])
+      window.clearTimeout(updateTimer)
+      if (!saved) throw Error('设置未能保存，已取消重启。请检查后重试。')
+      updateStage.value = '正在启动更新…'
+      const result = await apiRequest('/api/local-update', 'POST', {confirm:true}, AbortSignal.timeout(15000))
+      if (!result?.started) throw Error('主进程未确认更新，请重试。')
+      updateStage.value = '重启中…'
+      updateTimer = window.setTimeout(() => {
+        updateStage.value = ''
+        showToast('旧版尚未退出，请保存工作后正常退出 Orvix。')
+      }, 30000)
+    } catch (err) {
+      window.clearTimeout(updateTimer)
+      updateStage.value = ''
+      showToast(err instanceof Error ? err.message : '无法启动更新，请检查本地编译版本。')
     }
   }
   function refreshDesktop() { if (!requests) desktop() }
   return {
-    framed, maximized, windowActive, frameAction, frameTarget, startFrameDrag, startFrameResize, restartForUpdate,
+    framed, maximized, windowActive, frameAction, frameTarget, startFrameDrag, startFrameResize, restartForUpdate, updateStage, closeWindow, closingWindow,
     switchTheme, taskMap, projectMeta, dock, dockVisible, dockProject, dockProjectID, expanded, dockSize,
     workspaceEl, fileDrawerWidth, resizeFileDrawer, dockRightSize, dockPlacement, effectiveDockPlacement, setDockPlacement, toggleDockPlacement,
     workspaceView, servicesOpen, focusedProjectID, focusOverviewProject,

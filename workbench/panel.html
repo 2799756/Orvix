@@ -67,7 +67,7 @@
   <div v-if="framed" class="windowButtons">
     <button title="最小化" aria-label="最小化" @click.stop="frameAction('minimize')"><svg viewBox="0 0 12 12"><path d="M1 6.5h10"/></svg></button>
     <button :title="maximized ? '还原' : '最大化'" :aria-label="maximized ? '还原' : '最大化'" @click.stop="frameAction('toggle')"><svg viewBox="0 0 12 12"><path :d="maximized ? 'M3.5 3.5v-2h7v7h-2 M1.5 3.5h7v7h-7z' : 'M1.5 1.5h9v9h-9z'"/></svg></button>
-    <button title="关闭窗口" aria-label="关闭窗口" @click.stop="frameAction('close')"><svg viewBox="0 0 12 12"><path d="M1.5 1.5l9 9m0-9-9 9"/></svg></button>
+    <button title="关闭窗口" aria-label="关闭窗口" :disabled="closingWindow" @click.stop="closeWindow()"><svg viewBox="0 0 12 12"><path d="M1.5 1.5l9 9m0-9-9 9"/></svg></button>
   </div>
   <!-- 连接异常悬浮提示条 -->
   <div v-if="connectionState !== 'online'" class="connBanner" :class="connectionState">

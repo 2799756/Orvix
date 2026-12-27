@@ -35,7 +35,6 @@ var (
 
 const (
 	shellUserCloseMsg = 0x8016
-	localUpdateMsg    = 0x8018
 	folderMsg         = 0x8013
 	profileDialogMsg  = 0x8017
 	wakeMsg           = 0x8005
@@ -312,12 +311,6 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 			q.result <- pickFolders(q.title, q.multi)
 		default:
 		}
-	case localUpdateMsg:
-		if err := startLocalUpdate(); err != nil {
-			warnNotice("无法重启并更新", err.Error(), "")
-			return 0
-		}
-		w.PostQuitMessage(0)
 	case shellUserCloseMsg, w.WM_CLOSE:
 		w.PostQuitMessage(0)
 	default:

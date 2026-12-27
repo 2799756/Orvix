@@ -28,6 +28,9 @@ import (
 
 type object = map[string]any
 type dashboard struct {
+	updating           atomic.Bool
+	startUpdate        func() error
+	requestExit        func() bool
 	remote             remoteServer
 	remoteChanges      map[chan struct{}]bool
 	port, sessionToken string
@@ -63,6 +66,8 @@ func startDashboard() (func(), error) {
 	// 工作台接通后立即后台加载模型，复用菜单请求的去重逻辑。
 	win.commands <- chatCommand{Action: "models"}
 	d := &dashboard{port: strconv.Itoa(ln.Addr().(*net.TCPAddr).Port), sessionToken: hex.EncodeToString(secret[:]), app: deck, window: win, shells: terminalSet{}, clients: map[chan []byte]bool{}}
+	d.startUpdate = startLocalUpdate
+	d.requestExit = func() bool { return w.PostMessage(wnd, w.WM_CLOSE, 0, 0) != 0 }
 	d.browser = newBrowserBridge("http://"+ln.Addr().String()+"/", d.broadcastEvent)
 	d.browserMCP = newBrowserMCPServer(d.browser, mcpToken)
 	registerBrowserRuntime(d.browser, "http://"+ln.Addr().String()+"/api/browser-mcp", mcpToken, d.app)
@@ -540,6 +545,42 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 			io.WriteString(out, "请按 Ctrl+Alt+D 重新打开 Orvix。")
 		} else {
 			fail(401, "会话已失效")
+		}
+		return
+	}
+	if path == "/api/local-update" || path == "/api/quit" {
+		if r.Method != "POST" || len(origins) != 1 || origins[0] != "http://"+r.Host {
+			fail(403, "请从本机工作台操作")
+			return
+		}
+		r.Body = http.MaxBytesReader(out, r.Body, 1024)
+		var q struct{ Confirm bool }
+		if decodeBody(r, &q) != nil || !q.Confirm || d.requestExit == nil || (path == "/api/local-update" && d.startUpdate == nil) {
+			fail(400, "无效的退出请求")
+			return
+		}
+		if path == "/api/quit" {
+			if !d.requestExit() {
+				fail(503, "主进程未收到退出请求，请按 Alt+F4 关闭窗口")
+				return
+			}
+			_ = json.NewEncoder(out).Encode(object{"exiting": true})
+			return
+		}
+		if !d.updating.CompareAndSwap(false, true) {
+			fail(409, "正在重启，请稍候")
+			return
+		}
+		if err := d.startUpdate(); err != nil {
+			d.updating.Store(false)
+			fail(400, err.Error())
+			return
+		}
+		_ = json.NewEncoder(out).Encode(object{"started": true})
+		_ = http.NewResponseController(out).Flush()
+		if !d.requestExit() {
+			d.updating.Store(false)
+			warnNotice("无法退出旧版", "更新程序已启动，请保存工作并正常退出 Orvix。", "")
 		}
 		return
 	}

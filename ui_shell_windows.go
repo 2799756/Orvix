@@ -650,8 +650,6 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 		w.PostMessage(s.hwnd, shellToggleMsg, 0, 0)
 	case "close":
 		w.PostMessage(s.hwnd, w.WM_CLOSE, 0, 0)
-	case "localUpdate":
-		w.PostMessage(s.parent, localUpdateMsg, 0, 0)
 	case "sync":
 		w.PostMessage(s.hwnd, shellSyncMsg, 0, 0)
 	case "active":
