@@ -143,7 +143,8 @@ export function mobileTools({ demo, active, page, online, notice, projectId, url
   async function command(action: string, data: object, done: (id: string) => void) {
     const reqProject = projectId.value
     if (busy.value || pendingMap.value[reqProject]?.requestId || !online.value) return
-    const requestId = crypto.randomUUID()
+    // HTTP over Tailscale lacks randomUUID, but getRandomValues is available.
+    const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
     const seq = generation
     busy.value = true
     notice.value = ''

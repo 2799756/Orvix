@@ -45,12 +45,13 @@ type remoteSession struct {
 }
 
 type commandRequest struct {
-	Selection *mobilemodel.Selection `json:"selection,omitempty"`
-	RequestID string                 `json:"requestId"`
-	Action    string                 `json:"action"`
-	ID        string                 `json:"id"`
-	Version   string                 `json:"version"`
-	Text      string                 `json:"text"`
+	Subproject string                 `json:"-"`
+	Selection  *mobilemodel.Selection `json:"selection,omitempty"`
+	RequestID  string                 `json:"requestId"`
+	Action     string                 `json:"action"`
+	ID         string                 `json:"id"`
+	Version    string                 `json:"version"`
+	Text       string                 `json:"text"`
 }
 
 type activeRun struct {
@@ -143,13 +144,16 @@ func (e *workspaceEngine) Stats() engineStats {
 }
 
 func (e *workspaceEngine) SessionViews(selected string) []remoteSession {
+	return e.projectViews(selected, "")
+}
+func (e *workspaceEngine) projectViews(selected, sub string) []remoteSession {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	projectName := truncateRunes(remoteText(e.project.Name), 64)
 	list := make([]*sessionRecord, 0, len(e.store.sessions))
 	for _, s := range e.store.sessions {
-		if s.ProjectID != e.project.ID || s.ProjectDir != e.project.Dir || s.Archived || s.ID == "" {
+		if s.Subproject != sub || s.ProjectID != e.project.ID || s.ProjectDir != e.project.Dir || s.Archived || s.ID == "" {
 			continue
 		}
 		list = append(list, s)
@@ -179,7 +183,7 @@ func (e *workspaceEngine) SessionViews(selected string) []remoteSession {
 			Version:  strconv.FormatInt(s.Version, 10),
 			Messages: []remoteMessage{},
 		}
-		if s.Workspace != "" {
+		if s.Workspace != "" || s.Subproject != "" {
 			v.Project = truncateRunes(remoteText(s.WorkspaceName), 64)
 		}
 		switch s.Status {
@@ -252,11 +256,11 @@ func buildRemoteMessages(msgs []storedMessage, partial, root string) ([]remoteMe
 	return out, before
 }
 
-func (e *workspaceEngine) history(id, key string, before int) (map[string]any, bool) {
+func (e *workspaceEngine) history(id, key string, before int, sub string) (map[string]any, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	s := e.store.sessions[id]
-	if s == nil || s.ProjectID != e.project.ID || s.ProjectDir != e.project.Dir || s.Archived || key != strconv.FormatInt(s.Version, 10) || before < 1 || before > len(s.Messages) {
+	if s == nil || s.Subproject != sub || s.ProjectID != e.project.ID || s.ProjectDir != e.project.Dir || s.Archived || key != strconv.FormatInt(s.Version, 10) || before < 1 || before > len(s.Messages) {
 		return nil, false
 	}
 	messages, next := buildRemoteMessages(s.Messages[:before], "", s.ProjectDir)
@@ -346,6 +350,9 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 	}
 
 	payload := req.Text
+	if req.Subproject != "" {
+		payload += "\x00project:" + req.Subproject
+	}
 	if req.Selection != nil {
 		if req.Action == "stop" {
 			return "", 400, "停止不能指定模型"
@@ -409,6 +416,11 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			e.mu.Unlock()
 			return "", http.StatusTooManyRequests, "当前运行任务已达上限，请稍后再试"
 		}
+		project, ok := e.subproject(req.Subproject)
+		if !ok {
+			e.mu.Unlock()
+			return "", 409, "项目已变更，请刷新后重试"
+		}
 		sid := e.store.nextSessionID()
 		nowMs := now.UnixMilli()
 		rec := &sessionRecord{
@@ -420,6 +432,10 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			Version:   1,
 			CreatedAt: nowMs,
 			UpdatedAt: nowMs,
+		}
+		if req.Subproject != "" {
+			rec.Subproject = req.Subproject
+			rec.WorkspaceName = project.Name
 		}
 		e.store.appendMessage(rec, "user", req.Text, nowMs)
 		op := &operationRecord{
@@ -448,7 +464,7 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			e.mu.Unlock()
 			return "", http.StatusInternalServerError, "记录操作失败"
 		}
-		e.startRunLocked(rec, e.project, key, req.Text, "", model)
+		e.startRunLocked(rec, project, key, req.Text, "", model)
 		e.notifyLocked()
 		e.mu.Unlock()
 		e.audit.Log(dev.ID, e.project.Name, "new", sid, "accepted", req.RequestID)
@@ -456,7 +472,7 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 
 	case "send":
 		rec, ok := e.store.sessions[req.ID]
-		if !ok || rec.ProjectID != e.project.ID || rec.ProjectDir != e.project.Dir || rec.Archived {
+		if !ok || rec.Subproject != req.Subproject || rec.ProjectID != e.project.ID || rec.ProjectDir != e.project.Dir || rec.Archived {
 			e.mu.Unlock()
 			return "", http.StatusNotFound, "会话不存在"
 		}
@@ -479,6 +495,15 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			return "", http.StatusConflict, "迁移项目目录已变更，请核对后重试"
 		}
 		prev := *rec
+		oldAgent := "Codex"
+		if rec.Selection != nil {
+			old, _ := e.cfg.modelCatalog().Resolve(*rec.Selection)
+			oldAgent = old.Agent
+		}
+		next, _ := e.cfg.modelCatalog().Resolve(*req.Selection)
+		if oldAgent != next.Agent {
+			rec.CodexThread = ""
+		}
 		rec.Selection = req.Selection
 		prevMsgs := append([]storedMessage(nil), rec.Messages...)
 		nowMs := now.UnixMilli()
@@ -517,7 +542,7 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 		}
 		threadID := rec.CodexThread
 		prompt := req.Text
-		if rec.Workspace != "" && threadID == "" {
+		if threadID == "" && len(prevMsgs) > 0 {
 			prompt = continuation(prevMsgs, prompt)
 		}
 		e.startRunLocked(rec, project, key, prompt, threadID, model)
@@ -528,7 +553,7 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 
 	case "stop":
 		rec, ok := e.store.sessions[req.ID]
-		if !ok || rec.ProjectID != e.project.ID || rec.ProjectDir != e.project.Dir || rec.Archived {
+		if !ok || rec.Subproject != req.Subproject || rec.ProjectID != e.project.ID || rec.ProjectDir != e.project.Dir || rec.Archived {
 			e.mu.Unlock()
 			return "", http.StatusNotFound, "会话不存在"
 		}
@@ -602,7 +627,12 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 	if run.selection.Write {
 		sandbox = "workspace-write"
 	}
-	res, err := e.runner.RunTurn(ctx, codexTurnRequest{
+	runner := e.runner
+	selected, _ := e.cfg.modelCatalog().Resolve(run.selection)
+	if selected.Agent == "Antigravity" {
+		runner = agyRunner{home: e.cfg.AgyHome, bin: "agy"}
+	}
+	res, err := runner.RunTurn(ctx, codexTurnRequest{
 		Project: run.project,
 		Prompt:  prompt,
 		Thread:  threadID,

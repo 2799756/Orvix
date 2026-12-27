@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"testing"
 	"time"
@@ -39,7 +41,7 @@ func TestTailOwner(t *testing.T) {
 
 func TestTailGateway(t *testing.T) {
 	const host = "pc.example.ts.net:17838"
-	g := gateway{host: host, workspace: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	g := gateway{scheme: "https", host: host, workspace: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != host || r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
 			t.Error("unexpected credential forwarding")
 		}
@@ -83,7 +85,7 @@ func TestTailLocalBrowser(t *testing.T) {
 	lc := &local.Client{OmitAuth: true, Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", fake.Listener.Addr().String())
 	}}
-	g := gateway{client: lc, owner: 9, host: "studio.example.ts.net:17838"}
+	g := gateway{scheme: "https", client: lc, owner: 9, host: "studio.example.ts.net:17838"}
 	g.workspace = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/remote/v1/bootstrap":
@@ -139,5 +141,41 @@ func TestTailLocalBrowser(t *testing.T) {
 		if res.StatusCode != tt.status || tt.status == 200 && !strings.Contains(string(b), "/h/server/") {
 			t.Fatal(res.StatusCode)
 		}
+	}
+}
+
+func TestTailIPAccess(t *testing.T) {
+	st := &ipnstate.Status{Self: &ipnstate.PeerStatus{}, TailscaleIPs: []netip.Addr{netip.MustParseAddr("fd7a:115c:a1e0::1"), netip.MustParseAddr("100.85.140.37")}}
+	scheme, host := tailEndpoint(st)
+	if scheme != "http" || host != "100.85.140.37:17838" || deviceTitle(host) != "100.85.140.37" {
+		t.Fatal(scheme, host)
+	}
+	origin := scheme + "://" + host
+	g := gateway{scheme: scheme, host: host, workspace: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Origin") != origin {
+			t.Error("origin mismatch")
+		}
+		w.WriteHeader(204)
+	})}
+	for _, tc := range []struct {
+		host, from string
+		want       int
+	}{{host, origin, 204}, {host, "https://" + host, 403}, {"bad.example", origin, 403}, {host, "", 403}} {
+		req := httptest.NewRequest("POST", origin+"/h/server/remote/v1/commands", nil)
+		req.Host = tc.host
+		req.Header.Set("Origin", tc.from)
+		w := httptest.NewRecorder()
+		g.serve(w, req, origin, false)
+		if w.Code != tc.want {
+			t.Errorf("%+v: %d", tc, w.Code)
+		}
+	}
+	st.Self.DNSName = "orvix.example.ts.net."
+	if s, _ := tailEndpoint(st); s != "http" {
+		t.Fatal("MagicDNS without certificate")
+	}
+	st.CertDomains = []string{"orvix.example.ts.net"}
+	if s, h := tailEndpoint(st); s != "https" || h != "orvix.example.ts.net:17838" {
+		t.Fatal(s, h)
 	}
 }

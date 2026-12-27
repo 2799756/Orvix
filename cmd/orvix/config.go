@@ -59,6 +59,9 @@ type serverConfig struct {
 	CodexModel        string
 	CodexModels       string
 	cachedModels      []cachedModel
+	AgyHome           string
+	AgyModels         string
+	Subprojects       bool
 	CodexEffort       string
 	TurnTimeout       time.Duration
 	ShutdownTimeout   time.Duration
@@ -484,6 +487,16 @@ func (c *serverConfig) normalize() (verifiedProject, error) {
 		sandbox = "read-only"
 	}
 	c.CodexSandbox = sandbox
+	if c.AgyModels != "" {
+		if !filepath.IsAbs(c.AgyHome) || isWithinDir(c.AgyHome, proj.Dir) || len(c.AgyModels) > 8192 {
+			return verifiedProject{}, errors.New("AGY 账号目录或模型列表无效")
+		}
+		for _, name := range strings.Split(c.AgyModels, ",") {
+			if name == "" || validateModelName(name) != nil {
+				return verifiedProject{}, errors.New("AGY 模型列表无效")
+			}
+		}
+	}
 	if c.CodexModels != "" {
 		if c.CodexModel != "" || len(c.CodexModels) > 8192 {
 			return verifiedProject{}, errors.New("请只配置固定模型或模型列表之一，列表最长 8192 字节")

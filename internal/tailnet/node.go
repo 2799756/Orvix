@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,6 +48,30 @@ func checkOwner(dir string, id tailcfg.UserID) error {
 		return errors.New("Tailscale 身份已变更，请核对原登录账号")
 	}
 	return nil
+}
+
+func tailIP(ips []netip.Addr) string {
+	var fallback string
+	for _, ip := range ips {
+		if !ip.IsValid() || ip.IsUnspecified() {
+			continue
+		}
+		if ip.Is4() {
+			return net.JoinHostPort(ip.String(), port)
+		}
+		fallback = net.JoinHostPort(ip.String(), port)
+	}
+	return fallback
+}
+
+// Keep HTTPS for networks with certificates enabled. Otherwise the transport
+// is encrypted by tsnet and the peer identity is verified on each request.
+func tailEndpoint(st *ipnstate.Status) (string, string) {
+	name := strings.TrimSuffix(st.Self.DNSName, ".")
+	if strings.HasSuffix(name, ".ts.net") && slices.Contains(st.CertDomains, name) {
+		return "https", net.JoinHostPort(name, port)
+	}
+	return "http", tailIP(st.TailscaleIPs)
 }
 
 func Run(ctx context.Context, dir string, workspace http.Handler, update func(State), browser func(func() (string, error))) error {
@@ -90,31 +115,38 @@ func Run(ctx context.Context, dir string, workspace http.Handler, update func(St
 		return errors.New("请使用未添加标签的个人 Tailscale 设备")
 	}
 	hostname := strings.TrimSuffix(self.DNSName, ".")
-	if !strings.HasSuffix(hostname, ".ts.net") || !slices.Contains(st.CertDomains, hostname) {
-		return errors.New("请在 Tailscale 管理台开启 MagicDNS 和 HTTPS 证书")
+	scheme, host := tailEndpoint(st)
+	if host == "" {
+		return errors.New("未获取到 Tailscale 私网地址")
 	}
+	origin := scheme + "://" + host
 	if err := checkOwner(dir, self.UserID); err != nil {
 		return err
 	}
 	state.Login = ""
-	state.Status = "正在准备 HTTPS 证书"
-	update(state)
-	certCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	cert, key, err := lc.CertPair(certCtx, hostname)
-	cancel()
-	if err != nil {
-		return errors.New("内置节点未能获取 HTTPS 证书，请检查 Tailscale 的 MagicDNS 和证书设置")
+	if scheme == "https" {
+		state.Status = "正在准备 HTTPS 证书"
+		update(state)
+		certCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		cert, key, err := lc.CertPair(certCtx, hostname)
+		cancel()
+		if err != nil {
+			return errors.New("内置节点未能获取 HTTPS 证书，请检查 Tailscale 的 MagicDNS 和证书设置")
+		}
+		if _, err = tls.X509KeyPair(cert, key); err != nil {
+			return errors.New("Tailscale HTTPS 证书无效")
+		}
 	}
-	if _, err = tls.X509KeyPair(cert, key); err != nil {
-		return errors.New("Tailscale HTTPS 证书无效")
-	}
-	host := net.JoinHostPort(hostname, port)
 	var listeners []net.Listener
 	for _, ip := range st.TailscaleIPs {
 		if !ip.IsValid() || ip.IsUnspecified() {
 			continue
 		}
-		ln, err := embedded.Listen("tcp", net.JoinHostPort(ip.String(), port))
+		addr := net.JoinHostPort(ip.String(), port)
+		if scheme == "http" && addr != host {
+			continue
+		}
+		ln, err := embedded.Listen("tcp", addr)
 		if err == nil {
 			listeners = append(listeners, ln)
 			defer ln.Close()
@@ -123,14 +155,14 @@ func Run(ctx context.Context, dir string, workspace http.Handler, update func(St
 	if len(listeners) == 0 {
 		return errors.New("无法监听 Tailscale 私网地址，请检查 17838 端口")
 	}
-	g := &gateway{client: lc, owner: self.UserID, host: host, workspace: workspace, dial: embedded.Dial}
+	g := &gateway{client: lc, owner: self.UserID, host: host, scheme: scheme, workspace: workspace, dial: embedded.Dial}
 	srv := server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		who, err := lc.WhoIs(r.Context(), r.RemoteAddr)
 		if err != nil || !authorized(who, self.UserID) {
 			w.WriteHeader(403)
 			return
 		}
-		g.serve(w, r, "https://"+host, false)
+		g.serve(w, r, origin, false)
 	}))
 	defer srv.Close()
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(hi *tls.ClientHelloInfo) (*tls.Certificate, error) {
@@ -141,10 +173,15 @@ func Run(ctx context.Context, dir string, workspace http.Handler, update func(St
 	}}
 	done := make(chan error, len(listeners))
 	for _, ln := range listeners {
-		go func() { done <- srv.Serve(tls.NewListener(ln, cfg)) }()
+		go func() {
+			if scheme == "https" {
+				ln = tls.NewListener(ln, cfg)
+			}
+			done <- srv.Serve(ln)
+		}()
 	}
 	state.Login = ""
-	state.Origin = "https://" + host
+	state.Origin = origin
 	state.Status = "在线"
 	if browser != nil {
 		open, closeLocal, err := g.localBrowser()
@@ -164,7 +201,7 @@ func Run(ctx context.Context, dir string, workspace http.Handler, update func(St
 			return errors.New("Tailscale 私网监听已停止")
 		case <-time.After(30 * time.Second):
 			now, err := lc.StatusWithoutPeers(ctx)
-			if err != nil || now.BackendState != "Running" || !personal(now.Self, self.UserID) || now.Self.ID != self.ID || now.Self.DNSName != self.DNSName {
+			if err != nil || now.BackendState != "Running" || !personal(now.Self, self.UserID) || now.Self.ID != self.ID || now.Self.DNSName != self.DNSName || !slices.Equal(now.TailscaleIPs, st.TailscaleIPs) {
 				return errors.New("Tailscale 已断开或切换身份，请重新连接")
 			}
 		}

@@ -24,6 +24,7 @@ type gateway struct {
 	client    *local.Client
 	owner     tailcfg.UserID
 	host      string
+	scheme    string
 	workspace http.Handler
 	dial      func(context.Context, string, string) (net.Conn, error)
 }
@@ -41,11 +42,19 @@ func (g *gateway) peers(ctx context.Context) []peer {
 			continue
 		}
 		name := strings.TrimSuffix(p.DNSName, ".")
-		if !strings.HasSuffix(name, ".ts.net") || strings.ContainsAny(name, "/:@?#%") {
+		ip := tailIP(p.TailscaleIPs)
+		if ip == "" {
 			continue
 		}
+		host := ip
+		if g.scheme == "https" {
+			if !strings.HasSuffix(name, ".ts.net") || strings.ContainsAny(name, "/:@?#%") {
+				continue
+			}
+			host = net.JoinHostPort(name, port)
+		}
 		digest := sha256.Sum256([]byte(p.ID))
-		list = append(list, peer{hex.EncodeToString(digest[:16]), net.JoinHostPort(name, port), net.JoinHostPort(p.TailscaleIPs[0].String(), port)})
+		list = append(list, peer{hex.EncodeToString(digest[:16]), host, ip})
 	}
 	return list
 }
@@ -55,7 +64,7 @@ func (g *gateway) request(ctx context.Context, p peer, r *http.Request) (*http.R
 	tr := &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 20 * time.Second, DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) { return g.dial(ctx, network, p.IP) }}
 	req := r.Clone(ctx)
 	req.RequestURI = ""
-	req.URL.Scheme = "https"
+	req.URL.Scheme = g.scheme
 	req.URL.Host = p.Host
 	req.Host = p.Host
 	req.Header = make(http.Header)
@@ -64,7 +73,7 @@ func (g *gateway) request(ctx context.Context, p peer, r *http.Request) (*http.R
 			req.Header.Set(k, v)
 		}
 	}
-	req.Header.Set("Origin", "https://"+p.Host)
+	req.Header.Set("Origin", g.scheme+"://"+p.Host)
 	return tr.RoundTrip(req)
 }
 
@@ -75,6 +84,9 @@ type device struct {
 
 func deviceTitle(host string) string {
 	name := strings.TrimSuffix(host, ":"+port)
+	if net.ParseIP(strings.Trim(name, "[]")) != nil {
+		return name
+	}
 	if head, _, ok := strings.Cut(name, "."); ok && head != "" {
 		return head
 	}
@@ -215,7 +227,7 @@ func (g *gateway) list(w http.ResponseWriter, r *http.Request, local bool) {
 			if res.StatusCode != 204 || res.Header.Get("Orvix-Device") != "1" {
 				return
 			}
-			link := "https://" + p.Host + "/h/server/"
+			link := g.scheme + "://" + p.Host + "/h/server/"
 			if local {
 				link = "/h/" + p.ID + "/"
 			}
@@ -259,7 +271,7 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request, origin string, l
 	req.Header.Del("X-Forwarded-Proto")
 	req.Host = g.host
 	if r.Header.Get("Origin") != "" {
-		req.Header.Set("Origin", "https://"+g.host)
+		req.Header.Set("Origin", g.scheme+"://"+g.host)
 	}
 	if strings.HasPrefix(path, "/h/") {
 		id, tail, ok := strings.Cut(path[3:], "/")

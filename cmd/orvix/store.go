@@ -31,6 +31,7 @@ type storedMessage struct {
 }
 
 type sessionRecord struct {
+	Subproject    string                 `json:"subproject,omitempty"`
 	Workspace     string                 `json:"workspace,omitempty"`
 	WorkspaceName string                 `json:"workspaceName,omitempty"`
 	Selection     *mobilemodel.Selection `json:"selection,omitempty"`

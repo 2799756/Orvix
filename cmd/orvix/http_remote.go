@@ -191,12 +191,23 @@ func (s *remoteHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else if s.cfg.Hub {
 			host = s.cfg.ProjectName
 		}
+		var projects []projectOption
+		var projectID string
+		if s.cfg.Subprojects {
+			projects = s.engine.projectOptions()
+			projectID = projects[0].ID
+			for _, p := range projects {
+				if p.ID == r.URL.Query().Get("project") {
+					projectID = p.ID
+				}
+			}
+		}
 		var catalog any
 		if dev.CanWrite {
 			catalog = s.cfg.modelCatalog()
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"catalog":    catalog,
+			"catalog": catalog, "projects": projects, "projectId": projectID,
 			"host":       host,
 			"project":    truncateRunes(remoteText(s.cfg.ProjectName), 64),
 			"csrf":       dev.CSRF,
@@ -244,7 +255,7 @@ func (s *remoteHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		q := r.URL.Query()
 		before, _ := strconv.Atoi(q.Get("before"))
-		page, ok := s.engine.history(q.Get("id"), q.Get("key"), before)
+		page, ok := s.engine.history(q.Get("id"), q.Get("key"), before, s.engine.projectKey(r))
 		if !ok || dev.Ctx.Err() != nil {
 			writeJSONError(w, 409, "会话已变化或不可访问")
 			return
@@ -268,6 +279,7 @@ func (s *remoteHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusBadRequest, "命令请求格式无效")
 			return
 		}
+		req.Subproject = s.engine.projectKey(r)
 		sid, status, errMsg := s.engine.ExecuteCommand(dev, req)
 		if status != http.StatusOK {
 			writeJSONError(w, status, errMsg)
@@ -442,7 +454,7 @@ func (s *remoteHTTPServer) handleEvents(w http.ResponseWriter, r *http.Request, 
 		if ctx.Err() != nil || s.engine.VerifyProject() != nil {
 			return false
 		}
-		frame := sseEventBytes("snapshot", s.engine.SessionViews(selected))
+		frame := sseEventBytes("snapshot", s.engine.projectViews(selected, s.engine.projectKey(r)))
 		if ctx.Err() != nil || s.engine.VerifyProject() != nil {
 			return false
 		}

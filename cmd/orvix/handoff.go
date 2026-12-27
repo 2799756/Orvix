@@ -141,7 +141,10 @@ func (e *workspaceEngine) transfer(ctx context.Context, q handoff.Request) (hand
 }
 
 func (e *workspaceEngine) sessionProject(rec *sessionRecord) (verifiedProject, error) {
-	p := e.project
+	p, ok := e.subproject(rec.Subproject)
+	if !ok {
+		return p, errors.New("项目已失效")
+	}
 	if rec.Workspace != "" {
 		if len(rec.Workspace) != 32 || strings.Trim(rec.Workspace, "0123456789abcdef") != "" {
 			return p, errors.New("迁移项目路径无效")

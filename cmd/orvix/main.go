@@ -124,6 +124,9 @@ func bindServerFlags(fs *flag.FlagSet, cfg *serverConfig) {
 	fs.BoolVar(&cfg.CanWrite, "can-write", envBool("ORVIX_CAN_WRITE", false), "允许手机端发起、继续和停止受限 Codex 任务（默认关闭）")
 	fs.StringVar(&cfg.CodexBin, "codex-bin", envString("ORVIX_CODEX_BIN", "codex"), "Codex CLI 路径或命令名")
 	fs.StringVar(&cfg.CodexSandbox, "codex-sandbox", envString("ORVIX_CODEX_SANDBOX", defaultSandboxMode), "Codex 沙箱策略：read-only 或 workspace-write")
+	fs.StringVar(&cfg.AgyHome, "agy-home", envString("ORVIX_AGY_HOME", ""), "独立 AGY 用户目录")
+	fs.StringVar(&cfg.AgyModels, "agy-models", envString("ORVIX_AGY_MODELS", ""), "可选 AGY 模型列表")
+	fs.BoolVar(&cfg.Subprojects, "subprojects", envBool("ORVIX_SUBPROJECTS", false), "允许选择授权目录下的一级项目")
 	fs.StringVar(&cfg.CodexModels, "codex-models", envString("ORVIX_CODEX_MODELS", ""), "可选 Codex 模型列表，逗号分隔，首项默认")
 	fs.StringVar(&cfg.CodexModel, "codex-model", envString("ORVIX_CODEX_MODEL", ""), "可选固定 Codex 模型")
 	fs.StringVar(&cfg.CodexEffort, "codex-effort", envString("ORVIX_CODEX_EFFORT", ""), "可选固定推理强度（low/medium/high/xhigh）")
@@ -206,7 +209,11 @@ func startDaemon(cfg serverConfig, runner turnRunner) (*daemonRuntime, error) {
 	}
 	audit := newAuditLogger(cfg.DataDir)
 	if runner == nil {
-		runner = newCodexExecRunner(cfg.CodexBin)
+		codex := newCodexExecRunner(cfg.CodexBin)
+		if key := os.Getenv("CPA_API_KEY"); key != "" {
+			codex.extraEnv = append(codex.extraEnv, "CPA_API_KEY="+key)
+		}
+		runner = codex
 		if cfg.CanWrite && cfg.CodexModel == "" && cfg.CodexModels == "" {
 			cfg.cachedModels = cachedCodexModels(project.Dir)
 		}

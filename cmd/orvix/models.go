@@ -104,6 +104,12 @@ func (c serverConfig) modelCatalog() mobilemodel.Catalog {
 		}
 		catalog.Models = append(catalog.Models, m)
 	}
+	for _, value := range strings.Split(c.AgyModels, ",") {
+		if value == "" {
+			continue
+		}
+		catalog.Models = append(catalog.Models, mobilemodel.Model{ID: mobilemodel.ID("Antigravity", "", value), Agent: "Antigravity", Name: value, Value: value, Efforts: []string{"low", "medium", "high", "xhigh"}, Default: "high"})
+	}
 	return catalog
 }
 func (c serverConfig) defaultSelection() mobilemodel.Selection {
@@ -111,7 +117,7 @@ func (c serverConfig) defaultSelection() mobilemodel.Selection {
 }
 func (c serverConfig) modelFor(s mobilemodel.Selection) (string, error) {
 	m, ok := c.modelCatalog().Resolve(s)
-	if !ok || c.CodexEffort != "" && s.Effort != c.CodexEffort {
+	if !ok || m.Agent == "Codex" && c.CodexEffort != "" && s.Effort != c.CodexEffort {
 		return "", errors.New("模型或强度已不可用，请刷新后重新选择")
 	}
 	if s.Write && c.CodexSandbox != "workspace-write" {
