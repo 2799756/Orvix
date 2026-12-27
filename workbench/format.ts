@@ -78,7 +78,7 @@ function chatFileButton(value: string): string {
   if (/^[a-z]:[\\/]/i.test(target)) return localFileButton(target, '', location)
   const path = target.replace(/\\/g, '/').replace(/^\.\//, '')
   if (!/^[\p{L}\d_.-]+(?:\/[\p{L}\d_.-]+)*$/u.test(path) || path.split('/').some(part => /[.]$/.test(part))) return ''
-  if (!previewableChatFile(path) && !/\.(exe|pdf|png|jpe?g|gif|webp)$/i.test(path)) return ''
+  if (!previewableChatFile(path) && !/\.(exe|msi|apk|pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|csv|tsv|epub|png|jpe?g|gif|webp|svg|bmp|ico|heic|avif|tiff?|zip|7z|rar|tar|gz|tgz|bz2|xz|zst|mp3|wav|flac|ogg|aac|m4a|mp4|mov|mkv|webm|avi|srt|vtt|bin|db|sqlite3?|patch|diff|jsonl|ipynb)$/i.test(path)) return ''
   return `<button type="button" class="projectLink" data-project-file="${path}"${fileLineAttribute(location)} title="${path}">${value}</button>`
 }
 

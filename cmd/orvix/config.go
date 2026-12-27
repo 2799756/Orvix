@@ -38,37 +38,42 @@ type verifiedProject struct {
 }
 
 type serverConfig struct {
-	Linked            bool
-	Tailscale         bool
-	Hub               bool
-	AutoHTTPS         bool
-	STUN              bool
-	Origin            string
-	Host              string
-	Port              int
-	ProjectID         string
-	ProjectName       string
-	ProjectDir        string
-	AssetsDir         string
-	DataDir           string
-	ConfigDir         string
-	SocketPath        string
-	CanWrite          bool
-	CodexBin          string
-	CodexSandbox      string
-	CodexModel        string
-	CodexModels       string
-	cachedModels      []cachedModel
-	AgyHome           string
-	AgyModels         string
-	Subprojects       bool
-	CodexEffort       string
-	TurnTimeout       time.Duration
-	ShutdownTimeout   time.Duration
-	MaxStreams        int
-	MaxConcurrentRuns int
-	KeepaliveInterval time.Duration
-	DebounceInterval  time.Duration
+	ClaudeBin, ClaudeModels string
+	Linked                  bool
+	Tailscale               bool
+	Hub                     bool
+	AutoHTTPS               bool
+	STUN                    bool
+	Origin                  string
+	Host                    string
+	Port                    int
+	ProjectID               string
+	ProjectName             string
+	ProjectDir              string
+	AssetsDir               string
+	DataDir                 string
+	ConfigDir               string
+	SocketPath              string
+	CanWrite                bool
+	CodexBin                string
+	CodexSandbox            string
+	CodexModel              string
+	CodexModels             string
+	cachedModels            []cachedModel
+	AgyHome                 string
+	AgyModels               string
+	AgySecondHome           string
+	AgySecondModels         string
+	AgyLabel                string
+	AgySecondLabel          string
+	Subprojects             bool
+	CodexEffort             string
+	TurnTimeout             time.Duration
+	ShutdownTimeout         time.Duration
+	MaxStreams              int
+	MaxConcurrentRuns       int
+	KeepaliveInterval       time.Duration
+	DebounceInterval        time.Duration
 }
 
 func defaultConfigDir() (string, error) {
@@ -487,15 +492,8 @@ func (c *serverConfig) normalize() (verifiedProject, error) {
 		sandbox = "read-only"
 	}
 	c.CodexSandbox = sandbox
-	if c.AgyModels != "" {
-		if !filepath.IsAbs(c.AgyHome) || isWithinDir(c.AgyHome, proj.Dir) || len(c.AgyModels) > 8192 {
-			return verifiedProject{}, errors.New("AGY 账号目录或模型列表无效")
-		}
-		for _, name := range strings.Split(c.AgyModels, ",") {
-			if name == "" || validateModelName(name) != nil {
-				return verifiedProject{}, errors.New("AGY 模型列表无效")
-			}
-		}
+	if err := c.validateAgyAccounts(proj.Dir); err != nil {
+		return verifiedProject{}, err
 	}
 	if c.CodexModels != "" {
 		if c.CodexModel != "" || len(c.CodexModels) > 8192 {

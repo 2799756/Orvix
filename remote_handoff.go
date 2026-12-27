@@ -28,7 +28,7 @@ func (a *desktopAccount) catalog(w http.ResponseWriter) {
 	out := handoff.Result{}
 	for _, p := range e.scopes() {
 		row := handoff.Project{ID: p.ID, Name: p.Name}
-		for _, s := range e.d.remoteSessionViews(p.ID, "", false) {
+		for _, s := range e.d.remoteSessionViews(p.ID, "", remoteGrants{}) {
 			row.Chats = append(row.Chats, handoff.Chat{ID: s.ID, Title: s.Title, Status: s.Status, Version: s.Version})
 		}
 		out.Projects = append(out.Projects, row)

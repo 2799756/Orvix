@@ -10,7 +10,9 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"orvix/internal/mobilemodel"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,7 +22,7 @@ import (
 const (
 	maxAssetBytes       = 8 << 20
 	maxPairBodyBytes    = 1024
-	maxCommandBodyBytes = 256 << 10
+	maxCommandBodyBytes = (256 << 10) + (16 << 20)
 	sseWriteTimeout     = 10 * time.Second
 )
 
@@ -202,11 +204,19 @@ func (s *remoteHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		full := s.engine.full(dev)
+		key, subscribed := s.auth.pushStatus(dev.ID)
+		services := full && len(mobileUnits()) > 0
 		var catalog any
 		if dev.CanWrite {
-			catalog = s.cfg.modelCatalog()
+			available := s.cfg.modelCatalog()
+			if !full {
+				available.Models = slices.DeleteFunc(available.Models, func(m mobilemodel.Model) bool { return m.Agent == "Claude Code" })
+			}
+			catalog = available
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
+			"allowFull": full, "images": dev.CanWrite, "changes": full, "fileDownloads": full, "textFiles": full, "approve": full, "respond": full, "services": services, "logs": services, "pushKey": key, "subscribed": subscribed,
 			"catalog": catalog, "projects": projects, "projectId": projectID,
 			"host":       host,
 			"project":    truncateRunes(remoteText(s.cfg.ProjectName), 64),
@@ -216,6 +226,43 @@ func (s *remoteHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 
+	case r.Method == "POST" && (path == "/remote/v1/file" || path == "/remote/v1/text-file" || path == "/remote/v1/push" || path == "/remote/v1/unsubscribe"):
+		d, ok := s.authenticate(w, r, true)
+		if !ok {
+			return
+		}
+		if !isJSONContentType(r) || !s.auth.VerifyCSRF(d.CSRF, r.Header.Get("X-CSRF-Token")) {
+			w.WriteHeader(403)
+			return
+		}
+		if path == "/remote/v1/push" || path == "/remote/v1/unsubscribe" {
+			s.auth.mobilePush(w, r, d.ID)
+			return
+		}
+		if !s.engine.full(d) {
+			w.WriteHeader(403)
+			return
+		}
+		s.mobileFile(w, r, d)
+	case r.Method == "GET" && (path == "/remote/v1/changes" || path == "/remote/v1/services" || path == "/remote/v1/service-log"):
+		d, ok := s.authenticate(w, r, true)
+		if !ok {
+			return
+		}
+		if !s.engine.full(d) {
+			w.WriteHeader(403)
+			return
+		}
+		if path != "/remote/v1/changes" {
+			mobileServices(w, r, d)
+			return
+		}
+		changes, ok := s.engine.getChanges(r)
+		if !ok {
+			w.WriteHeader(409)
+			return
+		}
+		writeJSON(w, 200, changes)
 	case r.Method == http.MethodPost && path == "/remote/v1/logout":
 		if !isJSONContentType(r) {
 			w.WriteHeader(http.StatusUnsupportedMediaType)
@@ -454,7 +501,19 @@ func (s *remoteHTTPServer) handleEvents(w http.ResponseWriter, r *http.Request, 
 		if ctx.Err() != nil || s.engine.VerifyProject() != nil {
 			return false
 		}
-		frame := sseEventBytes("snapshot", s.engine.projectViews(selected, s.engine.projectKey(r)))
+		views := s.engine.projectViews(selected, s.engine.projectKey(r))
+		if !s.engine.full(dev) {
+			for i := range views {
+				v := &views[i]
+				if v.ApprovalID != "" || v.Status == "待回复" {
+					v.ApprovalID = ""
+					v.Approval = ""
+					v.Questions = nil
+					v.Summary = "待回复"
+				}
+			}
+		}
+		frame := sseEventBytes("snapshot", views)
 		if ctx.Err() != nil || s.engine.VerifyProject() != nil {
 			return false
 		}

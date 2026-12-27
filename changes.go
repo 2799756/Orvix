@@ -4,10 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
-	"io"
 	"io/fs"
+	"orvix/internal/projectfile"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -59,26 +58,7 @@ type roundChanges struct {
 	notice                 string
 }
 
-// reviewable 只接受项目相对路径，排除元数据、密钥和常见本地凭证。
-func reviewable(name string) bool {
-	if !fs.ValidPath(name) || name == "." || !filepath.IsLocal(filepath.FromSlash(name)) || strings.ContainsAny(name, "\\:\x00\r\n") {
-		return false
-	}
-	for part := range strings.SplitSeq(strings.ToLower(name), "/") {
-		switch part {
-		case ".git", ".svn", ".hg", ".ssh", ".aws", ".gnupg", ".npmrc", ".netrc", "id_rsa", "id_ed25519", "credentials.json", "auth.json", "node_modules", ".venv", ".tools":
-			return false
-		}
-		if strings.TrimRight(part, " .") != part || strings.HasPrefix(part, ".env") || strings.HasSuffix(part, ".env") {
-			return false
-		}
-		switch filepath.Ext(part) {
-		case ".key", ".pem", ".pfx", ".p12", ".jks":
-			return false
-		}
-	}
-	return true
-}
+func reviewable(name string) bool { return projectfile.Reviewable(name) }
 
 // readImage 逐层拒绝链接及特殊文件，读取后再次核对文件身份与修改时间。
 func readImage(root *os.Root, name string) (fileImage, error) {
@@ -87,52 +67,16 @@ func readImage(root *os.Root, name string) (fileImage, error) {
 
 // readLimitedImage 按用途限制读取大小，保留路径与文件一致性检查。
 func readLimitedImage(root *os.Root, name string, limit int) (fileImage, error) {
-	var zero fileImage
-	if !reviewable(name) {
-		return zero, fmt.Errorf("路径不在可预览范围")
+	image, err := readProjectBytes(root, name, limit)
+	if err == nil && (bytes.IndexByte(image.data, 0) >= 0 || !utf8.Valid(image.data)) {
+		return fileImage{}, fmt.Errorf("二进制或非 UTF-8 文件")
 	}
-	path := ""
-	for part := range strings.SplitSeq(name, "/") {
-		path = filepath.Join(path, part)
-		info, err := root.Lstat(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			return zero, nil
-		}
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && !info.Mode().IsRegular()) {
-			return zero, fmt.Errorf("跳过链接或特殊文件")
-		}
-		if info.IsDir() {
-			continue
-		}
-		if info.Size() > int64(limit) {
-			return zero, fmt.Errorf("文件超过 %d MiB", limit>>20)
-		}
-	}
-	f, err := root.Open(path)
-	if err != nil {
-		return zero, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return zero, fmt.Errorf("不是普通文件")
-	}
-	if info.Size() > int64(limit) {
-		return zero, fmt.Errorf("文件超过 %d MiB", limit>>20)
-	}
-	data := make([]byte, int(info.Size()))
-	_, err = io.ReadFull(f, data)
-	if err != nil {
-		return zero, err
-	}
-	end, err := root.Lstat(path)
-	if err != nil || !os.SameFile(info, end) || !info.ModTime().Equal(end.ModTime()) || int64(len(data)) != end.Size() || len(data) > limit {
-		return zero, fmt.Errorf("文件读取期间已变化")
-	}
-	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		return zero, fmt.Errorf("二进制或非 UTF-8 文件")
-	}
-	return fileImage{data, info.Mode().Perm(), true}, nil
+	return image, err
+}
+
+func readProjectBytes(root *os.Root, name string, limit int) (fileImage, error) {
+	f, err := projectfile.Read(root, name, limit)
+	return fileImage{f.Data, f.Mode, f.Present}, err
 }
 
 // captureTree 仅缓存普通文本，Git 项目按索引和未忽略路径选取，记录被排除的路径以防误判为新增。

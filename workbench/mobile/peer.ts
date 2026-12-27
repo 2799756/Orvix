@@ -67,7 +67,7 @@ export function openPeer(prefix: string, csrf: string, stun: boolean, ready: () 
       dc.binaryType = 'arraybuffer'
       let output: ReadableStreamDefaultController<Uint8Array> | undefined
       let done = false
-      const timer = window.setTimeout(abort, 20000)
+      const timer = window.setTimeout(abort, path.split('?')[0].endsWith('/remote/v1/file') ? 120000 : 20000)
       function finish() {
         done = true
         clearTimeout(timer)

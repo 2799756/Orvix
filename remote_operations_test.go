@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -125,5 +126,58 @@ func TestRemoteMobileAssets(t *testing.T) {
 		if path == "/manifest.webmanifest" && !json.Valid(w.Body.Bytes()) {
 			t.Fatal("安装清单不是标准 JSON")
 		}
+	}
+}
+
+func TestRemoteFileDownload(t *testing.T) {
+	server, e := testRemoteEndpoint(t)
+	e.dir = t.TempDir()
+	e.d.latest.State.dirs["p"] = e.dir
+	const content = "vless://sample@example.org:443?token=demo&path=/abc\r\n"
+	if err := os.WriteFile(filepath.Join(e.dir, "nodes.txt"), []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	invitation := remoteManageTest(t, server, e, "invite", "")["invite"].(string)
+	cookie := remoteCallTest(e, "POST", "pair", `{"invite":"`+invitation+`"}`, nil, "").Result().Cookies()[0]
+	request := func(project, csrf string) *httptest.ResponseRecorder {
+		return remoteCallTest(e, "POST", "text-file?project="+project, `{"path":"nodes.txt"}`, cookie, csrf)
+	}
+	download := func(name string) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(object{"path": name})
+		return remoteCallTest(e, "POST", "file?project=p", string(raw), cookie, e.csrf)
+	}
+	if request("p", e.csrf).Code != 403 || download("nodes.txt").Code != 403 {
+		t.Fatal("未授权下载")
+	}
+	e.grants.FullAccess = true
+	if request("p", "wrong").Code != 403 || request("q", e.csrf).Code != 403 {
+		t.Fatal("未验证请求归属")
+	}
+	large := filepath.Join(e.dir, "large.zip")
+	if err := os.WriteFile(large, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(large, 32<<20+1); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"large.zip", "../nodes.txt", ".git/config", "missing.png", ".env", filepath.Join(t.TempDir(), "nodes.txt")} {
+		if download(path).Code != 409 {
+			t.Fatalf("未拦截 %s", path)
+		}
+	}
+	for _, name := range []string{"说明.md", "config.yaml", "main.go", "报告.pdf", "图.png", "table.xlsx", "archive.zip", "sound.mp3", "demo.mp4", "raw.bin"} {
+		payload := []byte{0, 255, 13, 10, 1, 2}
+		if err := os.WriteFile(filepath.Join(e.dir, name), payload, 0600); err != nil {
+			t.Fatal(err)
+		}
+		r := download(name)
+		if r.Code != 200 || r.Body.String() != string(payload) || r.Header().Get("Content-Type") != "application/octet-stream" {
+			t.Fatalf("%s 下载结果错误 %d", name, r.Code)
+		}
+	}
+	resp := request("p", e.csrf)
+	var result struct{ Text string }
+	if resp.Code != 200 || json.Unmarshal(resp.Body.Bytes(), &result) != nil || result.Text != content {
+		t.Fatal("下载原文失败", resp.Code)
 	}
 }

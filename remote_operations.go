@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"orvix/internal/notify"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -23,6 +24,41 @@ func remoteFailure(w http.ResponseWriter, status int, reason string) {
 	_ = json.NewEncoder(w).Encode(object{"error": reason})
 }
 
+// 路径仅在请求正文传递。相对链接与桌面生成的绝对链接都限定在当前项目内。
+func remoteFilePath(dir, name string) (string, error) {
+	invalid := errors.New("只能下载当前项目内的普通文件")
+	if filepath.IsAbs(name) {
+		rel, err := filepath.Rel(dir, name)
+		if err != nil {
+			return "", invalid
+		}
+		name = rel
+	}
+	name = filepath.ToSlash(name)
+	if !reviewable(name) {
+		return "", invalid
+	}
+	return name, nil
+}
+
+// 兼容仍在使用旧版手机页面的 TXT 下载请求。
+func remoteTextFile(dir, name string) (object, error) {
+	name, err := remoteFilePath(dir, name)
+	if err != nil || !strings.EqualFold(filepath.Ext(name), ".txt") {
+		return nil, errors.New("请选择项目内的 TXT 文件")
+	}
+	root, err := openProjectRoot(dir)
+	if err != nil {
+		return nil, errors.New("项目目录不可用")
+	}
+	defer root.Close()
+	file, err := readLimitedImage(root, name, maxReviewFile)
+	if err != nil || !file.present {
+		return nil, errors.New("无法读取 TXT，请确认文件存在、为 UTF-8 且不超过 1 MiB")
+	}
+	return object{"text": string(file.data)}, nil
+}
+
 func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ctx context.Context, device [32]byte, scope remoteScope, grants remoteGrants) {
 	if ctx.Err() != nil {
 		w.WriteHeader(401)
@@ -33,6 +69,47 @@ func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ct
 	var result any
 	var err error
 	switch r.URL.Path {
+	case "/remote/v1/file", "/remote/v1/text-file":
+		if !grants.FullAccess {
+			w.WriteHeader(403)
+			return
+		}
+		var q struct {
+			Path string `json:"path"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&q) != nil {
+			w.WriteHeader(400)
+			return
+		}
+		if r.URL.Path == "/remote/v1/text-file" {
+			result, err = remoteTextFile(scope.Dir, q.Path)
+			break
+		}
+		var name string
+		name, err = remoteFilePath(scope.Dir, q.Path)
+		if err != nil {
+			break
+		}
+		root, openErr := openProjectRoot(scope.Dir)
+		if openErr != nil {
+			err = errors.New("项目目录不可用")
+			break
+		}
+		defer root.Close()
+		file, readErr := readProjectBytes(root, name, 32<<20)
+		if readErr != nil || !file.present {
+			err = errors.New("无法读取文件，请确认文件存在且不超过 32 MiB")
+			break
+		}
+		if ctx.Err() != nil || r.Context().Err() != nil {
+			w.WriteHeader(401)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", "attachment")
+		w.Header().Set("Content-Length", strconv.Itoa(len(file.data)))
+		_, _ = w.Write(file.data)
+		return
 	case "/remote/v1/commands":
 		var q remoteCommandRequest
 		limit := int64(64 << 10)
@@ -82,6 +159,7 @@ func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ct
 			}
 		}
 		q.AllowWrite = grants.Write
+		q.AllowFull = grants.FullAccess && grants.Write && grants.Execute
 		e.operation(w, ctx, device, q.RequestID, &q, service, scope, grants)
 		return
 	case "/remote/v1/changes":
@@ -92,7 +170,7 @@ func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ct
 		result, err = e.d.remoteChangesView(ctx, scope.ID, scope.Dir, qid, params.Get("version"))
 	case "/remote/v1/history":
 		before, _ := strconv.Atoi(params.Get("before"))
-		result, err = e.d.remoteHistory(ctx, scope.ID, scope.Dir, qid, params.Get("key"), before, grants.Changes)
+		result, err = e.d.remoteHistory(ctx, scope.ID, scope.Dir, qid, params.Get("key"), before, grants)
 	case "/remote/v1/service-log":
 		if !grants.Logs || len(grants.Services) == 0 {
 			w.WriteHeader(403)
@@ -284,7 +362,7 @@ func (e *remoteEndpoint) notificationStates() []notify.State {
 	}
 	var states []notify.State
 	for _, p := range e.conversationScopes() {
-		for _, row := range e.d.remoteSessionViews(p.ID, "", false) {
+		for _, row := range e.d.remoteSessionViews(p.ID, "", remoteGrants{}) {
 			states = append(states, notify.State{ID: p.ID + "/" + row.ID, Status: row.Status})
 		}
 	}

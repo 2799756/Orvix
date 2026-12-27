@@ -44,7 +44,22 @@ func (a agyRunner) RunTurn(ctx context.Context, req codexTurnRequest) (codexTurn
 	} else {
 		deny = append(deny, "write_file(*)")
 	}
-	policy, _ := json.Marshal(rpcObject{"toolPermission": "request-review", "allowNonWorkspaceAccess": false, "permissions": rpcObject{"deny": deny}})
+	permission := "request-review"
+	ask := []string{}
+	if req.Mode == "review" || req.Mode == "accept-edits" {
+		ask = deny
+		deny = []string{}
+	}
+	if req.Mode == "review" {
+		ask = append(ask, "write_file(*)")
+		mode = "default"
+	}
+	if req.Mode == "full" && req.Sandbox == "workspace-write" {
+		deny = []string{}
+		mode = "default"
+		permission = "always-proceed"
+	}
+	policy, _ := json.Marshal(rpcObject{"toolPermission": permission, "allowNonWorkspaceAccess": permission == "always-proceed", "permissions": rpcObject{"deny": deny, "ask": ask}})
 	if err = os.WriteFile(filepath.Join(tmp, "settings.json"), policy, 0600); err != nil {
 		return zero, errors.New("写入 AGY 权限失败")
 	}
@@ -116,7 +131,7 @@ func agySession(c *codexConn, req codexTurnRequest, mode string) (codexTurnResul
 				if len(f.ID) > 0 {
 					reply := rpcObject{"jsonrpc": "2.0", "id": f.ID}
 					if f.Method == "session/request_permission" {
-						reply["result"] = rpcObject{"outcome": rpcObject{"outcome": "cancelled"}}
+						reply["result"] = rpcObject{"outcome": req.agyApproval(f, s.SessionID)}
 					} else {
 						reply["error"] = rpcObject{"code": -32601, "message": "Unsupported request"}
 					}
@@ -127,11 +142,22 @@ func agySession(c *codexConn, req codexTurnRequest, mode string) (codexTurnResul
 					var u struct {
 						SessionID string
 						Update    struct {
-							SessionUpdate string
-							Content       struct{ Type, Text string }
+							SessionUpdate             string
+							ToolCallID, Title, Status string
+							Content                   struct{ Type, Text string }
 						}
 					}
-					if json.Unmarshal(f.Params, &u) == nil && u.SessionID == s.SessionID && u.Update.SessionUpdate == "agent_message_chunk" && u.Update.Content.Type == "text" {
+					if json.Unmarshal(f.Params, &u) != nil || u.SessionID != s.SessionID {
+						continue
+					}
+					if req.Step != nil && u.Update.ToolCallID != "" && (u.Update.SessionUpdate == "tool_call" || u.Update.SessionUpdate == "tool_call_update") {
+						status := map[string]string{"completed": "done", "failed": "failed"}[u.Update.Status]
+						if status == "" {
+							status = "running"
+						}
+						req.Step(u.Update.ToolCallID, u.Update.Title, status)
+					}
+					if u.Update.SessionUpdate == "agent_message_chunk" && u.Update.Content.Type == "text" {
 						if text.Len()+len(u.Update.Content.Text) > 4<<20 {
 							return errors.New("AGY 输出过长")
 						}
@@ -191,7 +217,12 @@ func agySession(c *codexConn, req codexTurnRequest, mode string) (codexTurnResul
 		req.OnThread(s.SessionID)
 	}
 	var result struct{ StopReason string }
-	if err := call("session/prompt", rpcObject{"sessionId": s.SessionID, "prompt": []rpcObject{{"type": "text", "text": req.Prompt}}}, &result); err != nil {
+	prompt := []rpcObject{{"type": "text", "text": req.Prompt}}
+	for _, u := range req.Images {
+		h, data, _ := strings.Cut(u, ",")
+		prompt = append(prompt, rpcObject{"type": "image", "data": data, "mimeType": strings.TrimSuffix(strings.TrimPrefix(h, "data:"), ";base64")})
+	}
+	if err := call("session/prompt", rpcObject{"sessionId": s.SessionID, "prompt": prompt}, &result); err != nil {
 		return zero, err
 	}
 	if result.StopReason != "end_turn" || strings.TrimSpace(text.String()) == "" {

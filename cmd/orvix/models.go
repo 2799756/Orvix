@@ -104,11 +104,30 @@ func (c serverConfig) modelCatalog() mobilemodel.Catalog {
 		}
 		catalog.Models = append(catalog.Models, m)
 	}
-	for _, value := range strings.Split(c.AgyModels, ",") {
-		if value == "" {
-			continue
+	for _, a := range c.agyAccounts() {
+		for _, value := range strings.Split(a.models, ",") {
+			if value == "" {
+				continue
+			}
+			catalog.Models = append(catalog.Models, mobilemodel.Model{ID: mobilemodel.ID("Antigravity", a.id, value), Agent: "Antigravity", Profile: a.home, Account: a.label, Name: value, Value: value, Efforts: []string{"low", "medium", "high", "xhigh"}, Default: "high"})
 		}
-		catalog.Models = append(catalog.Models, mobilemodel.Model{ID: mobilemodel.ID("Antigravity", "", value), Agent: "Antigravity", Name: value, Value: value, Efforts: []string{"low", "medium", "high", "xhigh"}, Default: "high"})
+	}
+	for i := range catalog.Models {
+		m := &catalog.Models[i]
+		m.Modes = []string{"read", "review", "auto", "full"}
+		if m.Agent == "Antigravity" {
+			m.Modes = []string{"read", "review", "accept-edits", "full"}
+		}
+	}
+	if c.ClaudeModels != "" {
+		for _, name := range strings.Split(c.ClaudeModels, ",") {
+			name = strings.TrimSpace(name)
+			if name == "" || strings.HasPrefix(name, "-") || validateModelName(name) != nil || seen["claude:"+name] {
+				continue
+			}
+			seen["claude:"+name] = true
+			catalog.Models = append(catalog.Models, mobilemodel.Model{ID: mobilemodel.ID("Claude Code", "", name), Agent: "Claude Code", Name: name, Value: name, Efforts: []string{}, Modes: []string{"read", "full"}, ReadOnly: true})
+		}
 	}
 	return catalog
 }
@@ -124,4 +143,54 @@ func (c serverConfig) modelFor(s mobilemodel.Selection) (string, error) {
 		return "", errors.New("主机未授权写入")
 	}
 	return m.Value, nil
+}
+
+type agyAccount struct{ id, label, home, models string }
+
+// 主账号保留旧选项编号，第二个账号即使选同名模型也使用独立会话。
+func (c serverConfig) agyAccounts() [2]agyAccount {
+	a := [2]agyAccount{{"", c.AgyLabel, c.AgyHome, c.AgyModels}, {"second", c.AgySecondLabel, c.AgySecondHome, c.AgySecondModels}}
+	if c.AgySecondModels != "" {
+		if a[0].label == "" {
+			a[0].label = "账号 1"
+		}
+		if a[1].label == "" {
+			a[1].label = "账号 2"
+		}
+	}
+	return a
+}
+
+func (c serverConfig) validateAgyAccounts(project string) error {
+	accounts := c.agyAccounts()
+	if c.AgySecondModels != "" && (accounts[0].label == accounts[1].label || c.AgyModels != "" && (isWithinDir(c.AgyHome, c.AgySecondHome) || isWithinDir(c.AgySecondHome, c.AgyHome))) {
+		return errors.New("AGY 账号必须使用不同的名称与独立目录")
+	}
+	for _, a := range accounts {
+		if a.models == "" {
+			continue
+		}
+		if !filepath.IsAbs(a.home) || isWithinDir(a.home, project) || len(a.models) > 8192 || len(a.label) > 96 || strings.ContainsAny(a.label, "/\\@\r\n") {
+			return errors.New("AGY 账号名称、目录或模型列表无效")
+		}
+		seen := map[string]bool{}
+		for _, name := range strings.Split(a.models, ",") {
+			if name == "" || validateModelName(name) != nil || seen[name] {
+				return errors.New("AGY 模型列表无效")
+			}
+			seen[name] = true
+		}
+	}
+	return nil
+}
+
+// 切换账号时仅携带对话上下文，禁止跨账号复用原生线程编号。
+func (c serverConfig) sameRunner(prev *mobilemodel.Selection, next mobilemodel.Selection) bool {
+	cat := c.modelCatalog()
+	old := mobilemodel.Model{Agent: "Codex"}
+	if prev != nil {
+		old, _ = cat.Resolve(*prev)
+	}
+	m, ok := cat.Resolve(next)
+	return ok && (prev == nil || prev.Mode == next.Mode && prev.Write == next.Write) && old.Agent == m.Agent && old.Profile == m.Profile
 }

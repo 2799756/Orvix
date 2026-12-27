@@ -2,8 +2,8 @@ import { computed, nextTick, reactive, ref, watch, type Ref } from 'vue'
 import { formatModelName } from '../format'
 import type { Session } from './tools'
 
-export type Selection = { id: string; effort: string; write: boolean }
-type Model = { id: string; agent: string; account: string; name: string; efforts: string[]; default: string; favorite?: boolean; readOnly?: boolean }
+export type Selection = { id: string; effort: string; write: boolean; mode?: string }
+type Model = { id: string; agent: string; account: string; name: string; efforts: string[]; default: string; favorite?: boolean; readOnly?: boolean; modes?: string[] }
 type Catalog = { models: Model[]; default: string }
 type Memory = { stars: Record<string, boolean>; efforts: Record<string, string>; projects: Record<string, string> }
 const sample: Catalog = {
@@ -26,6 +26,7 @@ export function modelPicker(
   maySend: Ref<boolean>,
   canWrite: Ref<boolean>,
   allow: () => boolean,
+  allowFull: () => boolean,
   refreshHost: () => Promise<void>,
   pending: Ref<boolean>,
 ) {
@@ -85,13 +86,22 @@ export function modelPicker(
     if (row.efforts.length && !row.default) return { ...row, efforts: ['', ...row.efforts] }
     return row
   })
+  const advanced = computed(() => demo || (allowFull() && !!current.value?.modes))
+  const modeNames: Record<string, string> = { read: '只读', review: '审核', 'accept-edits': '自动编辑', auto: '自动', full: '完全访问' }
+  const modes = computed(() => current.value?.modes || (current.value?.agent === 'Claude Code' ? ['read', 'auto', 'full'] : ['read', 'review', 'auto', 'full']))
+  const mode = computed(() => selection.value?.mode || (!selection.value?.write ? 'read' : modes.value.includes('auto') ? 'auto' : 'accept-edits'))
+  function setMode(value: string) {
+    if (!advanced.value || !selection.value || !modes.value.includes(value)) return
+    edits.value[key.value] = { ...selection.value, write: value !== 'read', mode: value }
+  }
   const error = computed(() => {
     if (!visible.value || loading.value) return ''
     if (!models.value.length) return '主机暂无可用模型，请检查登录或刷新'
     if (!current.value) return '原模型或账号不可用，请重新选择'
     const s = selection.value!
     if (s.effort && !current.value.efforts.includes(s.effort)) return '推理强度已变更，请重新选择'
-    if (s.write && !allowWrite.value) return current.value.readOnly ? '该模型只支持只读任务' : '主机已关闭写入权限'
+    if (s.mode && (!advanced.value || !modes.value.includes(s.mode))) return '请选择可用的访问权限'
+    if (s.write && !allowWrite.value && !s.mode) return current.value.readOnly ? '该模型只支持只读任务' : '主机已关闭写入权限'
     return ''
   })
   function remember(s: Selection) {
@@ -113,7 +123,13 @@ export function modelPicker(
     },
   })
   function choose(m: Model) {
-    remember({ id: m.id, effort: m.id === current.value?.id && !error.value ? effort.value : remembered(m), write: locked.value ? !!active.value?.writes : !m.readOnly && allowWrite.value && write.value })
+    const selected = advanced.value && current.value?.agent === m.agent ? selection.value?.mode : undefined
+    const inherit = locked.value && !advanced.value
+    const writable = inherit ? !!active.value?.writes : !m.readOnly && (demo || allow()) && write.value
+    remember({
+      id: m.id, effort: m.id === current.value?.id && !error.value ? effort.value : remembered(m),
+      write: selected ? selected !== 'read' : writable, mode: selected,
+    })
     if (query.value) { query.value = ''; group.value = m.agent }
   }
   function star(m: Model) { memory.stars[m.id] = !starred(m); save() }
@@ -138,7 +154,7 @@ export function modelPicker(
   }
   watch([key, visible], () => { open.value = false }, { flush: 'sync' })
   watch(() => active.value?.selection, (value, old) => {
-    if (value && old && locked.value && (value.id !== old.id || value.effort !== old.effort || value.write !== old.write)) delete edits.value[key.value]
+    if (value && old && locked.value && (value.id !== old.id || value.effort !== old.effort || value.write !== old.write || value.mode !== old.mode)) delete edits.value[key.value]
   })
   watch(models, () => { if (!groups.value.includes(group.value)) group.value = current.value?.agent || groups.value[1] || '收藏' })
   watch([query, group], () => { if (open.value) document.querySelector('.model-list')?.scrollTo(0, 0) }, { flush: 'post' })
@@ -155,6 +171,6 @@ export function modelPicker(
     if (!m) return ''
     return m.account && models.value.some(row => row.agent === m.agent && row.name === m.name && row.id !== m.id) ? m.name + ' · ' + m.account : m.name
   })
-  const pick = reactive({ label, visible, open, show, close, current, effort, write, allowWrite, error, query, groups, group, rows, choose, star, starred, effortLabel, refresh, loading, locked })
+  const pick = reactive({ advanced, modes, mode, modeNames, setMode, label, visible, open, show, close, current, effort, write, allowWrite, error, query, groups, group, rows, choose, star, starred, effortLabel, refresh, loading, locked })
   return { pick, key, catalog, selection, reset, resetProject, accepted: (k: string) => { delete edits.value[k] } }
 }

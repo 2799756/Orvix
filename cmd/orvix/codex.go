@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,10 @@ const (
 )
 
 type codexTurnRequest struct {
+	Step     func(id, title, status string)
+	Mode     string
+	Images   []string
+	Ask      func(string, []string) mobileReply
 	Project  verifiedProject
 	Prompt   string
 	Thread   string
@@ -428,12 +433,22 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 		return codexTurnResult{}, wrapCodexErr(ctx, err, stderrBuf)
 	}
 
-	// 2. Open or resume thread with strict sandbox & never-approve policy.
+	// Only an authorized selection can override the host sandbox for this turn.
+	approval := "never"
+	if req.Mode == "full" && sandbox == "workspace-write" {
+		sandbox = "danger-full-access"
+		expectedSandbox = "dangerFullAccess"
+	}
+	if req.Mode == "review" && sandbox == "workspace-write" {
+		sandbox = "read-only"
+		expectedSandbox = "readOnly"
+		approval = "untrusted"
+	}
 	method := "thread/start"
 	params := rpcObject{
 		"cwd":            req.Project.Dir,
 		"sandbox":        sandbox,
-		"approvalPolicy": "never",
+		"approvalPolicy": approval,
 	}
 	if req.Model != "" {
 		params["model"] = req.Model
@@ -471,8 +486,11 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 	}
 
 	// 3. Enforce strict security invariants returned by Codex server.
-	if strings.TrimSpace(string(started.ApprovalPolicy)) != `"never"` {
-		return codexTurnResult{}, errors.New("Codex 未采用受限免审批策略，已中止执行")
+	if strings.TrimSpace(string(started.ApprovalPolicy)) != strconv.Quote(approval) {
+		if approval == "never" {
+			return codexTurnResult{}, errors.New("Codex 未采用受限免审批策略，已中止执行")
+		}
+		return codexTurnResult{}, errors.New("Codex 未采用审核策略，已中止执行")
 	}
 	if started.Sandbox.Type != expectedSandbox {
 		return codexTurnResult{}, fmt.Errorf("Codex 实际沙箱 %q 与受限策略 %q 不符，已中止执行", started.Sandbox.Type, expectedSandbox)
@@ -503,6 +521,9 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 		},
 		"serviceTierForTurn": "default",
 	}
+	for _, url := range req.Images {
+		turnParams["input"] = append(turnParams["input"].([]rpcObject), rpcObject{"type": "image", "url": url})
+	}
 	if req.Effort != "" {
 		turnParams["effort"] = req.Effort
 	}
@@ -524,7 +545,7 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 	activeTurnID = turnID
 	stateMu.Unlock()
 
-	// 5. Stream frames until turn/completed; reject all server-initiated interactive/permission requests.
+	// 5. Stream frames until turn/completed; route supported interactions to the paired phone.
 	var partialBuf, answerBuf bytes.Buffer
 	var lastEmit time.Time
 
@@ -533,9 +554,9 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 		if err != nil {
 			return codexTurnResult{}, wrapCodexErr(ctx, err, stderrBuf)
 		}
-		// Reject any server-initiated RPC (approval / permission / tool request).
+
 		if len(f.ID) > 0 && f.Method != "" {
-			if err := conn.reject(f.ID); err != nil {
+			if err := req.respond(conn, f, threadID, turnID); err != nil {
 				return codexTurnResult{}, wrapCodexErr(ctx, err, stderrBuf)
 			}
 			continue
@@ -554,9 +575,10 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 				CodexErrorInfo string `json:"codexErrorInfo"`
 			} `json:"error"`
 			Item struct {
-				Type  string `json:"type"`
-				Text  string `json:"text"`
-				Phase string `json:"phase"`
+				ID, Command, Status string
+				Type                string `json:"type"`
+				Text                string `json:"text"`
+				Phase               string `json:"phase"`
 			} `json:"item"`
 			Turn struct {
 				ID     string `json:"id"`
@@ -581,6 +603,19 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 			continue
 		}
 
+		if req.Step != nil && (f.Method == "item/started" || f.Method == "item/completed") && p.Item.ID != "" {
+			title := map[string]string{"commandExecution": "执行命令", "fileChange": "修改文件", "webSearch": "搜索网页", "mcpToolCall": "调用工具", "imageView": "查看图片", "reasoning": "分析任务"}[p.Item.Type]
+			if title != "" {
+				status := "running"
+				if f.Method == "item/completed" {
+					status = "done"
+					if p.Item.Status == "failed" || p.Item.Status == "declined" {
+						status = "failed"
+					}
+				}
+				req.Step(p.Item.ID, title, status)
+			}
+		}
 		switch f.Method {
 		case "error":
 			if p.TurnID != turnID || p.Error == nil {

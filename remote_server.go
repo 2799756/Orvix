@@ -442,7 +442,7 @@ func (e *remoteEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && (path == "/" || path == "/mobile.js" || path == "/mobile.css" || path == "/mobile-sw.js" || path == "/mobile-icon.png" || path == "/manifest.webmanifest"):
 		remoteAssets(w, r)
 		return
-	case r.Method == http.MethodPost && (path == "/remote/v1/pair" || path == "/remote/v1/logout" || path == "/remote/v1/commands" || path == "/remote/v1/push" || path == "/remote/v1/unsubscribe"):
+	case r.Method == http.MethodPost && (path == "/remote/v1/file" || path == "/remote/v1/text-file" || path == "/remote/v1/pair" || path == "/remote/v1/logout" || path == "/remote/v1/commands" || path == "/remote/v1/push" || path == "/remote/v1/unsubscribe"):
 		typ, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || typ != "application/json" {
 			w.WriteHeader(http.StatusUnsupportedMediaType)
@@ -526,7 +526,7 @@ func (e *remoteEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		data := object{
 			"projects": scopes, "projectId": scope.ID, "project": scope.Name,
-			"approve": grants.Approve, "canWrite": grants.Execute, "images": grants.Execute, "allowWrite": grants.Write,
+			"fileDownloads": grants.FullAccess, "textFiles": grants.FullAccess, "approve": grants.Approve, "canWrite": grants.Execute, "images": grants.Execute, "allowWrite": grants.Write, "allowFull": grants.FullAccess && grants.Write && grants.Execute,
 			"respond": grants.Respond, "changes": grants.Changes, "services": len(grants.Services) > 0,
 			"logs": grants.Logs && len(grants.Services) > 0, "pushKey": key, "subscribed": e.pushEnabled,
 			"host": host, "csrf": e.csrf,

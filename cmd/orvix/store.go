@@ -24,10 +24,11 @@ const (
 )
 
 type storedMessage struct {
-	ID   string `json:"id"`
-	Role string `json:"role"` // "user" or "assistant"
-	Text string `json:"text"`
-	At   int64  `json:"at"`
+	Process []mobileStep `json:"process,omitempty"`
+	ID      string       `json:"id"`
+	Role    string       `json:"role"` // "user" or "assistant"
+	Text    string       `json:"text"`
+	At      int64        `json:"at"`
 }
 
 type sessionRecord struct {

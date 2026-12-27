@@ -274,7 +274,7 @@ func checkBrowser(t *testing.T, rtc bool) {
 		case "/internal/catalog":
 			io.WriteString(w, `{"Projects":[{"Name":"Orvix","Chats":[{"ID":"7","Title":"继续检查登录页","Status":"已完成"}]}]}`)
 		case "/remote/v1/bootstrap":
-			writeJSON(w, 200, map[string]any{"host": "Studio PC", "project": "Orvix", "canWrite": true, "allowWrite": true, "csrf": "demo"})
+			writeJSON(w, 200, map[string]any{"host": "Studio PC", "project": "Orvix", "canWrite": true, "allowWrite": true, "fileDownloads": true, "csrf": "demo"})
 		case "/remote/v1/ping":
 			time.Sleep(50 * time.Millisecond)
 			w.WriteHeader(204)
@@ -303,6 +303,16 @@ func checkBrowser(t *testing.T, rtc bool) {
 					w.WriteHeader(204)
 					return
 				}
+				if r.URL.Path == "/remote/v1/file" {
+					var q struct{ Path string }
+					if r.Method != "POST" || r.Header.Get("X-CSRF-Token") != "demo" || json.NewDecoder(r.Body).Decode(&q) != nil || q.Path != "demo.zip" {
+						w.WriteHeader(400)
+						return
+					}
+					w.Header().Set("Content-Type", "application/octet-stream")
+					_, _ = w.Write([]byte{80, 75, 0, 255, 13, 10})
+					return
+				}
 				if r.URL.Path == "/remote/v1/commands" {
 					var q struct{ Text, RequestID, Action string }
 					if json.NewDecoder(r.Body).Decode(&q) != nil || q.Text != "browser-test" || q.RequestID == "" || q.Action != "new" || r.Header.Get("X-CSRF-Token") != "demo" || r.Method != "POST" {
@@ -320,7 +330,7 @@ func checkBrowser(t *testing.T, rtc bool) {
 				}
 				direct.Store(true)
 				w.Header().Set("Content-Type", "text/event-stream")
-				io.WriteString(w, "event: snapshot\ndata: [{\"id\":\"test\",\"title\":\"Direct\",\"status\":\"已完成\"}]\n\n")
+				io.WriteString(w, "event: snapshot\ndata: [{\"id\":\"test\",\"title\":\"Direct\",\"status\":\"已完成\",\"messages\":[{\"role\":\"assistant\",\"text\":\"[项目包](demo.zip) 说明.md 报告.pdf 图片.png 表格.xlsx\"}]}]\n\n")
 				w.(http.Flusher).Flush()
 				<-r.Context().Done()
 			}))

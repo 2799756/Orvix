@@ -72,3 +72,40 @@ func TestMobileModelCommands(t *testing.T) {
 		t.Fatal("越权写入")
 	}
 }
+
+func TestMobileAgyAccounts(t *testing.T) {
+	project := t.TempDir()
+	c := serverConfig{AgyHome: t.TempDir(), AgyModels: "gemini-helium", AgyLabel: "anti1", AgySecondHome: t.TempDir(), AgySecondModels: "gemini-helium,gemini-4-neon", AgySecondLabel: "Antigravity2"}
+	if err := c.validateAgyAccounts(project); err != nil {
+		t.Fatal(err)
+	}
+	cat := c.modelCatalog()
+	if len(cat.Models) != 4 {
+		t.Fatal("缺少模型")
+	}
+	a, b := cat.Models[1], cat.Models[2]
+	if a.ID != mobilemodel.ID("Antigravity", "", "gemini-helium") || a.ID == b.ID || a.Account == b.Account || a.Profile != c.AgyHome || b.Profile != c.AgySecondHome {
+		t.Fatal("账号映射异常")
+	}
+	raw, _ := json.Marshal(cat)
+	var public mobilemodel.Catalog
+	if json.Unmarshal(raw, &public) != nil || public.Models[2].Profile != "" {
+		t.Fatal("泄露账号目录")
+	}
+	first := mobilemodel.Selection{ID: a.ID}
+	second := mobilemodel.Selection{ID: b.ID}
+	if c.sameRunner(&first, second) || !c.sameRunner(&second, mobilemodel.Selection{ID: cat.Models[3].ID}) {
+		t.Fatal("跨账号线程隔离失败")
+	}
+	for _, bad := range []string{"", project, c.AgyHome, filepath.Join(c.AgyHome, "profile")} {
+		copy := c
+		copy.AgySecondHome = bad
+		if copy.validateAgyAccounts(project) == nil {
+			t.Fatal("无效账号目录未被拒绝")
+		}
+	}
+	c.AgySecondModels = ""
+	if _, err := c.modelFor(second); err == nil {
+		t.Fatal("下线账号仍可用")
+	}
+}

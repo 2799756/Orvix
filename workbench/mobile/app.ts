@@ -206,14 +206,14 @@ function setup() {
       method: 'POST',
       headers,
       body: JSON.stringify(data),
-      signal: AbortSignal.timeout('images' in data ? 45000 : 10000),
+      signal: AbortSignal.timeout(action === 'file' ? 120000 : 'images' in data ? 45000 : 10000),
     })
   }
 
   const tools = mobileTools({ demo, active, page, online, notice, projectId, url: remoteUrl, post, request: route.request })
   const controllable = computed(() => active.value?.canControl !== false && (!active.value?.writes || !!tools.caps.value.allowWrite))
   const maySend = computed(() => canWrite.value && controllable.value && (demo || active.value?.status !== '待回复'))
-  const picker = modelPicker(demo, page, projectKey, active, maySend, canWrite, () => !!tools.caps.value.allowWrite, () => refresh(false), modelPending)
+  const picker = modelPicker(demo, page, projectKey, active, maySend, canWrite, () => !!tools.caps.value.allowWrite, () => !!tools.caps.value.allowFull, () => refresh(false), modelPending)
   const { pick } = picker
   const mayAnswer = computed(() => !!tools.caps.value.respond && controllable.value && !!active.value?.approvalId && !!active.value.questions?.length)
   const mayApprove = computed(() =>
@@ -402,13 +402,55 @@ function setup() {
     showScrollDown.value = !!el && el.scrollHeight - el.clientHeight - el.scrollTop > 140
   }
 
+  const downloading = new Set<string>()
+  async function downloadFile(path: string) {
+    const session = streamKey.value
+    const key = session + '\0' + path
+    if (downloading.has(key)) return
+    downloading.add(key)
+    notice.value = '正在读取文件…'
+    try {
+      const binary = tools.caps.value.fileDownloads
+      const response = await post(binary ? 'file' : 'text-file', { path })
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}))
+        if (session === streamKey.value) notice.value = data.error || '无法下载文件'
+        return
+      }
+      let blob: Blob
+      if (binary) {
+        blob = (await response.blob()).slice(0, undefined, 'application/octet-stream')
+      } else {
+        const data = await response.json()
+        if (typeof data.text !== 'string') throw Error()
+        blob = new Blob([data.text], { type: 'text/plain;charset=utf-8' })
+      }
+      if (session !== streamKey.value || !paired.value) return
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      link.download = path.split('/').pop() || 'download.txt'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+      notice.value = '已请求下载 ' + link.download
+    } catch {
+      if (session === streamKey.value) notice.value = '下载失败，请检查连接后重试'
+    } finally {
+      downloading.delete(key)
+    }
+  }
+
   function tapMessage(key: string, text: string, event: MouseEvent) {
     if (!text) return
     const target = event.target as Element | null
     const button = target?.closest<HTMLButtonElement>('.markdown button')
     if (button) {
       const { copyCode, toggleCode, projectFile, localFile, conversation } = button.dataset
-      if (toggleCode) {
+      const file = projectFile ?? localFile
+      if (file && (tools.caps.value.fileDownloads || /\.txt$/i.test(file) && tools.caps.value.textFiles)) {
+        void downloadFile(file)
+      } else if (toggleCode) {
         const collapsed = button.closest('.codeBlock')?.classList.toggle('isCollapsed')
         button.textContent = collapsed ? `展开全部 (${toggleCode} 行)` : '收起'
       } else if (button.classList.contains('tableCopyBtn')) {
@@ -849,6 +891,9 @@ function setup() {
         images: !!data.images,
         canWrite: data.canWrite,
         allowWrite: data.allowWrite,
+        allowFull: data.allowFull,
+        fileDownloads: data.fileDownloads,
+        textFiles: data.textFiles,
         changes: data.changes,
         respond: data.respond,
         approve: !!data.approve,

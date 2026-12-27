@@ -65,7 +65,10 @@ func remoteText(s string) string {
 	return remoteAbsolutePath.ReplaceAllString(redactExcerpt(s), "[路径]")
 }
 
-func remoteChatText(text, root string) string {
+func (grants remoteGrants) chatText(text, root string) string {
+	if grants.FullAccess {
+		return text
+	}
 	return mobiletext.Paths(redactExcerpt(text), root)
 }
 
@@ -77,7 +80,7 @@ func remoteTime(ms int64) string {
 }
 
 // remoteSessionViews 从一个已发布版本取数，不修改桌面选择。只为当前手机会话读取正文。
-func (d *dashboard) remoteSessionViews(project, selected string, showFiles bool) []remoteSession {
+func (d *dashboard) remoteSessionViews(project, selected string, grants remoteGrants) []remoteSession {
 	out := []remoteSession{}
 	d.mu.Lock()
 	state := d.latest.State
@@ -110,7 +113,7 @@ func (d *dashboard) remoteSessionViews(project, selected string, showFiles bool)
 	})
 	for _, s := range chats[:min(300, len(chats))] {
 		v := remoteSession{
-			ID: strconv.Itoa(s.ID), Project: name, Title: truncateRunes(remoteChatText(s.Title, root), 80),
+			ID: strconv.Itoa(s.ID), Project: name, Title: truncateRunes(grants.chatText(s.Title, root), 80),
 			Time: remoteTime(s.LastMessageAt), Messages: []remoteMessage{}, Questions: []string{},
 			Version: remoteVersion(&s), HasChanges: s.HasReview && s.ReviewCount > 0 && s.remoteRoundID != "",
 			CanControl: remoteSafeSession(&s), Writes: remoteWrites(&s),
@@ -140,7 +143,7 @@ func (d *dashboard) remoteSessionViews(project, selected string, showFiles bool)
 			} else if remoteQuestion(&s) {
 				v.ApprovalID, v.Approval = s.ApprovalID, "等待回答"
 				for _, q := range s.Interaction.Questions {
-					v.Questions = append(v.Questions, truncateRunes(remoteChatText(q.Question, root), 2048))
+					v.Questions = append(v.Questions, truncateRunes(grants.chatText(q.Question, root), 2048))
 				}
 			}
 			v.HistoryKey = remoteHistoryKey(&s)
@@ -154,7 +157,7 @@ func (d *dashboard) remoteSessionViews(project, selected string, showFiles bool)
 					end = 0
 				}
 			}
-			v.Messages, v.Before = remoteMessages(s, end, showFiles, root)
+			v.Messages, v.Before = remoteMessages(s, end, grants, root)
 			if n := len(v.Messages); n > 0 && v.Summary == v.Status && v.Messages[n-1].Text != "" {
 				v.Summary = truncateRunes(strings.Join(strings.Fields(v.Messages[n-1].Text), " "), 80)
 			}
@@ -196,7 +199,7 @@ func (d *dashboard) remoteSnapshot(project, dir, id string) (chatSession, *sql.D
 	return chatSession{}, nil, errRemoteSessionChanged
 }
 
-func (d *dashboard) remoteHistory(ctx context.Context, project, dir, id, key string, before int, showFiles bool) (any, error) {
+func (d *dashboard) remoteHistory(ctx context.Context, project, dir, id, key string, before int, grants remoteGrants) (any, error) {
 	s, db, err := d.remoteSnapshot(project, dir, id)
 	if err != nil || key == "" || remoteHistoryKey(&s) != key || before < 1 {
 		return nil, errRemoteSessionChanged
@@ -212,7 +215,7 @@ func (d *dashboard) remoteHistory(ctx context.Context, project, dir, id, key str
 		return nil, errRemoteSessionChanged
 	}
 	s.Partial, s.Activities, s.Tasks, s.Verification = "", nil, nil, nil
-	messages, next := remoteMessages(s, before, showFiles, dir)
+	messages, next := remoteMessages(s, before, grants, dir)
 	current, _, err := d.remoteSnapshot(project, dir, id)
 	if err != nil || remoteHistoryKey(&current) != key || ctx.Err() != nil {
 		return nil, errRemoteSessionChanged
@@ -226,7 +229,7 @@ var remoteActivityLabels = map[string]string{
 	"tool": "调用工具", "search": "搜索", "approval": "请求确认", "stage": "处理任务",
 }
 
-func remoteProcess(tasks []agentTask, activities []agentActivity, verification *testVerification, partial *string, showFiles bool, root string) []remoteStep {
+func remoteProcess(tasks []agentTask, activities []agentActivity, verification *testVerification, partial *string, grants remoteGrants, root string) []remoteStep {
 	var steps []remoteStep
 	add := func(text, status string) {
 		switch status {
@@ -243,7 +246,7 @@ func remoteProcess(tasks []agentTask, activities []agentActivity, verification *
 		}
 	}
 	for _, task := range tasks {
-		add(remoteChatText(task.Step, root), task.Status)
+		add(grants.chatText(task.Step, root), task.Status)
 	}
 	for _, a := range activities {
 		label := remoteActivityLabels[a.Kind]
@@ -253,7 +256,7 @@ func remoteProcess(tasks []agentTask, activities []agentActivity, verification *
 			if partial != nil && a.Status == "running" {
 				note, *partial = *partial, ""
 			}
-			add(remoteChatText(note, root), a.Status)
+			add(grants.chatText(note, root), a.Status)
 			continue
 		case "stage":
 			if a.Title == "模型推理处理" {
@@ -270,7 +273,7 @@ func remoteProcess(tasks []agentTask, activities []agentActivity, verification *
 				}
 			}
 		case "edit", "read":
-			if showFiles {
+			if grants.Changes {
 				for _, f := range a.Files[:min(6, len(a.Files))] {
 					if reviewable(f.Path) {
 						label += "\n" + redactExcerpt(f.Path)
@@ -291,13 +294,13 @@ func remoteProcess(tasks []agentTask, activities []agentActivity, verification *
 	return steps
 }
 
-func remoteMessages(s chatSession, end int, showFiles bool, root string) ([]remoteMessage, int) {
+func remoteMessages(s chatSession, end int, grants remoteGrants, root string) ([]remoteMessage, int) {
 	out := []remoteMessage{}
 	remaining := 64 << 10
 	const maxProcessBytes = 32 << 10
 	processBudget := maxProcessBytes
 	appendText := func(role, body string, at int64, steps []remoteStep, live bool) bool {
-		text := remoteChatText(body, root)
+		text := grants.chatText(body, root)
 		// 单条过长可截断，整页装不下的下一条留给前页。
 		if len(text) > remaining && len(out) > 0 {
 			return false
@@ -330,7 +333,7 @@ func remoteMessages(s chatSession, end int, showFiles bool, root string) ([]remo
 	}
 	var live []remoteStep
 	if s.Status == "进行中" || s.Status == "等待中" || s.Status == "待确认" {
-		live = remoteProcess(s.Tasks, s.Activities, s.Verification, &s.Partial, showFiles, root)
+		live = remoteProcess(s.Tasks, s.Activities, s.Verification, &s.Partial, grants, root)
 	}
 	appendText("assistant", s.Partial, 0, live, true)
 	for i := len(s.Messages) - 1; i >= max(0, len(s.Messages)-historyPageSize) && remaining > 0; i-- {
@@ -346,7 +349,7 @@ func remoteMessages(s chatSession, end int, showFiles bool, root string) ([]remo
 		body := m.Body
 		var steps []remoteStep
 		if !m.User {
-			steps = remoteProcess(m.Tasks, m.Activities, m.Verification, nil, showFiles, root)
+			steps = remoteProcess(m.Tasks, m.Activities, m.Verification, nil, grants, root)
 			if !m.Context {
 				body = ""
 			}

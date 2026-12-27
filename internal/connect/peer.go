@@ -136,7 +136,7 @@ func serveChannel(parent context.Context, dc *webrtc.DataChannel, origin string,
 				return
 			}
 			u, err := url.ParseRequestURI(meta.Path)
-			if err != nil || u.IsAbs() || !strings.HasPrefix(u.Path, "/remote/v1/") || strings.Contains(u.Path, "..") || !(meta.Method == "GET" || meta.Method == "POST" && u.Path == "/remote/v1/commands") {
+			if err != nil || u.IsAbs() || !strings.HasPrefix(u.Path, "/remote/v1/") || strings.Contains(u.Path, "..") || !(meta.Method == "GET" || meta.Method == "POST" && (u.Path == "/remote/v1/commands" || u.Path == "/remote/v1/file" || u.Path == "/remote/v1/text-file")) {
 				cancel()
 				return
 			}

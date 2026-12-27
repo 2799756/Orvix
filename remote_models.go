@@ -38,7 +38,25 @@ func (p *workspacePacket) remoteModels(project string) mobilemodel.Catalog {
 		if label == "" || strings.Contains(label, "@") || remoteText(label) != label {
 			label = fmt.Sprintf("账号 %d", counts[agent])
 		}
-		c.Models = append(c.Models, mobilemodel.Model{
+		modes := []string{"read"}
+		if agent != "Claude Code" {
+			modes = append(modes, "review")
+		}
+		if agent == "Antigravity" {
+			cat := p.remoteAgy[profile]
+			if profile == p.AgyCurrent {
+				cat = p.AgyCatalog
+			}
+			if cat.AcceptEdits {
+				modes = append(modes, "accept-edits")
+			}
+			if cat.Auto {
+				modes = append(modes, "auto")
+			}
+		} else {
+			modes = append(modes, "auto")
+		}
+		c.Models = append(c.Models, mobilemodel.Model{Modes: append(modes, "full"),
 			ID: id, Agent: agent, ReadOnly: readOnly, Profile: profile, Account: truncateRunes(label, 36),
 			Name: name, Value: model, Efforts: append([]string{}, levels...), Default: effort,
 			Favorite: slices.Contains(p.Stars, agent+"|"+model),
@@ -166,13 +184,16 @@ func remotePick(s *chatSession) mobilemodel.Selection {
 	case "Antigravity":
 		profile, model, effort = s.AgyProfile, s.AgyModel, s.AgyEffort
 	}
-	return mobilemodel.Selection{ID: mobilemodel.ID(s.Lead, profile, model), Effort: effort, Write: remoteWrites(s)}
+	return mobilemodel.Selection{ID: mobilemodel.ID(s.Lead, profile, model), Effort: effort, Write: remoteWrites(s), Mode: s.remoteMode}
 }
 
 func (p *workspacePacket) applyRemotePick(store *chatStore, req *agentRequest, s *chatSession, q remoteCommandRequest) error {
 	pick := q.Selection
 	if pick == nil && s != nil {
 		old := remotePick(s)
+		if old.Mode == "full" {
+			return errors.New("请使用支持完全访问的手机端明确选择访问权限")
+		}
 		pick = &old
 	}
 	catalog := p.remoteModels(req.Project)
@@ -187,17 +208,20 @@ func (p *workspacePacket) applyRemotePick(store *chatStore, req *agentRequest, s
 	if pick == nil {
 		return errors.New("主机没有可用模型")
 	}
-	if pick.Write && !q.AllowWrite || s != nil && pick.Write != remoteWrites(s) {
+	if pick.Write && !q.AllowWrite || s != nil && !q.AllowFull && pick.Write != remoteWrites(s) {
 		return errors.New("当前会话不允许更改写入权限")
 	}
 	m, ok := catalog.Resolve(*pick)
 	if !ok {
 		return errors.New("模型、账号或推理强度已不可用，请刷新后重新选择")
 	}
-	if m.ReadOnly && pick.Write {
+	if pick.Mode != "" && (!q.AllowFull || !slices.Contains(m.Modes, pick.Mode) || pick.Write != (pick.Mode != "read")) {
+		return errors.New("当前设备或模型不支持所选访问权限")
+	}
+	if m.ReadOnly && pick.Write && pick.Mode == "" {
 		return errors.New("该模型只支持只读任务")
 	}
-	req.Lead, req.Write = m.Agent, pick.Write
+	req.Lead, req.Write, req.remoteMode = m.Agent, pick.Write, pick.Mode
 	switch m.Agent {
 	case "Codex":
 		req.Profile, req.Model, req.Effort = m.Profile, m.Value, pick.Effort
@@ -208,7 +232,11 @@ func (p *workspacePacket) applyRemotePick(store *chatStore, req *agentRequest, s
 		store.setAgyLabels(p.AgyAccounts)
 	}
 	req.AllowSwitch = s != nil && detectSwitch(s, *req).switched()
-	if req.Write {
+	if pick.Mode == "review" {
+		req.Write, req.Review = false, true
+	} else if pick.Mode != "" && pick.Write {
+		req.Permission = pick.Mode
+	} else if req.Write {
 		req.Permission = "auto"
 		if req.Lead == "Antigravity" {
 			cat := p.remoteAgy[m.Profile]

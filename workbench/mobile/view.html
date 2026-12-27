@@ -209,6 +209,7 @@
                 <span class="model-trigger-sep" aria-hidden="true">·</span>
                 <span class="model-trigger-effort">{{ pick.effortLabel(pick.effort) }}</span>
               </template>
+              <span v-if="pick.advanced && pick.mode === 'full'" class="model-trigger-effort">完全访问</span>
               <svg class="model-trigger-chev" aria-hidden="true"><use href="#down"/></svg>
             </button>
             <button v-if="active.status==='运行中'" class="m-stop-pill" aria-label="停止任务" :disabled="!online||busy||!!pending" @click="stop"><svg aria-hidden="true"><use href="#stopped"/></svg></button>
@@ -253,6 +254,7 @@
                   <span class="model-trigger-sep" aria-hidden="true">·</span>
                   <span class="model-trigger-effort">{{ pick.effortLabel(pick.effort) }}</span>
                 </template>
+                <span v-if="pick.advanced && pick.mode === 'full'" class="model-trigger-effort">完全访问</span>
                 <svg class="model-trigger-chev" aria-hidden="true"><use href="#down"/></svg>
               </button>
             </div>
@@ -486,7 +488,14 @@
           <span v-else class="model-effort-fixed">固定强度</span>
         </div>
 
-        <div class="model-foot-row model-perm-row" :class="{ locked: !pick.allowWrite || pick.locked }">
+        <div v-if="pick.advanced" class="model-foot-row model-perm-row">
+          <span class="model-foot-label">访问权限</span>
+          <div class="model-seg model-modes" role="radiogroup" aria-label="访问权限">
+            <button v-for="mode in pick.modes" :key="mode" type="button" role="radio" class="model-seg-btn"
+              :data-mode="mode" :aria-checked="pick.mode === mode" @click="pick.setMode(mode)">{{ pick.modeNames[mode] }}</button>
+          </div>
+        </div>
+        <div v-else class="model-foot-row model-perm-row" :class="{ locked: !pick.allowWrite || pick.locked }">
           <span class="model-foot-label">
             <span>写入权限</span>
             <span v-if="!pick.allowWrite" class="model-perm-hint"><svg aria-hidden="true"><use href="#lock"/></svg>{{pick.current?.readOnly?'模型只读':'主机只读'}}</span>

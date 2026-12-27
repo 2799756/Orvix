@@ -22,6 +22,7 @@ type remoteCommandRequest struct {
 	Action, ID, Version, Text, ApprovalID string
 	Answers                               []string
 	AllowApprove                          bool `json:"-"`
+	AllowFull                             bool `json:"-"`
 	AllowWrite                            bool `json:"-"`
 }
 
@@ -65,9 +66,9 @@ func remoteVersion(s *chatSession) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(data)))
 }
 
-// 完全访问或审核轮次结束后，手机只能以只读权限续聊。桌面快照用 Native 代替 Thread。
+// 桌面完全访问、审核及来源不明的旧轮次默认只读接续。桌面快照用 Native 代替 Thread。
 func remoteReadOnlyFollow(s *chatSession) bool {
-	return s.Write && (!s.RemoteWritable || s.fullAccess) && (s.Thread != "" || s.Native) &&
+	return s.remoteMode == "" && s.Write && (!s.RemoteWritable || s.fullAccess) && (s.Thread != "" || s.Native) &&
 		(s.Status == "已完成" || s.Status == "已停止")
 }
 
@@ -80,7 +81,7 @@ func remoteSafeSession(s *chatSession) bool {
 		s.ParentID == 0 && s.ForkOf == 0 && s.Parallel == nil && s.WorktreeDir == "" && !s.TreeApplying && !s.TreeWaiting &&
 		s.Helper == "" && s.Second == "" && len(s.ActiveSubtasks) == 0 && len(s.Follows) == 0 &&
 		(s.remoteTurn || !s.remoteMixedHistory && len(s.Parked) == 0 && s.PendingSummary == "") &&
-		(remoteReadOnlyFollow(s) || !s.fullAccess && (!s.Write || s.RemoteWritable))
+		(s.remoteMode == "full" || s.remoteMode == "review" || remoteReadOnlyFollow(s) || !s.fullAccess && (!s.Write || s.RemoteWritable))
 }
 
 // 手机只能确认可完整展示的单次命令。敏感命令、密钥、文件与本轮授权留在主机。
@@ -133,7 +134,7 @@ func (c *remoteCommand) execute(store *chatStore, p *workspacePacket, writable b
 		s = store.find(id)
 		// 单次审批与发起写入任务分别授权，审批设备不能借此发送或停止任务。
 		decision := q.AllowApprove && (q.Action == "approve" || q.Action == "reject")
-		if !remoteSafeSession(s) || s.Project != c.project || !s.belongsTo(dirs) ||
+		if !remoteSafeSession(s) || (s.remoteMode == "full" || s.remoteMode == "review") && !q.AllowFull || s.Project != c.project || !s.belongsTo(dirs) ||
 			remoteReadOnlyFollow(s) && q.Action != "send" || remoteWrites(s) && !q.AllowWrite && !decision {
 			return "", errors.New("此会话仅支持在主机操作")
 		}

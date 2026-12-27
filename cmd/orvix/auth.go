@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"orvix/internal/notify"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,16 +30,17 @@ const (
 )
 
 type persistedDevice struct {
-	ID         string    `json:"id"`
-	TokenHash  string    `json:"tokenHash"`
-	CSRF       string    `json:"csrf"`
-	ProjectID  string    `json:"projectId"`
-	ProjectDir string    `json:"projectDir"`
-	CanWrite   bool      `json:"canWrite"`
-	PairedAt   time.Time `json:"pairedAt"`
-	LastSeenAt time.Time `json:"lastSeenAt"`
-	IdleUntil  time.Time `json:"idleUntil"`
-	MaxUntil   time.Time `json:"maxUntil"`
+	Push       *mobileSubscription `json:"push,omitempty"`
+	ID         string              `json:"id"`
+	TokenHash  string              `json:"tokenHash"`
+	CSRF       string              `json:"csrf"`
+	ProjectID  string              `json:"projectId"`
+	ProjectDir string              `json:"projectDir"`
+	CanWrite   bool                `json:"canWrite"`
+	PairedAt   time.Time           `json:"pairedAt"`
+	LastSeenAt time.Time           `json:"lastSeenAt"`
+	IdleUntil  time.Time           `json:"idleUntil"`
+	MaxUntil   time.Time           `json:"maxUntil"`
 }
 
 type persistedAuthFile struct {
@@ -47,6 +49,7 @@ type persistedAuthFile struct {
 }
 
 type activeDevice struct {
+	push      *notify.Push
 	rec       persistedDevice
 	tokenHash [32]byte
 	ctx       context.Context
@@ -188,6 +191,7 @@ func (m *authManager) load() error {
 			ctx:       ctx,
 			cancel:    cancel,
 		}
+		m.devices[rec.ID].restorePush()
 	}
 	if dirty {
 		return m.saveLocked()
@@ -410,6 +414,7 @@ func (m *authManager) Authenticate(cookieValue string) (authenticatedDevice, boo
 		// 让旧流重新认证，新连接采用续期后的截止时间。
 		matched.cancel()
 		matched.ctx, matched.cancel = context.WithDeadline(context.Background(), newIdle)
+		matched.restorePush()
 		_ = m.saveLocked()
 	}
 	return authenticatedDevice{

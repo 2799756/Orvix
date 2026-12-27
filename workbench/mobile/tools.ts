@@ -35,6 +35,9 @@ export type Boot = {
   images?: boolean
   canWrite?: boolean
   allowWrite?: boolean
+  allowFull?: boolean
+  fileDownloads?: boolean
+  textFiles?: boolean
   changes?: boolean
   respond?: boolean
   approve?: boolean

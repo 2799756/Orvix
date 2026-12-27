@@ -64,7 +64,7 @@ func TestHelperFakeCodex(t *testing.T) {
 			}
 			approval := p.ApprovalPolicy
 			respCwd := cwd
-			if mode == "bad_sandbox" {
+			if mode == "bad_sandbox" || p.Sandbox == "danger-full-access" {
 				sandboxType = "dangerFullAccess"
 			}
 			if mode == "bad_approval" {

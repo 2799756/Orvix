@@ -115,7 +115,7 @@ func (d *dashboard) remoteEvents(w http.ResponseWriter, r *http.Request, project
 		if d.remoteConversationDir(project) != dir || r.Context().Err() != nil {
 			return false
 		}
-		rows := d.remoteSessionViews(project, selected, grants.Changes)
+		rows := d.remoteSessionViews(project, selected, grants)
 		for i := range rows {
 			if !grants.Execute {
 				rows[i].Selection = nil

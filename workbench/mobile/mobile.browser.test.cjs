@@ -98,7 +98,9 @@ test('手机工作台筛选、草稿隔离、新建、停止和配对',()=>{
     check(document.querySelectorAll('.model-choice').length===2,'跨供应商搜索账号')
     await click('[data-model-id=work]')
     await click('[data-effort=xhigh]')
-    await click('[data-write=true]')
+    await click('[data-mode=full]')
+    check(el('[data-mode=full][aria-checked=true]'),'未选中完全访问')
+    await click('[data-mode=auto]')
     await click('[data-group="Claude Code"]')
     await click('[data-model-id=opus]')
     await click('[data-effort=max]')
@@ -111,11 +113,13 @@ test('手机工作台筛选、草稿隔离、新建、停止和配对',()=>{
     await click('[data-group="Codex"]')
     await click('[data-model-id=work]')
     check(el('[data-effort=xhigh]').getAttribute('aria-checked')==='true','没有记住账号的推理强度')
+    await click('[data-mode=full]')
     await click('.model-close')
+    check(el('.model-trigger').textContent.includes('完全访问'),'发送前未显示完全访问')
     check(el('textarea').value==='新任务'&&el('.model-trigger').textContent.includes('超高'),'切换丢失草稿或强度')
     await click('.m-form-footer button')
     await click('.model-trigger')
-    check(el('[data-model-id=work][aria-current=true]')&&el('[data-write=true]').disabled&&el('[data-write=true]').getAttribute('aria-checked')==='true','续聊必须继承模型和权限')
+    check(el('[data-model-id=work][aria-current=true]')&&el('[data-mode=full][aria-checked=true]'),'续聊必须继承模型和权限')
     await click('.model-close')
     window.confirm=()=>true
     check(!el('.statusline'),'详情页不应出现多余状态栏')
@@ -132,7 +136,7 @@ test('手机工作台筛选、草稿隔离、新建、停止和配对',()=>{
     await click('.m-back-btn')
     await click('.m-title-row button')
     await click('.model-trigger')
-    check(el('[data-model-id=work][aria-current=true]')&&el('[data-write=true]').getAttribute('aria-checked')==='true','新任务应记住模型并默认允许写入')
+    check(el('[data-model-id=work][aria-current=true]')&&el('[data-mode=auto][aria-checked=true]'),'新任务应记住模型并默认允许写入')
     await click('.model-close')
     await click('.m-back-btn')
     await click('.m-session-card.waiting')
@@ -276,7 +280,7 @@ test('手机端多项目切换、持久化恢复、增量重连、单次执行�
     }
     const baseSessions={
       p1:[
-        {id:'10',title:'执行命令审批测试',project:'Orvix',status:'待回复',summary:'等待审批',time:'14:30',version:'v10',canControl:true,writes:true,approvalId:'ap-1',approval:'执行命令：go test ./...',questions:[],hasChanges:true,messages:[{role:'user',text:'跑一下单测',time:'14:29'}],selection:{id:'m1',effort:'high',write:true}},
+        {id:'10',title:'执行命令审批测试',project:'Orvix',status:'待回复',summary:'等待审批',time:'14:30',version:'v10',canControl:true,writes:true,approvalId:'ap-1',approval:'执行命令：go test ./...',questions:[],hasChanges:true,messages:[{role:'user',text:'跑一下单测',time:'14:29'},{role:'assistant',text:'[nodes.txt](D:/Project/nodes.txt) 说明.md [表格](report.xlsx) ![图](pic.png) data.zip [二进制](file.bin)\n\n```text\nvless://sample@example.org:443?token=demo\n```'}],selection:{id:'m1',effort:'high',write:true}},
         {id:'11',title:'普通问答会话',project:'Orvix',status:'待回复',summary:'等待回答',time:'14:20',version:'v11',canControl:true,writes:false,approvalId:'q-1',approval:'等待回答',questions:['是否保留旧配置？'],messages:[{role:'user',text:'更新配置',time:'14:19'}],selection:{id:'m1',effort:'high',write:false}},
       ],
       p2:[
@@ -329,10 +333,14 @@ test('手机端多项目切换、持久化恢复、增量重连、单次执行�
         }
         return {ok:true,status:200,json:async()=>({
           host:'DeskPC',project:proj==='p2'?'Storefront':'Orvix',projectId:proj,projects:projectList,
-          csrf:'csrf-tok',canWrite:true,allowWrite:true,respond:true,approve:true,changes:true,
+          csrf:'csrf-tok',fileDownloads:true,canWrite:true,allowWrite:true,respond:true,approve:true,changes:true,
           services:proj==='p1',logs:proj==='p1',pushKey:'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U',subscribed:false,
           catalog:structuredClone(catalogs[proj])
         })}
+      }
+      if(u.pathname==='/remote/v1/file'){
+        if(proj!=='p1'||!JSON.parse(init.body).path)throw Error('文件路径或项目错误')
+        return {ok:true,blob:async()=>new Blob([new Uint8Array([0,255,1])])}
       }
       if(u.pathname==='/remote/v1/commands'){
         const body=JSON.parse(init.body)
@@ -377,6 +385,14 @@ test('手机端多项目切换、持久化恢复、增量重连、单次执行�
     // 3. 进入执行审批会话：验证单次执行审批卡片（非问答卡片）并点击允许一次、拒绝、查看差异
     await click('.m-session-card.waiting')
     if(window.__log.streams.at(-1)!=='/remote/v1/events?project=p1&session=10')throw Error('切入详情不应携带旧列表 cursor '+window.__log.streams.at(-1))
+    const originalClick=HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click=function(){window.__download=this.download}
+    for(const name of ['nodes.txt','说明.md','report.xlsx','pic.png','data.zip','file.bin']){
+      await click('[data-project-file="'+name+'"],[data-local-file$="/'+name+'"]')
+      if(window.__download!==name)throw Error(name+' 未下载')
+    }
+    HTMLAnchorElement.prototype.click=originalClick
+    if(!el('[data-copy-code]')?.dataset.copyCode.includes('vless://sample@example.org:443?token=demo'))throw Error('复制内容不完整')
     if(!el('.approval-card')||!el('.approval-detail')?.textContent.includes('go test'))throw Error('未显示单次执行审批卡')
     if(el('.questions textarea'))throw Error('执行审批误显示问答输入框')
     window.confirm=()=>true

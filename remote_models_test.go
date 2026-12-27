@@ -26,7 +26,7 @@ func TestRemotePhoneDesktopPhone(t *testing.T) {
 	}
 	view := func() remoteSession {
 		d := &dashboard{latest: workspacePacket{State: p.State, Chats: store.sessionSummaries(p.State.dirs, s.ID, true)}}
-		return d.remoteSessionViews("p", id, false)[0]
+		return d.remoteSessionViews("p", id, remoteGrants{})[0]
 	}
 	if view().CanControl {
 		t.Fatal("手机不能接管完全访问中的任务")
@@ -110,5 +110,57 @@ func TestRemoteModelChoice(t *testing.T) {
 		if remotePick(s) != choice || !store.queue[0].AllowSwitch || !store.queue[0].remote || !remoteSafeSession(s) || p.Selected != 88 {
 			t.Fatal("切换未保留会话、权限或桌面选择", s.Lead, remotePick(s), choice)
 		}
+	}
+}
+
+func TestRemoteExplicitFullAccess(t *testing.T) {
+	store, p, c := remoteCommandFixture(t)
+	c.request.AllowWrite = true
+	c.request.Selection = &mobilemodel.Selection{ID: p.remoteModels("p").Default, Write: true, Mode: "full"}
+	if _, err := c.execute(store, p, true); err == nil {
+		t.Fatal("仅有写入权限的设备不能请求完全访问")
+	}
+	c.request.AllowFull = true
+	id, err := c.execute(store, p, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := store.items[0]
+	if store.queue[0].Permission != "full" || !remoteSafeSession(s) || remotePick(s).Mode != "full" {
+		t.Fatal("手机完全访问模式未生效")
+	}
+	store.queue = nil
+	s.Status, s.Thread = "已完成", "native"
+	pick := remotePick(s)
+	if !remoteSafeSession(s) || pick.Mode != "full" || !pick.Write {
+		t.Fatal("完成后丢失完全访问")
+	}
+	c.request = remoteCommandRequest{RequestID: "follow", Action: "send", ID: id, Text: "继续", Version: remoteVersion(s), AllowWrite: true, AllowFull: true, Selection: &pick}
+	if _, err := c.execute(store, p, true); err != nil || store.queue[0].Permission != "full" {
+		t.Fatal("续聊丢失完全访问", err)
+	}
+}
+
+func TestRemotePermissionModes(t *testing.T) {
+	for _, mode := range []string{"read", "review", "auto", "full", "invalid"} {
+		t.Run(mode, func(t *testing.T) {
+			store, p, c := remoteCommandFixture(t)
+			c.request.AllowFull, c.request.AllowWrite = true, true
+			c.request.Selection = &mobilemodel.Selection{ID: p.remoteModels("p").Default, Mode: mode, Write: mode != "read"}
+			_, err := c.execute(store, p, true)
+			if mode == "invalid" {
+				if err == nil {
+					t.Fatal("接受了未知权限")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := store.queue[0]
+			if req.Write != (mode != "read") || req.Review != (mode == "review") || (mode == "auto" || mode == "full") && req.Permission != mode || !remoteSafeSession(store.items[0]) {
+				t.Fatal("执行权限与选择不一致")
+			}
+		})
 	}
 }

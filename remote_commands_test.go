@@ -204,8 +204,8 @@ func TestRemoteStandaloneChat(t *testing.T) {
 	d := &dashboard{}
 	d.latest.State = p.State
 	d.latest.Chats = store.sessionSummaries(p.State.dirs, p.Selected, true)
-	rows := d.remoteSessionViews(standaloneChat, "", false)
-	if len(rows) != 1 || rows[0].ID != id || !rows[0].CanControl || len(d.remoteSessionViews("p", "", false)) != 0 {
+	rows := d.remoteSessionViews(standaloneChat, "", remoteGrants{})
+	if len(rows) != 1 || rows[0].ID != id || !rows[0].CanControl || len(d.remoteSessionViews("p", "", remoteGrants{})) != 0 {
 		t.Fatal("独立对话列表错误")
 	}
 	if _, _, err := d.remoteSnapshot(standaloneChat, root, id); err != nil {

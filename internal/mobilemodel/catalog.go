@@ -12,8 +12,10 @@ type Selection struct {
 	ID     string `json:"id"`
 	Effort string `json:"effort"`
 	Write  bool   `json:"write"`
+	Mode   string `json:"mode,omitempty"`
 }
 type Model struct {
+	Modes    []string `json:"modes,omitempty"`
 	ID       string   `json:"id"`
 	Agent    string   `json:"agent"`
 	Account  string   `json:"account"`

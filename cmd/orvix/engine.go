@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"orvix/internal/mobilemodel"
 	"orvix/internal/mobiletext"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,13 +25,25 @@ const (
 )
 
 // remoteMessage and remoteSession match remote_sessions.go, with Version added per M4 contract.
+type mobileStep struct {
+	id     string
+	Text   string `json:"text"`
+	Status string `json:"status"`
+}
 type remoteMessage struct {
-	Role string `json:"role"`
-	Text string `json:"text"`
-	Time string `json:"time"`
+	Process []mobileStep `json:"process,omitempty"`
+	Live    bool         `json:"live,omitempty"`
+	Role    string       `json:"role"`
+	Text    string       `json:"text"`
+	Time    string       `json:"time"`
 }
 
 type remoteSession struct {
+	ApprovalID string   `json:"approvalId,omitempty"`
+	Approval   string   `json:"approval,omitempty"`
+	Questions  []string `json:"questions,omitempty"`
+	HasChanges bool     `json:"hasChanges,omitempty"`
+
 	Selection  *mobilemodel.Selection `json:"selection,omitempty"`
 	Writes     bool                   `json:"writes,omitempty"`
 	ID         string                 `json:"id"`
@@ -45,6 +59,10 @@ type remoteSession struct {
 }
 
 type commandRequest struct {
+	Images     []string
+	ApprovalID string
+	Answers    []string
+
 	Subproject string                 `json:"-"`
 	Selection  *mobilemodel.Selection `json:"selection,omitempty"`
 	RequestID  string                 `json:"requestId"`
@@ -55,6 +73,11 @@ type commandRequest struct {
 }
 
 type activeRun struct {
+	steps   []mobileStep
+	device  string
+	images  []string
+	pending *mobilePrompt
+
 	project    verifiedProject
 	selection  mobilemodel.Selection
 	model      string
@@ -75,6 +98,9 @@ type engineStats struct {
 }
 
 type workspaceEngine struct {
+	fullDevice string
+	changes    map[string][]mobileChange
+
 	cfg     serverConfig
 	project verifiedProject
 	store   *stateStore
@@ -91,7 +117,14 @@ type workspaceEngine struct {
 }
 
 func newWorkspaceEngine(cfg serverConfig, project verifiedProject, store *stateStore, auth *authManager, audit *auditLogger, runner turnRunner) *workspaceEngine {
-	return &workspaceEngine{
+	var device []byte
+	if filepath.IsAbs(cfg.DataDir) {
+		path := filepath.Join(cfg.DataDir, "full-device")
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Size() <= 128 && checkPrivateFilePermissions(path) == nil {
+			device, _ = os.ReadFile(path)
+		}
+	}
+	return &workspaceEngine{fullDevice: strings.TrimSpace(string(device)), changes: make(map[string][]mobileChange),
 		cfg:         cfg,
 		project:     project,
 		store:       store,
@@ -206,7 +239,13 @@ func (e *workspaceEngine) projectViews(selected, sub string) []remoteSession {
 			}
 		}
 
+		run := e.runs[s.ID]
+		if run != nil && run.pending != nil {
+			v.Status = "待回复"
+			v.Summary = run.pending.title
+		}
 		if v.ID == selected {
+			v.HasChanges = len(e.changes[s.ID]) > 0
 			v.Selection = s.Selection
 			if v.Selection == nil {
 				pick := e.cfg.defaultSelection()
@@ -214,10 +253,23 @@ func (e *workspaceEngine) projectViews(selected, sub string) []remoteSession {
 			}
 			v.Writes = v.Selection.Write
 			partial := ""
-			if run := e.runs[s.ID]; run != nil {
+			if run != nil {
 				partial = run.partial
+				if p := run.pending; p != nil {
+					v.ApprovalID = p.id
+					v.Approval = p.title
+					v.Questions = p.questions
+				}
 			}
 			v.Messages, v.Before = buildRemoteMessages(s.Messages, partial, s.ProjectDir)
+			if run != nil && len(run.steps) > 0 {
+				if partial == "" || len(v.Messages) == 0 || v.Messages[len(v.Messages)-1].Role != "assistant" {
+					v.Messages = append(v.Messages, remoteMessage{Role: "assistant"})
+				}
+				last := &v.Messages[len(v.Messages)-1]
+				last.Process = slices.Clone(run.steps)
+				last.Live = true
+			}
 			v.HistoryKey = v.Version
 			if n := len(v.Messages); n > 0 && v.Status != "已停止" && v.Summary == v.Status {
 				v.Summary = truncateRunes(strings.Join(strings.Fields(v.Messages[n-1].Text), " "), 80)
@@ -250,7 +302,11 @@ func buildRemoteMessages(msgs []storedMessage, partial, root string) ([]remoteMe
 		if m.Role == "user" {
 			role = "user"
 		}
+		n := len(out)
 		appendText(role, m.Text, m.At)
+		if len(out) > n {
+			out[n].Process = m.Process
+		}
 	}
 	slices.Reverse(out)
 	return out, before
@@ -341,6 +397,18 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 		e.audit.Log(dev.ID, e.project.Name, "cmd_"+req.Action, req.ID, "forbidden_readonly", req.RequestID)
 		return "", http.StatusForbidden, "当前设备仅允许只读查看"
 	}
+	if !validRequestID(req.RequestID) {
+		return "", 400, "无效请求编号"
+	}
+	if len(req.Images) > 0 && (req.Action != "new" && req.Action != "send" || !validPhotos(req.Images)) {
+		return "", 400, "图片格式或大小无效"
+	}
+	if req.Action == "answer" || req.Action == "deny" || req.Action == "approve" || req.Action == "reject" {
+		return e.reply(dev, req)
+	}
+	if req.Action == "start" || req.Action == "restart" || req.Action == "stopService" {
+		return e.controlService(dev, req)
+	}
 	if msg := validateCommandRequest(&req); msg != "" {
 		return "", http.StatusBadRequest, msg
 	}
@@ -350,6 +418,9 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 	}
 
 	payload := req.Text
+	for _, img := range req.Images {
+		payload += "\x00image:" + img
+	}
 	if req.Subproject != "" {
 		payload += "\x00project:" + req.Subproject
 	}
@@ -358,6 +429,9 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			return "", 400, "停止不能指定模型"
 		}
 		payload += fmt.Sprintf("\x00%s:%s:%t", req.Selection.ID, req.Selection.Effort, req.Selection.Write)
+		if req.Selection.Mode != "" {
+			payload += "\x00mode:" + req.Selection.Mode
+		}
 	}
 	digest := commandDigest(req.Action, req.ID, req.Version, payload)
 	key := opKey(dev.ID, req.RequestID)
@@ -396,11 +470,26 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			pick = *prior.Selection
 		}
 		if req.Selection != nil {
-			if prior != nil && pick.Write != req.Selection.Write {
+			if prior != nil && pick.Write != req.Selection.Write && !e.full(dev) {
 				e.mu.Unlock()
 				return "", 403, "不能更改已有会话的写入权限"
 			}
 			pick = *req.Selection
+		}
+		if prior != nil && prior.Selection != nil && prior.Selection.Mode != "" && !e.full(dev) {
+			e.mu.Unlock()
+			return "", 403, "此会话需要原设备授权"
+		}
+		m, ok := e.cfg.modelCatalog().Resolve(pick)
+		if ok && m.Agent == "Claude Code" && (!e.full(dev) || len(req.Images) != 0 || pick.Write && pick.Mode != "full") {
+			e.mu.Unlock()
+			return "", 403, "Claude Code 需要已授权设备和支持的权限"
+		}
+		if pick.Mode != "" {
+			if !ok || !e.full(dev) || !slices.Contains(m.Modes, pick.Mode) || pick.Write != (pick.Mode != "read") {
+				e.mu.Unlock()
+				return "", 403, "访问权限未授权"
+			}
 		}
 		var err error
 		model, err = e.cfg.modelFor(pick)
@@ -464,7 +553,7 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			e.mu.Unlock()
 			return "", http.StatusInternalServerError, "记录操作失败"
 		}
-		e.startRunLocked(rec, project, key, req.Text, "", model)
+		e.startRunLocked(rec, project, dev.ID, req.Images, key, req.Text, "", model)
 		e.notifyLocked()
 		e.mu.Unlock()
 		e.audit.Log(dev.ID, e.project.Name, "new", sid, "accepted", req.RequestID)
@@ -495,13 +584,7 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			return "", http.StatusConflict, "迁移项目目录已变更，请核对后重试"
 		}
 		prev := *rec
-		oldAgent := "Codex"
-		if rec.Selection != nil {
-			old, _ := e.cfg.modelCatalog().Resolve(*rec.Selection)
-			oldAgent = old.Agent
-		}
-		next, _ := e.cfg.modelCatalog().Resolve(*req.Selection)
-		if oldAgent != next.Agent {
+		if !e.cfg.sameRunner(rec.Selection, *req.Selection) {
 			rec.CodexThread = ""
 		}
 		rec.Selection = req.Selection
@@ -545,7 +628,7 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 		if threadID == "" && len(prevMsgs) > 0 {
 			prompt = continuation(prevMsgs, prompt)
 		}
-		e.startRunLocked(rec, project, key, prompt, threadID, model)
+		e.startRunLocked(rec, project, dev.ID, req.Images, key, prompt, threadID, model)
 		e.notifyLocked()
 		e.mu.Unlock()
 		e.audit.Log(dev.ID, e.project.Name, "send", rec.ID, "accepted", req.RequestID)
@@ -565,6 +648,10 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 		if run == nil || run.version != rec.Version {
 			e.mu.Unlock()
 			return "", http.StatusConflict, "当前会话未在运行"
+		}
+		if run.selection.Mode != "" && !e.full(dev) {
+			e.mu.Unlock()
+			return "", 403, "此会话需要原设备授权"
 		}
 		run.stopping = true
 		rec.Summary = "正在停止"
@@ -600,10 +687,12 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 	return "", http.StatusBadRequest, "不支持的操作类型"
 }
 
-func (e *workspaceEngine) startRunLocked(rec *sessionRecord, project verifiedProject, opKey, prompt, threadID, model string) {
+func (e *workspaceEngine) startRunLocked(rec *sessionRecord, project verifiedProject, device string, images []string, opKey, prompt, threadID, model string) {
 	e.nextRunID++
 	runCtx, cancel := context.WithTimeout(context.Background(), e.cfg.TurnTimeout)
+	delete(e.changes, rec.ID)
 	run := &activeRun{
+		device: device, images: images,
 		project:   project,
 		selection: *rec.Selection, model: model,
 		runID:     e.nextRunID,
@@ -629,10 +718,40 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 	}
 	runner := e.runner
 	selected, _ := e.cfg.modelCatalog().Resolve(run.selection)
+	if selected.Agent == "Claude Code" {
+		runner = claudeRunner{bin: e.cfg.ClaudeBin}
+	}
 	if selected.Agent == "Antigravity" {
-		runner = agyRunner{home: e.cfg.AgyHome, bin: "agy"}
+		runner = agyRunner{home: selected.Profile, bin: "agy"}
+	}
+	var before map[string]string
+	if run.selection.Write && e.fullDevice == run.device {
+		before = snapshot(ctx, run.project)
 	}
 	res, err := runner.RunTurn(ctx, codexTurnRequest{
+		Step: func(id, title, status string) {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			if e.runs[run.sessionID] != run {
+				return
+			}
+			for i := range run.steps {
+				if run.steps[i].id == id {
+					run.steps[i].Status = status
+					e.notifyLocked()
+					return
+				}
+			}
+			if len(run.steps) >= 32 {
+				run.steps = run.steps[1:]
+			}
+			if title == "" {
+				title = "调用工具"
+			}
+			run.steps = append(run.steps, mobileStep{id, truncateRunes(mobiletext.Paths(redactExcerpt(title), run.project.Dir), 120), status})
+			e.notifyLocked()
+		},
+		Mode: run.selection.Mode, Images: run.images, Ask: func(title string, q []string) mobileReply { return e.ask(ctx, run, title, q) },
 		Project: run.project,
 		Prompt:  prompt,
 		Thread:  threadID,
@@ -661,6 +780,10 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 		},
 	})
 
+	var changes []mobileChange
+	if before != nil {
+		changes = compareFiles(before, snapshot(ctx, run.project))
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -668,6 +791,22 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 		return
 	}
 	delete(e.runs, run.sessionID)
+	if len(changes) > 0 {
+		if len(e.changes) >= 16 {
+			oldest := ""
+			for id := range e.changes {
+				if e.store.sessions[id] == nil {
+					oldest = id
+					break
+				}
+				if oldest == "" || e.store.sessions[id].UpdatedAt < e.store.sessions[oldest].UpdatedAt {
+					oldest = id
+				}
+			}
+			delete(e.changes, oldest)
+		}
+		e.changes[run.sessionID] = changes
+	}
 
 	rec := e.store.sessions[run.sessionID]
 	now := e.now()
@@ -723,6 +862,14 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 			opErr = errText
 			auditResult = "failed"
 		}
+		if n := len(rec.Messages); n > 0 && rec.Messages[n-1].Role == "assistant" {
+			for i := range run.steps {
+				if run.steps[i].Status == "running" {
+					run.steps[i].Status = "skipped"
+				}
+			}
+			rec.Messages[n-1].Process = run.steps
+		}
 		verStr := strconv.FormatInt(rec.Version, 10)
 		if op, ok := e.store.ops[run.opKey]; ok {
 			op.Status = opStatus
@@ -749,6 +896,7 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 		if err := e.store.saveOperations(); err != nil {
 			auditResult = "operation_save_failed"
 		}
+		e.auth.notifyMobile(rec.Status)
 		e.audit.Log("", e.project.Name, "turn_end", rec.ID, auditResult, "")
 	}
 	e.notifyLocked()

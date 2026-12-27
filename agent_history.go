@@ -87,6 +87,7 @@ type chatSession struct {
 	deskObserved                                  bool   // 桌面分屏正在查看的会话，不包含远程订阅。
 	remoteRoundID                                 string
 	RemoteWritable                                bool `json:",omitempty"` // 仅允许手机接续受限写入轮次，旧历史无法确认权限时保持只读。
+	remoteMode                                    string
 	remoteTurn                                    bool // 标记本进程内从手机发起的轮次。
 	remoteMixedHistory                            bool // 工作区快照会清空停泊线程和待汇总记录。
 	suggestion                                    string
@@ -1397,6 +1398,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 	s.planning = q.Plan
 	s.fullAccess = q.Write && q.Permission == "full"
 	s.remoteTurn = q.remote
+	s.remoteMode = q.remoteMode
 	s.RemoteWritable = q.Write && !s.fullAccess && !q.Plan && !q.Review
 
 	s.suggestion = ""
