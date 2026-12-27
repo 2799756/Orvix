@@ -747,7 +747,10 @@ function setup() {
       if (!isNew && (!maySend.value || !item || item.status === '运行中')) return
       const payload: Record<string, unknown> = { text, id: item?.id || '', version: item?.version || '' }
       if (pictures.length) payload.images = pictures
-      if (selection) payload.selection = selection
+      // 自动编辑需显式发送，否则 Linux 会按旧版受限写入策略拒绝命令。
+      if (selection) payload.selection = pick.advanced && pick.mode === 'accept-edits' && pick.modes.includes(pick.mode)
+        ? { ...selection, mode: pick.mode }
+        : selection
       ;(document.activeElement as HTMLElement | null)?.blur?.()
       void tools.command(isNew ? 'new' : 'send', payload, result => {
         attachment.sentPhotos(key, pictures)

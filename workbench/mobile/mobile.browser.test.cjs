@@ -178,14 +178,16 @@ test('正式手机入口按主机授权发送模型选择，模型下线时保�
   fs.copyFileSync(path.join(__dirname,'../assets/mobile.js'),app)
   const mock=()=>{
     window.pairRequests=[]
+    const agy=window.agyCase=location.search==='?agy'
     window.catalog={default:'a',models:['a','b'].map(id=>({id,agent:'Codex',name:id,account:'测试',efforts:['low','high'],default:'low'}))}
+    if(agy)window.catalog.models=[{id:'a',agent:'Antigravity',name:'gemini-helium',account:'anti1',efforts:['high'],default:'high',modes:['read','review','accept-edits','full']}]
     window.fetch=async(url,init)=>{
       if(url.endsWith('/pair')){
         window.pairRequests.push(JSON.parse(init.body).invite)
         return {ok:true,json:async()=>({paired:true})}
       }
       if(url.endsWith('bootstrap')&&!window.pairRequests.length)return {ok:false,status:401}
-      if(url.endsWith('bootstrap'))return {ok:true,status:200,json:async()=>({canWrite:true,images:true,allowWrite:false,host:'PC',project:'测试',catalog:structuredClone(window.catalog),csrf:'test'})}
+      if(url.endsWith('bootstrap'))return {ok:true,status:200,json:async()=>({canWrite:true,images:true,allowWrite:agy,allowFull:agy,host:'PC',project:'测试',catalog:structuredClone(window.catalog),csrf:'test'})}
       if(url.endsWith('commands')){
         window.sent=JSON.parse(init.body)
         if(window.acceptSend)return {ok:true,status:200,json:async()=>({id:'42'})}
@@ -211,6 +213,22 @@ test('正式手机入口按主机授权发送模型选择，模型下线时保�
     await tick()
     await click('.m-title-row button')
     if(window.pairRequests.join(',')!=='test-invite'||location.hash)throw Error('扫码后未自动配对或重复提交')
+    if(window.agyCase){
+      el('textarea').value='检查项目'
+      el('textarea').dispatchEvent(new Event('input',{bubbles:true}))
+      await click('.model-trigger')
+      if(!el('[data-mode="accept-edits"][aria-checked=true]'))throw Error('自动编辑未默认选中')
+      await click('.model-close')
+      await click('.m-form-footer button')
+      if(window.sent?.selection?.mode!=='accept-edits')throw Error('自动编辑未随请求发送')
+      await click('.model-trigger')
+      await click('[data-mode=full]')
+      await click('.model-close')
+      await click('.m-form-footer button')
+      if(window.sent?.selection?.mode!=='full')throw Error('完全访问被覆盖')
+      document.title='PICK_OK'
+      return
+    }
     if(!el('.photo-add')||!el('input[type=file][multiple]'))throw Error('缺少图片入口')
     const photo=document.createElement('canvas')
     photo.width=photo.height=20
@@ -260,8 +278,10 @@ test('正式手机入口按主机授权发送模型选择，模型下线时保�
   }
   const preview=path.join(dir,'pick.html')
   fs.writeFileSync(preview,'<!doctype html><meta charset="utf-8"><div id="app"></div><script>('+mock+')()</script><script src="mobile.js"></script><script>window.addEventListener("pageshow",()=>('+check+')().catch(e=>document.title=String(e)))</script>')
-  const html=execFileSync(browser,['--headless=new','--virtual-time-budget=5000','--disable-gpu','--no-first-run','--disable-background-networking','--user-data-dir='+path.join(dir,'profile'),'--dump-dom',pathToFileURL(preview).href+'#invite=test-invite'],{windowsHide:true,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']})
-  assert.equal(html.match(/<title>(.*?)<\/title>/)?.[1],'PICK_OK')
+  for(const query of ['', '?agy']){
+    const html=execFileSync(browser,['--headless=new','--virtual-time-budget=5000','--disable-gpu','--no-first-run','--disable-background-networking','--user-data-dir='+path.join(dir,'profile'),'--dump-dom',pathToFileURL(preview).href+query+'#invite=test-invite'],{windowsHide:true,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']})
+    assert.equal(html.match(/<title>(.*?)<\/title>/)?.[1],'PICK_OK')
+  }
 })
 
 test('手机端多项目切换、持久化恢复、增量重连、单次执行审批与异步隔离',()=>{
