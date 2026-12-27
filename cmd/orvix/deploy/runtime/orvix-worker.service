@@ -1,0 +1,17 @@
+[Unit]
+Description=Orvix execution worker
+After=network-online.target
+
+[Service]
+Type=notify
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=%h/.local/share/orvix-hub/settings.env
+ExecStart=%h/.local/share/orvix-hub/orvix serve --linked --project-dir %h/projects/orvix-workspace --assets-dir %h/.local/share/orvix-hub/assets --config-dir %h/.local/share/orvix-hub/config --data-dir %h/.local/share/orvix-hub/data --socket %h/.local/share/orvix-hub/admin.sock --can-write --codex-sandbox workspace-write
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

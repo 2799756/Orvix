@@ -12,6 +12,7 @@ if (!$SkipWorkbench) {
     npm.cmd --prefix workbench run build
     if ($LASTEXITCODE) { throw 'workbench build failed' }
 }
+& "$PSScriptRoot/pack-remote.ps1"
 go mod verify
 if ($LASTEXITCODE) { throw 'Go module verification failed' }
 go test -mod=readonly ./...

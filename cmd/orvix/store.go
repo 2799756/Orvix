@@ -31,19 +31,21 @@ type storedMessage struct {
 }
 
 type sessionRecord struct {
-	Selection   *mobilemodel.Selection `json:"selection,omitempty"`
-	ID          string                 `json:"id"`
-	ProjectID   string                 `json:"projectId"`
-	ProjectDir  string                 `json:"projectDir"`
-	Title       string                 `json:"title"`
-	Status      string                 `json:"status"` // "进行中", "已完成", "已停止", "超时", "失败", "待确认"
-	Summary     string                 `json:"summary,omitempty"`
-	Version     int64                  `json:"version"`
-	CodexThread string                 `json:"codexThread,omitempty"`
-	CreatedAt   int64                  `json:"createdAt"`
-	UpdatedAt   int64                  `json:"updatedAt"`
-	Messages    []storedMessage        `json:"messages"`
-	Archived    bool                   `json:"archived,omitempty"`
+	Workspace     string                 `json:"workspace,omitempty"`
+	WorkspaceName string                 `json:"workspaceName,omitempty"`
+	Selection     *mobilemodel.Selection `json:"selection,omitempty"`
+	ID            string                 `json:"id"`
+	ProjectID     string                 `json:"projectId"`
+	ProjectDir    string                 `json:"projectDir"`
+	Title         string                 `json:"title"`
+	Status        string                 `json:"status"` // "进行中", "已完成", "已停止", "超时", "失败", "待确认"
+	Summary       string                 `json:"summary,omitempty"`
+	Version       int64                  `json:"version"`
+	CodexThread   string                 `json:"codexThread,omitempty"`
+	CreatedAt     int64                  `json:"createdAt"`
+	UpdatedAt     int64                  `json:"updatedAt"`
+	Messages      []storedMessage        `json:"messages"`
+	Archived      bool                   `json:"archived,omitempty"`
 }
 
 type persistedSessionsFile struct {

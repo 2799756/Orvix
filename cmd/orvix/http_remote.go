@@ -41,11 +41,12 @@ var mobileAssetsAllowlist = map[string]assetSpec{
 }
 
 type remoteHTTPServer struct {
-	cfg        serverConfig
-	engine     *workspaceEngine
-	auth       *authManager
-	audit      *auditLogger
-	assetsRoot *os.Root
+	displayName string
+	cfg         serverConfig
+	engine      *workspaceEngine
+	auth        *authManager
+	audit       *auditLogger
+	assetsRoot  *os.Root
 
 	shutdownCtx    context.Context
 	shutdownCancel context.CancelFunc
@@ -144,6 +145,10 @@ func (s *remoteHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 
+	if s.cfg.Hub && r.URL.Path == "/" {
+		h.Set("Content-Security-Policy", strings.Replace(h.Get("Content-Security-Policy"), "connect-src 'self'", "connect-src 'self' https:", 1))
+	}
+
 	// Validate Host, Origin, and optional X-Forwarded-Proto against configured HTTPS reverse proxy origin.
 	origins := r.Header.Values("Origin")
 	invalidOrigin := r.Host != s.cfg.Host || len(origins) > 1 || (len(origins) == 1 && origins[0] != s.cfg.Origin) || (r.Method == http.MethodPost && len(origins) != 1)
@@ -180,13 +185,19 @@ func (s *remoteHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		host := s.cfg.Host
+		if s.displayName != "" {
+			host = s.displayName
+		} else if s.cfg.Hub {
+			host = s.cfg.ProjectName
+		}
 		var catalog any
 		if dev.CanWrite {
 			catalog = s.cfg.modelCatalog()
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"catalog":    catalog,
-			"host":       s.cfg.Host,
+			"host":       host,
 			"project":    truncateRunes(remoteText(s.cfg.ProjectName), 64),
 			"csrf":       dev.CSRF,
 			"canWrite":   dev.CanWrite,
@@ -321,6 +332,9 @@ func (s *remoteHTTPServer) authenticate(w http.ResponseWriter, r *http.Request, 
 			w.WriteHeader(http.StatusUnauthorized)
 		}
 		return authenticatedDevice{}, false
+	}
+	if session, ok := r.Context().Value(hubAccess{}).(*hubSession); ok && session.Err() == nil {
+		return authenticatedDevice{ID: "account", CSRF: session.csrf, CanWrite: s.cfg.CanWrite, Ctx: session.Context}, true
 	}
 	cookie, err := r.Cookie(remoteCookieName)
 	if err != nil || cookie == nil {

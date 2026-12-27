@@ -98,6 +98,7 @@ type authManager struct {
 	devices map[string]*activeDevice
 	pending *pendingPair
 
+	accountLimit activeDevice
 	pairReset    time.Time
 	pairAttempts int
 }
@@ -423,6 +424,9 @@ func (m *authManager) AllowCommand(deviceID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	d, ok := m.devices[deviceID]
+	if deviceID == "account" {
+		d, ok = &m.accountLimit, true
+	}
 	if !ok {
 		return false
 	}

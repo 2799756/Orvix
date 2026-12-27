@@ -7,6 +7,7 @@ try {
     node.exe build.cjs
     if ($LASTEXITCODE) { throw 'Workbench build failed' }
     Set-Location -LiteralPath $PSScriptRoot
+    & "$PSScriptRoot/pack-remote.ps1"
     & .\.tools\go\bin\go.exe build -trimpath -ldflags '-s -w -H windowsgui' -o build/Orvix.exe .
     if ($LASTEXITCODE) { throw 'Build failed. If build/Orvix.exe is running, exit it and retry.' }
     $run = 'build/run/Orvix.exe'

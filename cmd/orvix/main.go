@@ -27,6 +27,8 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "account":
+		return cmdAccount(args[1:], stdin, stdout, stderr)
 	case "serve":
 		return cmdServe(args[1:], stdout, stderr)
 	case "project":
@@ -54,6 +56,8 @@ func printUsage(w io.Writer) {
 	fmt.Fprint(w, `Orvix Linux 无界面远程服务 (M4)
 
 用法:
+  orvix account --user <名称>       从标准输入读取密码并创建个人账号
+  orvix serve --hub               启用个人账号与设备中转
   orvix serve [选项]                启动回环远程服务与本机管理 Unix 套接字
   orvix project set --dir <目录>    设置单一授权项目（别名: project add）
   orvix project show                查看已配置的授权项目（别名: project list）
@@ -103,6 +107,11 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 }
 
 func bindServerFlags(fs *flag.FlagSet, cfg *serverConfig) {
+	fs.BoolVar(&cfg.Tailscale, "tailscale", false, "仅通过个人 Tailscale 私网提供服务")
+	fs.BoolVar(&cfg.Linked, "linked", false, "通过设备凭据接入个人账号服务器")
+	fs.BoolVar(&cfg.AutoHTTPS, "auto-https", envBool("ORVIX_AUTO_HTTPS", false), "为认证服务自动申请和续签证书")
+	fs.BoolVar(&cfg.STUN, "stun", envBool("ORVIX_STUN", false), "启用认证服务的 UDP 3478 STUN")
+	fs.BoolVar(&cfg.Hub, "hub", false, "启用个人账号与设备中转")
 	fs.StringVar(&cfg.Origin, "origin", envString("ORVIX_ORIGIN", ""), "HTTPS 外部访问来源，例如 https://host.tailnet.ts.net")
 	fs.IntVar(&cfg.Port, "port", envInt("ORVIX_PORT", defaultPort), "回环监听端口（仅绑定 127.0.0.1）")
 	fs.StringVar(&cfg.ProjectDir, "project-dir", envString("ORVIX_PROJECT_DIR", ""), "单一授权项目绝对路径")
@@ -162,6 +171,9 @@ type daemonRuntime struct {
 }
 
 func startDaemon(cfg serverConfig, runner turnRunner) (*daemonRuntime, error) {
+	if cfg.Hub {
+		return nil, errors.New("认证服务不能启动执行器")
+	}
 	project, err := cfg.normalize()
 	if err != nil {
 		return nil, err
@@ -206,6 +218,26 @@ func startDaemon(cfg serverConfig, runner turnRunner) (*daemonRuntime, error) {
 		auth.Close()
 		return nil, err
 	}
+	rt := &daemonRuntime{
+		cfg:     cfg,
+		project: project,
+		lock:    lock,
+		auth:    auth,
+		store:   store,
+		audit:   audit,
+		engine:  engine,
+		remote:  remote,
+	}
+	if cfg.Linked {
+		if err := remote.linkHost(http.DefaultClient); err != nil {
+			remote.Close()
+			auth.Close()
+			return nil, err
+		}
+		releaseOnErr = false
+		audit.Log("", project.Name, "serve_start", project.ID, "ok", "")
+		return rt, nil
+	}
 	ln, err := remote.listenLoopback()
 	if err != nil {
 		remote.Close()
@@ -213,7 +245,9 @@ func startDaemon(cfg serverConfig, runner turnRunner) (*daemonRuntime, error) {
 		return nil, err
 	}
 	httpSrv := remote.newHTTPServer()
-
+	if cfg.Tailscale {
+		httpSrv.Handler = http.NotFoundHandler()
+	}
 	adminSrv, err := startAdminServer(cfg.SocketPath, cfg, project, auth, engine, audit)
 	if err != nil {
 		_ = ln.Close()
@@ -222,19 +256,7 @@ func startDaemon(cfg serverConfig, runner turnRunner) (*daemonRuntime, error) {
 		return nil, err
 	}
 
-	rt := &daemonRuntime{
-		cfg:      cfg,
-		project:  project,
-		lock:     lock,
-		auth:     auth,
-		store:    store,
-		audit:    audit,
-		engine:   engine,
-		remote:   remote,
-		httpSrv:  httpSrv,
-		adminSrv: adminSrv,
-		addr:     ln.Addr().String(),
-	}
+	rt.httpSrv, rt.adminSrv, rt.addr = httpSrv, adminSrv, ln.Addr().String()
 
 	go func() {
 		_ = httpSrv.Serve(ln)
@@ -258,8 +280,12 @@ func (rt *daemonRuntime) Shutdown() {
 	rt.auth.Close()
 
 	// 2. Stop accepting new requests on both remote and admin endpoints.
-	_ = rt.httpSrv.Shutdown(shutCtx)
-	rt.adminSrv.Close(shutCtx)
+	if rt.httpSrv != nil {
+		_ = rt.httpSrv.Shutdown(shutCtx)
+	}
+	if rt.adminSrv != nil {
+		rt.adminSrv.Close(shutCtx)
+	}
 
 	// 3. Stop active Codex process groups cleanly and persist final state.
 	_ = rt.engine.Shutdown(shutCtx)
@@ -270,6 +296,12 @@ func (rt *daemonRuntime) Shutdown() {
 }
 
 func runDaemon(ctx context.Context, cfg serverConfig, runner turnRunner, stdout, stderr io.Writer) error {
+	if cfg.Hub {
+		return runHub(ctx, cfg, stdout)
+	}
+	if cfg.AutoHTTPS || cfg.STUN {
+		return errors.New("HTTPS 和 STUN 只能在认证服务启用")
+	}
 	rt, err := startDaemon(cfg, runner)
 	if err != nil {
 		return err
@@ -277,6 +309,14 @@ func runDaemon(ctx context.Context, cfg serverConfig, runner turnRunner, stdout,
 	defer rt.Shutdown()
 
 	sdNotify("READY=1")
+	if cfg.Linked {
+		fmt.Fprintln(stdout, "执行节点已启动，主动连接认证服务", rt.cfg.Origin)
+		<-ctx.Done()
+		return nil
+	}
+	if cfg.Tailscale {
+		return rt.runTail(ctx, stdout)
+	}
 	fmt.Fprintf(stdout, "Orvix Linux 远程服务已启动：监听 http://%s（代理来源 %s），项目=%s，canWrite=%v，管理套接字=%s\n",
 		rt.addr, rt.cfg.Origin, rt.project.Name, rt.cfg.CanWrite, rt.cfg.SocketPath)
 

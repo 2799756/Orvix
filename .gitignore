@@ -11,6 +11,7 @@ workbench/assets/mobile-sw.js
 workbench/assets/mobile-icon.png
 workbench/assets/manifest.webmanifest
 build/
+cmd/orvix/deploy/runtime/*.gz
 *.exe
 *.dll
 *.test

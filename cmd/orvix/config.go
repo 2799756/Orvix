@@ -38,6 +38,11 @@ type verifiedProject struct {
 }
 
 type serverConfig struct {
+	Linked            bool
+	Tailscale         bool
+	Hub               bool
+	AutoHTTPS         bool
+	STUN              bool
 	Origin            string
 	Host              string
 	Port              int
@@ -385,6 +390,15 @@ func loadProjectBinding(configDir string) (projectBinding, bool, error) {
 }
 
 func (c *serverConfig) normalize() (verifiedProject, error) {
+	if c.Tailscale {
+		if c.Hub || c.Linked {
+			return verifiedProject{}, errors.New("Tailscale 私网模式不能同时启用账号中转")
+		}
+		c.Origin = "https://orvix.internal"
+	}
+	if c.Hub && c.Linked {
+		return verifiedProject{}, errors.New("账号服务和接入主机不能同时启用")
+	}
 	origin, host, err := normalizeOrigin(c.Origin)
 	if err != nil {
 		return verifiedProject{}, err
@@ -410,6 +424,15 @@ func (c *serverConfig) normalize() (verifiedProject, error) {
 			return verifiedProject{}, err
 		}
 		c.DataDir = dir
+	}
+	if c.Hub {
+		if c.CanWrite || c.ProjectDir != "" || c.ProjectName != "" || c.ProjectID != "" {
+			return verifiedProject{}, errors.New("认证服务不接受项目或写入权限，请单独部署执行节点")
+		}
+		if c.AssetsDir == "" {
+			c.AssetsDir = "workbench/assets"
+		}
+		return verifiedProject{}, nil
 	}
 	if c.SocketPath == "" {
 		c.SocketPath = defaultSocketPath(c.DataDir)

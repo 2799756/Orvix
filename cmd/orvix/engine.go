@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"orvix/internal/mobilemodel"
+	"orvix/internal/mobiletext"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,6 +54,7 @@ type commandRequest struct {
 }
 
 type activeRun struct {
+	project    verifiedProject
 	selection  mobilemodel.Selection
 	model      string
 	runID      uint64
@@ -171,11 +173,14 @@ func (e *workspaceEngine) SessionViews(selected string) []remoteSession {
 	for _, s := range list[:limit] {
 		v := remoteSession{
 			ID:       s.ID,
-			Title:    truncateRunes(remoteText(s.Title), 80),
+			Title:    truncateRunes(mobiletext.Paths(redactExcerpt(s.Title), s.ProjectDir), 80),
 			Project:  projectName,
 			Time:     remoteTime(s.UpdatedAt),
 			Version:  strconv.FormatInt(s.Version, 10),
 			Messages: []remoteMessage{},
+		}
+		if s.Workspace != "" {
+			v.Project = truncateRunes(remoteText(s.WorkspaceName), 64)
 		}
 		switch s.Status {
 		case "待确认":
@@ -189,7 +194,7 @@ func (e *workspaceEngine) SessionViews(selected string) []remoteSession {
 		}
 		v.Summary = v.Status
 		if s.Summary != "" {
-			v.Summary = truncateRunes(remoteText(s.Summary), 80)
+			v.Summary = truncateRunes(mobiletext.Paths(redactExcerpt(s.Summary), s.ProjectDir), 80)
 		} else {
 			switch s.Status {
 			case "等待中", "已停止", "超时":
@@ -208,7 +213,7 @@ func (e *workspaceEngine) SessionViews(selected string) []remoteSession {
 			if run := e.runs[s.ID]; run != nil {
 				partial = run.partial
 			}
-			v.Messages, v.Before = buildRemoteMessages(s.Messages, partial)
+			v.Messages, v.Before = buildRemoteMessages(s.Messages, partial, s.ProjectDir)
 			v.HistoryKey = v.Version
 			if n := len(v.Messages); n > 0 && v.Status != "已停止" && v.Summary == v.Status {
 				v.Summary = truncateRunes(strings.Join(strings.Fields(v.Messages[n-1].Text), " "), 80)
@@ -219,11 +224,11 @@ func (e *workspaceEngine) SessionViews(selected string) []remoteSession {
 	return out
 }
 
-func buildRemoteMessages(msgs []storedMessage, partial string) ([]remoteMessage, int) {
+func buildRemoteMessages(msgs []storedMessage, partial, root string) ([]remoteMessage, int) {
 	out := []remoteMessage{}
 	remaining := remoteMessagesMaxBytes
 	appendText := func(role, body string, at int64) {
-		text := truncateHeadTailBytes(remoteText(body), remaining)
+		text := truncateHeadTailBytes(mobiletext.Paths(redactExcerpt(body), root), remaining)
 		if text != "" {
 			out = append(out, remoteMessage{Role: role, Text: text, Time: remoteTime(at)})
 			remaining -= len(text)
@@ -254,7 +259,7 @@ func (e *workspaceEngine) history(id, key string, before int) (map[string]any, b
 	if s == nil || s.ProjectID != e.project.ID || s.ProjectDir != e.project.Dir || s.Archived || key != strconv.FormatInt(s.Version, 10) || before < 1 || before > len(s.Messages) {
 		return nil, false
 	}
-	messages, next := buildRemoteMessages(s.Messages[:before], "")
+	messages, next := buildRemoteMessages(s.Messages[:before], "", s.ProjectDir)
 	return map[string]any{"messages": messages, "before": next}, true
 }
 
@@ -443,11 +448,10 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			e.mu.Unlock()
 			return "", http.StatusInternalServerError, "记录操作失败"
 		}
-		run := e.startRunLocked(rec, key, req.Text, "", model)
+		e.startRunLocked(rec, e.project, key, req.Text, "", model)
 		e.notifyLocked()
 		e.mu.Unlock()
 		e.audit.Log(dev.ID, e.project.Name, "new", sid, "accepted", req.RequestID)
-		_ = run
 		return sid, http.StatusOK, ""
 
 	case "send":
@@ -469,6 +473,11 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			return "", http.StatusTooManyRequests, "当前运行任务已达上限，请稍后再试"
 		}
 
+		project, err := e.sessionProject(rec)
+		if err != nil || (rec.Workspace != "" && project.verifyIntact() != nil) {
+			e.mu.Unlock()
+			return "", http.StatusConflict, "迁移项目目录已变更，请核对后重试"
+		}
 		prev := *rec
 		rec.Selection = req.Selection
 		prevMsgs := append([]storedMessage(nil), rec.Messages...)
@@ -507,7 +516,11 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			return "", http.StatusInternalServerError, "记录操作失败"
 		}
 		threadID := rec.CodexThread
-		e.startRunLocked(rec, key, req.Text, threadID, model)
+		prompt := req.Text
+		if rec.Workspace != "" && threadID == "" {
+			prompt = continuation(prevMsgs, prompt)
+		}
+		e.startRunLocked(rec, project, key, prompt, threadID, model)
 		e.notifyLocked()
 		e.mu.Unlock()
 		e.audit.Log(dev.ID, e.project.Name, "send", rec.ID, "accepted", req.RequestID)
@@ -562,10 +575,11 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 	return "", http.StatusBadRequest, "不支持的操作类型"
 }
 
-func (e *workspaceEngine) startRunLocked(rec *sessionRecord, opKey, prompt, threadID, model string) *activeRun {
+func (e *workspaceEngine) startRunLocked(rec *sessionRecord, project verifiedProject, opKey, prompt, threadID, model string) {
 	e.nextRunID++
 	runCtx, cancel := context.WithTimeout(context.Background(), e.cfg.TurnTimeout)
 	run := &activeRun{
+		project:   project,
 		selection: *rec.Selection, model: model,
 		runID:     e.nextRunID,
 		sessionID: rec.ID,
@@ -576,7 +590,6 @@ func (e *workspaceEngine) startRunLocked(rec *sessionRecord, opKey, prompt, thre
 	}
 	e.runs[rec.ID] = run
 	go e.runTurn(runCtx, run, prompt, threadID)
-	return run
 }
 
 func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, threadID string) {
@@ -590,7 +603,7 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 		sandbox = "workspace-write"
 	}
 	res, err := e.runner.RunTurn(ctx, codexTurnRequest{
-		Project: e.project,
+		Project: run.project,
 		Prompt:  prompt,
 		Thread:  threadID,
 		Sandbox: sandbox,
