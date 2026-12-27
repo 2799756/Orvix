@@ -19,8 +19,6 @@
 }
 .deskDialog strong,.deskRow strong { overflow-wrap:anywhere }
 .deskSub { display:block; margin-top:-4px; color:var(--muted); font-size:var(--fs-xs); line-height:1.5 }
-.deskQuoteHead { display:grid; gap:3px }
-.deskQuoteHead strong { font-size:var(--fs-label); color:var(--ink) }
 .deskDialog :is(input:not([type=color]),textarea) {
   padding:8px 11px; resize:vertical; min-width:0;
   border:1px solid var(--line-strong); background:var(--input-bg); color:var(--ink);
@@ -35,17 +33,16 @@
   .deskDialog :is(input:not([type=color]),textarea):is(:focus, :focus-visible) { outline:none }
 }
 .deskDialog :is(nav,footer) { flex-wrap:wrap }
-.deskDialog .deskSecondary, .deskDialog .deskRetryBtn {
+.deskDialog .deskSecondary {
   display:inline-flex; align-items:center; justify-content:center; gap:6px;
   height:32px; padding:0 13px; border-radius:var(--radius-row);
   background:var(--ctrl-grad); color:var(--ink-2);
   border:1px solid var(--line-strong); box-shadow:var(--shadow-sm);
   font-size:var(--fs-control); font-weight:var(--fw-medium); white-space:nowrap;
 }
-.deskDialog .deskSecondary:enabled:hover, .deskDialog .deskRetryBtn:enabled:hover {
+.deskDialog .deskSecondary:enabled:hover {
   background:var(--ctrl-grad-hover); color:var(--ink); border-color:var(--line-bright);
 }
-.deskDialog .deskRetryBtn { align-self:flex-start }
 .deskDialog .deskDangerBtn {
   display:inline-flex; align-items:center; justify-content:center; flex:none;
   height:28px; padding:0 10px; border-radius:var(--radius-sm);
@@ -292,4 +289,19 @@
   .framed .layoutSplit:not(:has(.browserPane)):not(:has(.fileDrawer)) .workspace:not(.dockRight) :is(.chatMain, .deskSplit>.chatMain)>.mainTop>.topRightActs {
     margin-left:auto; max-width:100%; flex-wrap:wrap;
   }
+}
+
+.attachFileChip button.quoteLink {
+  display:block; width:auto; min-width:0; flex:1; height:auto; overflow:hidden;
+  white-space:nowrap; text-overflow:ellipsis; color:var(--blue); font:inherit;
+}
+.attachFileChip button.quoteLink:hover { background:transparent; color:var(--blue); text-decoration:underline }
+
+.composerCard.quoteTarget {
+  position:relative; outline:2px solid var(--blue); outline-offset:-2px;
+}
+.composerCard.quoteTarget::after {
+  content:"松开引用对话"; position:absolute; inset:2px; z-index:2; pointer-events:none;
+  display:grid; place-items:center; border-radius:inherit; font-weight:var(--fw-semibold);
+  color:var(--blue); background:var(--composer-bg);
 }

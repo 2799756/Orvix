@@ -656,7 +656,6 @@ export interface ChatActions {
   openGit(): void
   openCheckpoint(s: Session): void
   openSecrets(): void
-  findMessages(): void
   rememberPreference?(project:string,text:string): void
   resetSession(): void
   relink(id: string): void
@@ -695,3 +694,8 @@ export const maxTextMiB = 8
 
 // 内部对话归属标识，与后端保持一致，不加入项目列表。
 export const standaloneChat = ':chat'
+
+export function quoteID(file:Draft['files'][number]){
+  if(typeof file==='string'||!file.Text.startsWith('[引用对话 · '))return 0
+  return Number(/^会话-(\d+)\.txt$/.exec(file.Name)?.[1]||0)
+}

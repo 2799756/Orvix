@@ -3,7 +3,7 @@ import { createImageZoom } from './imageZoom'
 import { confirmAction } from './confirm'
 import { useHistoryWindow } from './history'
 import { useHistoryPages } from './historyPages'
-import { isSteer, maxAttachments, maxTextMiB, standaloneChat } from './types'
+import { isSteer, maxAttachments, maxTextMiB, quoteID, standaloneChat } from './types'
 import { formatModelName } from './modelNames'
 import { createRelays } from './relays'
 import { createInstances } from './instances'
@@ -3678,9 +3678,24 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (name === 'steer' || name === '补充' || name === '引导') return { kind: 'steer', steer: true, text }
     return { kind: 'append', text }
   }
-  function appendPromptText(raw = '') {
+  function draftPrompt(d: Draft, override?: string) {
+    const raw = d.text
     const parsed = parseAppendCommand(raw)
-    return parsed ? parsed.text : raw.trim().replace(/^\/\//, '/')
+    const text = override?.trim() ?? parsed?.text ?? raw.trim().replace(/^\/\//, '/')
+    return text || (d.images.length ? '请分析所附图片。' : '')
+  }
+  // 纯文本 API 没有附件通道，先为用户正文留足空间，再平均分配引用预算。
+  function promptWithQuotes(d:Draft,prompt:string){
+    if(activeLead.value!=='API'||!d.files.length)return prompt
+    const budget=Math.floor((4000-prompt.length)/d.files.length)
+    const parts:string[]=[]
+    for(const file of d.files){
+      if(typeof file==='string'||!quoteID(file)){showToast('API 对话仅支持文本和对话引用');return ''}
+      const head=file.Text.slice(0,file.Text.indexOf('\n')+1)
+      if(budget<head.length+32){showToast('正文过长，无法容纳对话引用');return ''}
+      parts.push(file.Text.length<=budget?file.Text:head+'…'+file.Text.slice(head.length+1-budget))
+    }
+    return parts.join('')+prompt
   }
   // 冒号不能用于 Windows 文件名，避免与同名文件冲突。
   const quoteOption = ':引用其他对话'
@@ -3898,7 +3913,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (d.text.length>4000){showToast('消息不能超过 4000 字符');return}
     if (s.ID !== current.value || d.loading) return
     const appendCmd = parseAppendCommand(d.text)
-    if (appendCmd && !appendCmd.text) {
+    if (appendCmd && !appendCmd.text && !draft.value.images.length) {
       d.text = ''
       notice.value = '当前没有运行中的任务，直接发送即可'
       return
@@ -3925,17 +3940,19 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       notice.value = '模型不支持当前附件或 Fast，请移除后再发送'
       return
     }
-    if(lead==='API'&&(!relay.selected||d.files.length||d.images.length)){notice.value='请选择有效的 API 账号，仅支持文本对话';return}
+    if(lead==='API'&&(!relay.selected||d.files.some(f=>!quoteID(f))||d.images.length)){notice.value='请选择有效的 API 账号，仅支持文本对话';return}
     if(unavailable.value.length){notice.value='请先连接 '+unavailable.value.join('、');return}
     if(accountIssue.value){notice.value=accountIssue.value.message;return}
-    if (s.Detached || !d.text.trim() || busy(s)) return
+    const rawPrompt = draftPrompt(d)
+    if (s.Detached || !rawPrompt || busy(s)) return
+    const prompt=promptWithQuotes(d,rawPrompt)
+    if(!prompt)return
     agentPopover.value = false
     permissionPopoverOpen.value = false
     if (s.Status !== '已归档') filter.value = '全部'
     const seq = ++serial
     treeFailures.value.delete(s.ID)
-    const prompt = appendCmd ? appendCmd.text : d.text.trim().replace(/^\/\//, '/')
-    promptHistory.value=[...promptHistory.value,appendCmd ? prompt : d.text].slice(-50)
+    if (d.text.trim()) promptHistory.value=[...promptHistory.value,appendCmd ? prompt : d.text].slice(-50)
     historyIndex=-1
     // 协作者由本轮文本计算，清空草稿前固定本次分工。
     const [, helper = '', second = ''] = team.value
@@ -3966,7 +3983,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         ImageURL: d.images.length===1?d.image:'',
         ImageURLs: d.images.length>1?[...d.images]:[],
         AttachedFiles:d.files.filter(f=>typeof f==='string'),
-        UploadedFiles:d.files.filter(f=>typeof f!=='string'),
+        UploadedFiles:lead==='API'?[]:d.files.filter(f=>typeof f!=='string'),
         FastTier: useFast ? fastTier.value : '',
         Plan: !!d.plan,
         Model: sendModel,
@@ -4709,12 +4726,12 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (!s || !busy(s) || s.Detached || s.Progress === '正在停止') return ''
     const request = submitting.get(s.ID)
     if (request) return request.steer ? '正在发送给当前任务…' : '正在加入队列…'
-    if (!appendPromptText(draft.value?.text || '')) return ''
+    if (!draft.value || !draftPrompt(draft.value)) return ''
     return followBlock.value
   })
   // 键盘快捷键与追加命令共用发送规则，显式引导不可用时保留草稿。
   function appendDuringTurn(s: Session, steer: boolean, appendCmd?: AppendCommand | null) {
-    if (appendCmd && !appendCmd.text) {
+    if (appendCmd && !appendCmd.text && !draft.value.images.length) {
       notice.value = steer ? '请输入要补充的内容' : '请输入要追加的内容'
       return
     }
@@ -4734,7 +4751,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (s.TreeApplying) return { kind: 'send', title: '正在应用到主目录', disabled: true }
     if (!busy(s)) return {
       kind: 'send', title: sendWithCtrl.value ? '发送 (Ctrl+Enter)' : '发送 (Enter)',
-      disabled: !d.text.trim() || d.loading ||
+      disabled: (!d.text.trim() && !d.images.length) || d.loading ||
         (activeLead.value === 'API' && !relay.selected) || !!accountIssue.value || !!unavailable.value.length,
     }
     if (pending.value.has(s.ID)) return { kind: 'stop', title: '正在发送', disabled: true }
@@ -4792,15 +4809,17 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 等待后台确认入队后再清空对应草稿，切换会话不改变执行状态。
   async function enqueueFollow(s: Session, steer = false, promptOverride?: string) {
     const d = draft.value
-    const prompt = promptOverride !== undefined ? promptOverride.trim() : appendPromptText(d?.text || '')
+    const rawPrompt = draftPrompt(d, promptOverride)
     if (s.ID !== current.value || s.Detached || !busy(s) || submitting.has(s.ID) ||
-        s.Progress === '正在停止' || !prompt || (steer ? !canSteer.value || steerBlock.value : followBlock.value)) return
+        s.Progress === '正在停止' || !rawPrompt || (steer ? !canSteer.value || steerBlock.value : followBlock.value)) return
+    const prompt=promptWithQuotes(d,rawPrompt)
+    if(!prompt)return
     const FollowID = ++serial
     const files = [...d.files]
     const attachments = {
       ImageURLs: [...d.images],
       AttachedFiles: files.filter(f => typeof f === 'string'),
-      UploadedFiles: files.filter(f => typeof f !== 'string')
+      UploadedFiles: activeLead.value==='API'?[]:files.filter(f => typeof f !== 'string')
     }
     submitting.set(s.ID, { id: FollowID, text: d.text, images: attachments.ImageURLs, files, steer })
     try {
@@ -5092,6 +5111,30 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       })
     }
   }else if (typeof document !== 'undefined') {
+    // 分屏时记住最后编辑的输入框，关闭分屏后回到主对话。
+    let lastComposer: WeakRef<HTMLTextAreaElement> | undefined
+    const rememberComposer = (event: FocusEvent) => {
+      if (event.target instanceof HTMLTextAreaElement && event.target.matches('.composerInput')) {
+        lastComposer = new WeakRef(event.target)
+      }
+    }
+    document.addEventListener('focusin', rememberComposer)
+    onScopeDispose(() => document.removeEventListener('focusin', rememberComposer))
+    const restoreComposer = () => {
+      const previous = lastComposer?.deref()
+      const box = previous?.getClientRects().length ? previous : editor.value
+      if (!box?.getClientRects().length || box.closest('[inert]')) return
+      const focused = document.activeElement
+      if (focused?.matches('input, textarea, select, iframe') || (focused as HTMLElement | null)?.isContentEditable) return
+      if (document.querySelector('dialog[open], .modalVeil:not(dialog), [aria-modal="true"]:not(dialog), .lightboxVeil')) return
+      box.focus({preventScroll:true})
+    }
+    watch([services.windowActive, pageHidden], ([foreground, hidden], _, cleanup) => {
+      if (!foreground || hidden) return
+      // 等激活窗口的鼠标点击完成焦点转移，优先保留用户点中的输入框。
+      const frame = window.requestAnimationFrame(restoreComposer)
+      cleanup(() => window.cancelAnimationFrame(frame))
+    })
     let lastResumeAt = 0
     // 合并短时间内连续触发的 focus 与 visibilitychange，避免切回窗口时重复刷新。
     const resumeForeground = () => {

@@ -440,11 +440,13 @@ ol.mdList ol ol { list-style-type: lower-roman; }
 .workProcess .processWaiting { color: var(--amber); }
 .workProcess .processFailure { color: var(--red); }
 :is(.chatCanvas, .subtaskDrawerBody) .workProcess :is(.workSteps, .workNote) { margin-left: 0; padding-left: 0; }
+.chatCanvas .isAgent > :is(.agentHead,.replyHead) {
+  font-family: var(--custom-sans, "Orvix Inter", "Segoe UI"), "Microsoft YaHei UI", system-ui, sans-serif;
+  color: light-dark(#737580, #a6a8b1);
+}
 .chatCanvas .isAgent > :is(.agentHead,.replyHead):has(.replyToggle) {
   padding-bottom: 7px;
   border-bottom: 1px solid var(--line);
-  font-family: var(--custom-sans, "Orvix Inter", "Segoe UI"), "Microsoft YaHei UI", system-ui, sans-serif;
-  color: light-dark(#737580, #a6a8b1);
   transition: color .14s ease, border-color .14s ease;
 }
 .chatCanvas .isAgent > :is(.agentHead,.replyHead):has(.replyToggle:hover) {

@@ -513,7 +513,6 @@ function setup() {
         await git.openChanges('checkpoint')
     },
     openSecrets: () => chat.openSecrets(),
-    findMessages: () => chat.controls.toggleFind(true),
     rememberPreference: (id,text) => void workflow.capture(id,text),
     resetSession: () => chat.resetSession(),
     relink: id => { state.targetProject.value = id; chat.relink() },
@@ -718,12 +717,12 @@ function setup() {
       window.addEventListener?.('pointerdown',dismiss,true)
       onScopeDispose(()=>window.removeEventListener?.('pointerdown',dismiss,true))
       return {...bindings,...local,...paneUsage,...controls,...actions,...createChatView(local,pane),
-        openMessageContextMenu:(e:MouseEvent,m?:Message,i?:number)=>services.openMessageContextMenu(e,m,i,{session:local.active.value,find:()=>controls.toggleFind(true),compact:()=>pane.compact(local.active.value!),canCompact:pane.canCompact}),
-        desk:tools,mark:tools.markup,chatToast:false,dropSession:desk.dropSplit,ChatPane}
+        openMessageContextMenu:(e:MouseEvent,m?:Message,i?:number)=>services.openMessageContextMenu(e,m,i,{session:local.active.value,compact:()=>pane.compact(local.active.value!),canCompact:pane.canCompact}),
+        desk:tools,mark:tools.markup,chatToast:false,ChatPane}
     },
     render:typeof renderPane==='function'?renderPane:undefined
   })
-  return {...bindings,ChatPane,dropSession:desk.dropSplit}
+  return {...bindings,ChatPane}
 }
 
 createApp({ setup, render }).mount('#app')

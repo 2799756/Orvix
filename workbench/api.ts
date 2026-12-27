@@ -72,9 +72,10 @@ export function createApi(state: PanelState) {
   }
 
   // HTTP JSON 工具函数（同源 Cookie 鉴权）。
-  async function apiRequest<T = any>(path: string, method: 'GET' | 'POST' = 'GET', body?: unknown): Promise<T> {
+  async function apiRequest<T = any>(path: string, method: 'GET' | 'POST' = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
     const res = await fetch(path, {
       method,
+      signal,
       credentials: 'same-origin',
       headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,

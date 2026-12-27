@@ -38,8 +38,8 @@
               </div>
               <div v-else-if="treeFailure" class="composerNote warn accountIssueNote" role="alert">
                 <span>{{ treeFailure }}</span>
-                <button type="button" class="textBtn" :disabled="!draft.text.trim() || busy(active)" @click="send(active)">重试</button>
-                <button v-if="!mainWriting && !active.WorktreeDir" type="button" class="textBtn" :disabled="!draft.text.trim() || busy(active)" @click="send(active,true)">在主目录执行</button>
+                <button type="button" class="textBtn" :disabled="(!draft.text.trim() && !draft.images.length) || busy(active)" @click="send(active)">重试</button>
+                <button v-if="!mainWriting && !active.WorktreeDir" type="button" class="textBtn" :disabled="(!draft.text.trim() && !draft.images.length) || busy(active)" @click="send(active,true)">在主目录执行</button>
                 <button type="button" class="textBtn" @click="openTreeManager()">管理工作树</button>
                 <button type="button" class="textBtn" aria-label="关闭工作树提示" @click="treeFailures.delete(active.ID)">关闭</button>
               </div>
@@ -90,7 +90,10 @@
                  <button v-if="!providers.has(current)" class="textBtn" @click="selectLead(active,'Codex')">返回 Codex</button>
                  <button class="textBtn" @click="openAgentHub();chooseProvider('API')">选择账号</button>
                </div>
-               <div class="composerCard">
+               <div class="composerCard" :class="{quoteTarget:sessionDrag.quoteTarget===active.ID}"
+                 @dragover="sessionDrag.dragComposer($event,active.ID)"
+                 @dragleave="!$event.currentTarget.contains($event.relatedTarget) && (sessionDrag.quoteTarget=0)"
+                 @drop="sessionDrag.dropComposer($event,active.ID,desk.quote)">
               <Transition name="popUp">
               <div v-if="!filePicker && (options.length || suffix)" class="suggestMenu">
                 <template v-if="options.length">
@@ -278,14 +281,15 @@
                 </div>
               </div>
 
-                <div class="attachStrip" v-if="draft.images.length||draft.files.length">
+                <div class="attachStrip" v-if="desk.reading||draft.images.length||draft.files.length">
+                  <span v-if="desk.reading" role="status" class="attachFileChip">正在读取对话…</span>
                   <div v-for="(img,i) in draft.images" :key="i" class="attachThumb">
                     <img :src="img" alt="查看并编辑图片" role="button" tabindex="0" @click="mark.open(img,'',i)" @keydown.enter.stop.prevent="mark.open(img,'',i)" @keydown.space.stop.prevent="mark.open(img,'',i)">
                     <button class="attachThumbRm" title="移除图片" aria-label="移除图片" @click="draft.images.splice(i,1)">
                       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
                     </button>
                   </div>
-                  <span v-for="(path,i) in draft.files" :key="i" class="attachFileChip"><span class="attachFileName">{{ typeof path==='string' ? path : path.Name }}</span><button title="移除文件" aria-label="移除文件" @click="draft.files.splice(i,1)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button></span>
+                  <span v-for="(path,i) in draft.files" :key="i" class="attachFileChip"><button v-if="desk.quoteTitle(path)" class="quoteLink" :title="'查看原对话 · '+desk.quoteTitle(path)" @click="desk.viewQuote(path)">@{{desk.quoteTitle(path)}}</button><span v-else class="attachFileName">{{ typeof path==='string' ? path : path.Name }}</span><button :title="desk.quoteTitle(path)?'移除引用':'移除文件'" :aria-label="desk.quoteTitle(path)?'移除引用':'移除文件'" @click="draft.files.splice(i,1)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button></span>
                 </div>
                 <textarea style="transition:height .12s ease"
                   ref="editor"
@@ -296,9 +300,9 @@
                   aria-label="消息输入框"
                   :placeholder="active.Status === '已归档' ? '发送消息后自动恢复会话' : busy(active) ? followKeys : promptSuggestion ? 'Tab  ·  ' + promptSuggestion : project ? '描述任务，@ 引用文件或对话，/ 使用命令' : '发送消息，@ 引用对话，/ 使用命令'"
                   @input="suggest()"
-                  @paste="pasteImage"
+                  @paste="desk.pasteQuote($event) || pasteImage($event)"
                   @dragover.prevent
-                  @drop.prevent.stop="$event.dataTransfer.types.includes('application/x-orvix-session')?dropSession($event):desk.drop($event)"
+                  @drop.prevent="!$event.dataTransfer.types.includes('application/x-orvix-session') && attachFiles($event.dataTransfer.files)"
                   @keydown.ctrl.s.prevent.stop="!$event.isComposing && desk.stash()"
                   @keydown="keydown"
                 ></textarea>

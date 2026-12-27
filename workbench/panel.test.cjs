@@ -1887,11 +1887,24 @@ test('项目、会话和消息右键菜单分别绑定对应操作',()=>{
   const msg={Body:'内容',User:true}
   vm.active.Messages=[msg]
   vm.openMessageContextMenu(e,msg,0)
-  assert.ok(item('复制整条消息') && item('查找会话') && !item('项目设置…'))
+  assert.ok(item('复制整条消息') && !item('查找会话') && !item('项目设置…'))
   vm.openMessageContextMenu(e)
   assert.ok(!item('草稿箱') && !item('复制整条消息'))
-  vm.runContextItem(item('查找会话'))
-  assert.equal(vm.findOpen,true)
+  assert.ok(!item('查找会话') && !item('会话用量'))
+})
+
+test('回复链接右键复制完整网址，保留查询参数和锚点',async()=>{
+  const {vm,sandbox}=panel()
+  vm.create('p')
+  let copied
+  sandbox.navigator={clipboard:{writeText:async text=>{copied=text}}}
+  const href='https://example.com/order?id=42&plan=a%2Bb#year'
+  const target={closest:s=>s==='a[href]'?{href}:null}
+  vm.openMessageContextMenu({clientX:12,clientY:20,target},{Body:'年付',Context:true},0)
+  const labels=Array.from(vm.ctxMenu.items,i=>i.label).filter(Boolean)
+  assert.deepEqual(labels,['复制链接','复制整条回复','从此处创建独立分支'])
+  await vm.ctxMenu.items[0].run()
+  assert.equal(copied,href)
 })
 
 test('自定义右键菜单按项目、任务、全局场景生成动作，支持边角防溢出与 Esc 关闭', () => {
@@ -2383,6 +2396,34 @@ test('图片右键只显示复制和下载，首次退出仅关闭菜单',()=>{
   vm.paletteKey({key:'Escape'})
   assert.equal(vm.ctxMenu.open,false)
   assert.equal(vm.lightbox,'photo.png')
+})
+
+test('只发图片支持点击发送、回车排队和立即补充',()=>{
+ for(const action of ['send','enqueueFollow','steer']){
+  const {vm,window,actions}=panel()
+  const s={...vm.active,...(action==='send'?{}:{Status:'进行中',SendID:8,CanSteer:action==='steer'})}
+  window.receiveWorkspace({Chats:[s],State:{Projects:[{ID:'p',Name:'项目'}]},Models:[{Model:'m',InputModalities:['image']}]})
+  Object.assign(vm.draft,{model:'m',text:'  '})
+  if(action==='send'){
+   assert.ok(vm.composerAction.disabled)
+   vm.draft.text=''
+  }
+  const pic='data:image/png;base64,abc'
+  vm.draft.images.push(pic)
+  if(action==='send'){
+   assert.equal(vm.composerAction.disabled,false)
+   vm.runComposerAction({detail:1})
+  }else vm.keydown({key:'Enter',ctrlKey:action==='steer',preventDefault(){}})
+  const cmd=actions.at(-1)
+  assert.equal(cmd?.Action,action)
+  assert.equal(cmd.Request.Prompt,'请分析所附图片。')
+  assert.equal(cmd.Request.ImageURL || cmd.Request.ImageURLs[0],pic)
+  if(action==='send'){
+   vm.draft.images.push('next')
+   window.receiveWorkspace({Chats:[{...s,SendID:cmd.SendID}],State:{Projects:[{ID:'p'}]}})
+   assert.deepEqual(Array.from(vm.draft.images),['next'])
+  }
+ }
 })
 
 test('多图预览、目录引用及文件附件独立提交',()=>{

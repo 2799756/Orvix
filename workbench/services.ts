@@ -1618,8 +1618,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     }
   }
 
-  // 对话区共享查找和上下文操作，右键具体消息时增加复制与分支。
-  function openMessageContextMenu(e: MouseEvent, m?: Message, idx?: number, pane?:{session?:Session;find:()=>void;compact:()=>void;canCompact:ChatActions['canCompact']}) {
+  // 消息菜单只处理点击内容，会话操作留在对话区空白处。
+  function openMessageContextMenu(e: MouseEvent, m?: Message, idx?: number, pane?:{session?:Session;compact:()=>void;canCompact:ChatActions['canCompact']}) {
     const file = chatFileActions(e,pane?.session)
     if (file) {
       showContextMenu(e.clientX, e.clientY, [
@@ -1633,6 +1633,10 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     const sel = getSelectedText().trim()
     const s = pane ? pane.session : active.value
     const items: ContextMenuItem[] = []
+    const href = (e.target as Element | null)?.closest?.<HTMLAnchorElement>('a[href]')?.href
+    if (href && /^https?:\/\//i.test(href)) {
+      items.push({ label: '复制链接', run: () => copyPlainText(href, '链接已复制', !s?.Detached) })
+    }
     if (sel) {
       items.push({ label: '复制选中文本', shortcut: 'Ctrl+C', run: () => void copyPlainText(sel, '已复制选中内容', !s?.Detached) })
       if (s && !s.Detached && s.Project !== standaloneChat && actions.rememberPreference)
@@ -1645,12 +1649,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
         { label: '从此处创建独立分支', run: () => void forkAt(idx) },
       )
     }
-    items.push({ divider: true })
-    if (s?.Messages?.length) items.push({ label: '查找会话', shortcut: 'Ctrl+F', run: pane?.find || actions.findMessages })
-    if (!pane && usage.lastCall.value) {
-      items.push({ label: '会话用量', run: () => { usage.scope.value = 'current'; usage.showUsage(true) } })
-    }
-    if (s && !s.Detached) {
+    if (!m && !href && s && !s.Detached) {
+      items.push({ divider: true })
       if ((pane||actions).canCompact(s)) {
         items.push({ label: '压缩原生上下文', run: () => (pane||actions).compact(s) })
       }

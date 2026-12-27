@@ -64,21 +64,11 @@
     </div>
     <small v-if="desk.error" class="deskError" role="alert">{{desk.error}}</small>
   </template>
-  <template v-else-if="desk.target">
-    <div class="deskQuoteHead">
-      <strong>{{desk.projectName(desk.target)}} / {{desk.target.Title}}</strong>
-      <small>预填最近 12 条可见消息（最多 24000 字符），请核对后引用。仅包含下方文字。</small>
-    </div>
-    <button v-if="desk.errors.has(desk.target.ID)" class="deskRetryBtn" @click="desk.load(desk.target)">读取失败，重试</button>
-    <small v-if="desk.quoteError" class="deskError" role="alert">{{desk.quoteError}}</small>
-    <textarea v-model="desk.excerpt" @input="desk.edited=true" rows="12" aria-label="引用内容" placeholder="暂无可引用的消息"></textarea>
-    <footer><button class="deskSecondary" @click="desk.open('quote')">重新选择</button><button class="deskPrimary" :disabled="!desk.excerpt.trim()||draft?.loading" @click="desk.quote()">加入草稿</button></footer>
-  </template>
   <template v-else>
-    <input type="search" v-model="desk.query" placeholder="搜索项目或会话" autofocus>
+    <input type="search" v-model="desk.query" placeholder="搜索项目、对话或 ID" autofocus>
     <div class="deskList">
       <p v-if="!desk.candidates.length" class="deskEmpty">没有其他匹配的对话</p>
-      <button class="deskRow" v-for="s in desk.candidates" :key="s.ID" @click="desk.open('quote',s)">
+      <button class="deskRow" v-for="s in desk.candidates" :key="s.ID" @click="desk.quote(s)">
         <span>{{s.Title || s.Lead}}<small>{{desk.projectName(s)}} · {{s.Status}}</small></span>
       </button>
     </div>
