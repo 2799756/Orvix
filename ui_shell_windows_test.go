@@ -3,6 +3,9 @@
 package main
 
 import (
+	"io"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"syscall"
 	"testing"
@@ -10,6 +13,54 @@ import (
 
 	w "github.com/lxn/win"
 )
+
+func TestShellFrameRequest(t *testing.T) {
+	d := testDashboard(t)
+	origin := "http://127.0.0.1:" + d.port
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	shellHostMu.Lock()
+	old := activeProc
+	activeProc = &shellProcess{in: w}
+	shellHostMu.Unlock()
+	defer func() {
+		shellHostMu.Lock()
+		activeProc = old
+		shellHostMu.Unlock()
+	}()
+	call := func(from, token, body string, want int) {
+		t.Helper()
+		req := httptest.NewRequest("POST", origin+"/api/frame", strings.NewReader(body))
+		req.Header.Set("Origin", from)
+		req.Header.Set("X-Orvix-Token", token)
+		rec := httptest.NewRecorder()
+		d.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s: %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+	call(origin, "", "{}", 401)
+	call("", d.sessionToken, "{}", 403)
+	call("https://example.org", d.sessionToken, "{}", 403)
+	call(origin, d.sessionToken, `{"op":"close"}`, 400)
+	call(origin, d.sessionToken, `{"op":"resize","dir":"invalid"}`, 400)
+	for _, body := range []string{`{"op":"drag"}`, `{"op":"toggle"}`, `{"op":"minimize"}`, `{"op":"resize","dir":"topLeft"}`} {
+		call(origin, d.sessionToken, body, 200)
+	}
+	w.Close()
+	data, err := io.ReadAll(r)
+	if err != nil || string(data) != `{"op":"drag"}
+{"op":"toggle"}
+{"op":"minimize"}
+{"op":"resize","dir":"topLeft"}
+` {
+		t.Fatalf("frame directives: %s, %v", data, err)
+	}
+}
 
 func TestShellIconSizes(t *testing.T) {
 	for _, size := range []int32{48, 24, 40, 20, 32, 16} {

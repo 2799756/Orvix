@@ -548,12 +548,29 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if path == "/api/local-update" || path == "/api/quit" {
+	if path == "/api/local-update" || path == "/api/quit" || path == "/api/frame" {
 		if r.Method != "POST" || len(origins) != 1 || origins[0] != "http://"+r.Host {
 			fail(403, "请从本机工作台操作")
 			return
 		}
 		r.Body = http.MaxBytesReader(out, r.Body, 1024)
+		if path == "/api/frame" {
+			var q struct{ Op, Dir string }
+			if decodeBody(r, &q) != nil {
+				fail(400, "无效的窗口请求")
+				return
+			}
+			if msg, _ := shellFrameMessage(q.Op, q.Dir); msg == 0 {
+				fail(400, "无效的窗口操作")
+				return
+			}
+			if err := sendShellHostDirective(shellDirective{Op: q.Op, Dir: q.Dir}); err != nil {
+				fail(503, "桌面窗口未响应")
+				return
+			}
+			_ = json.NewEncoder(out).Encode(object{"ok": true})
+			return
+		}
 		var q struct{ Confirm bool }
 		if decodeBody(r, &q) != nil || !q.Confirm || d.requestExit == nil || (path == "/api/local-update" && d.startUpdate == nil) {
 			fail(400, "无效的退出请求")

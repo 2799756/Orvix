@@ -49,6 +49,11 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   // 向原生无边框 WebView2 宿主发送窗口控制指令（拖动、缩放、关闭与主题同步）。
   function frameAction(op: string, extra?: Record<string, unknown>) {
     if (!shellBridge) return false
+    // 窗口手势只投递一次，避免 WebView2 消息丢失或重试导致重复切换。
+    if (op === 'drag' || op === 'resize' || op === 'toggle' || op === 'minimize') {
+      void apiRequest('/api/frame', 'POST', { op, ...extra }).catch(() => showToast('窗口操作失败，请检查本机连接'))
+      return true
+    }
     try {
       shellBridge.postMessage(JSON.stringify(extra ? { op, ...extra } : { op }))
       return true

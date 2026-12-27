@@ -101,6 +101,7 @@ var (
 type shellDirective struct {
 	Parent  w.HWND          `json:"parent,omitempty"`
 	Op      string          `json:"op"`
+	Dir     string          `json:"dir,omitempty"`
 	URL     string          `json:"url,omitempty"`
 	Dark    bool            `json:"dark,omitempty"`
 	ID      uint64          `json:"id,omitempty"`
@@ -610,7 +611,6 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 
 	var q struct {
 		Op       string `json:"op"`
-		Dir      string `json:"dir"`
 		Dark     *bool  `json:"dark"`
 		Visible  bool   `json:"visible"`
 		PaneOpen bool   `json:"paneOpen"`
@@ -638,16 +638,6 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 		}
 	case "painted":
 		w.PostMessage(s.hwnd, shellPaintedMsg, 0, 0)
-	case "drag":
-		w.PostMessage(s.hwnd, shellDragMsg, 0, 0)
-	case "resize":
-		if ht := shellResizeHit(q.Dir); ht != 0 {
-			w.PostMessage(s.hwnd, shellResizeMsg, ht, 0)
-		}
-	case "minimize":
-		w.PostMessage(s.hwnd, shellMinMsg, 0, 0)
-	case "toggle":
-		w.PostMessage(s.hwnd, shellToggleMsg, 0, 0)
 	case "close":
 		w.PostMessage(s.hwnd, w.WM_CLOSE, 0, 0)
 	case "sync":
@@ -842,6 +832,23 @@ func shellFrameInsets(h w.HWND) (int32, int32) {
 	}
 	pad := w.GetSystemMetrics(92)
 	return w.GetSystemMetrics(32) + pad, w.GetSystemMetrics(33) + pad
+}
+
+// 只允许本机窗口接口转发以下操作，接收端使用同一映射投递消息。
+func shellFrameMessage(op, dir string) (uint32, uintptr) {
+	switch op {
+	case "drag":
+		return shellDragMsg, 0
+	case "minimize":
+		return shellMinMsg, 0
+	case "toggle":
+		return shellToggleMsg, 0
+	case "resize":
+		if hit := shellResizeHit(dir); hit != 0 {
+			return shellResizeMsg, hit
+		}
+	}
+	return 0, 0
 }
 
 // shellResizeHit 将前端顶部缩放方向映射为 Win32 命中测试码。
@@ -1389,6 +1396,10 @@ func runUIShell() error {
 			}
 			var cmd shellDirective
 			if json.Unmarshal(line, &cmd) != nil {
+				continue
+			}
+			if msg, param := shellFrameMessage(cmd.Op, cmd.Dir); msg != 0 {
+				w.PostMessage(hwnd, msg, param, 0)
 				continue
 			}
 			switch cmd.Op {

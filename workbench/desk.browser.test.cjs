@@ -40,6 +40,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   const idleChildren=location.hash==='#childrenIdle'
   const worker='12345678-abcd-4321-abcd-123456789abc'
   window.fetch=async(url,opt={})=>{
+    if(url==='/api/frame') (window.frameOps??=[]).push(JSON.parse(opt.body))
     if(url==='/api/quit'){
       if(opt.method!=='POST'||JSON.parse(opt.body).confirm!==true)throw Error('无效退出请求')
       window.quitRequests=(window.quitRequests||0)+1
@@ -378,7 +379,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       if(field().value||button().querySelector('rect')||!button().disabled)throw Error('回复完成后未复位 '+button().title+' '+document.title)
       return
     }
-    if(location.hash==='#chat')return
+    if(location.hash==='#chat'||location.hash==='#frame')return
     if(location.hash==='#windowClose'){
       const button=reachable('.windowButtons [aria-label="关闭窗口"]')
       button.click();button.click()
@@ -1092,6 +1093,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   check().then(()=>{if(!document.title.startsWith('ERROR'))document.title='CHECK_OK'}).catch(e=>document.title='ERROR '+e.message)
   </script>`)
   for(const [name,size] of [
+    ['frame','1150,810'],
     ['focus','1000,760'],
     ['windowClose','1000,760'],['localUpdate','1000,760'],['handoff','1100,850'],['handoffConfirm','800,690'],
     ['remoteSettingsWorker','900,760'],['remoteSettingsPhone','900,720'],['remoteSettingsTail','900,720'],['remoteSettingsTailSmall','560,690'],['remoteSettingsTailError','560,640'],
@@ -1156,6 +1158,24 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
           await request('Runtime.evaluate',{expression:"document.querySelector('.deskGrip').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))"})
           assert.ok(Math.abs(await grip()-start)<1.1,'双击未恢复子代理分屏宽度')
         }
+      }
+      if(name==='frame'&&status==='CHECK_OK'){
+        const mouse=(type,x,y,buttons,clickCount=1)=>request('Input.dispatchMouseEvent',{type,x,y,button:'left',buttons,clickCount})
+        const press=async(x,y,count=1,dx=0)=>{
+          await mouse('mousePressed',x,y,1,count)
+          if(dx)await mouse('mouseMoved',x+dx,y,1)
+          await mouse('mouseReleased',x+dx,y,0,count)
+        }
+        await press(100,20,1,2)
+        await press(100,20,1,20)
+        await press(100,20)
+        await press(100,20,2)
+        for(const selector of ['[aria-label="最大化"]','[aria-label="最小化"]','.windowCornerResize.left']){
+          const {result}=await request('Runtime.evaluate',{expression:`(()=>{const r=document.querySelector('${selector}').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`,returnByValue:true})
+          await press(...result.value)
+        }
+        const {result}=await request('Runtime.evaluate',{expression:'window.frameOps',returnByValue:true})
+        assert.deepEqual(result.value,[{op:'drag'},{op:'toggle'},{op:'toggle'},{op:'minimize'},{op:'resize',dir:'topLeft'}])
       }
       fs.writeFileSync(shot,Buffer.from((await request('Page.captureScreenshot')).data,'base64'))
       if(name==='chat'&&status==='CHECK_OK'){
