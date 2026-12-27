@@ -1,7 +1,14 @@
 import type { Selection } from './models'
 import { computed, ref, watch, type Ref } from 'vue'
 
-export type Message = { role: 'user' | 'assistant'; text: string; time: string }
+export type Message = {
+  role: 'user' | 'assistant'
+  text: string
+  time: string
+  process?: { text: string; status: string }[]
+  processKey?: string
+  live?: boolean
+}
 export type ProjectOption = { id: string; name: string }
 export type Session = {
   id: string
@@ -44,16 +51,17 @@ type Env = {
   notice: Ref<string>
   projectId: Ref<string>
   url: (path: string, params?: Record<string, string>, proj?: string) => string
+  request: (path: string, init: RequestInit) => Promise<Response>
   post: (action: string, data: object, proj?: string) => Promise<Response>
 }
 
-async function read<T>(fullUrl: string, signal?: AbortSignal): Promise<T> {
+async function read<T>(request: Env['request'], fullUrl: string, signal?: AbortSignal): Promise<T> {
   const controller = new AbortController()
   const onAbort = () => controller.abort()
   signal?.addEventListener('abort', onAbort, { once: true })
   const timer = window.setTimeout(() => controller.abort(), 12000)
   try {
-    const res = await fetch(fullUrl, { cache: 'no-store', signal: controller.signal })
+    const res = await request(fullUrl, { cache: 'no-store', signal: controller.signal })
     if (!res.ok) throw Error('读取失败，请刷新后重试')
     return await res.json()
   } finally {
@@ -71,7 +79,7 @@ function savedHosts(): string[] {
   }
 }
 
-export function mobileTools({ demo, active, page, online, notice, projectId, url, post }: Env) {
+export function mobileTools({ demo, active, page, online, notice, projectId, url, post, request }: Env) {
   const caps = ref<Boot>(demo ? { canWrite: true, allowWrite: true, changes: true, respond: true, approve: true, logs: true, services: true } : {})
   const busy = ref(false)
   const loading = ref(false)
@@ -170,7 +178,7 @@ export function mobileTools({ demo, active, page, online, notice, projectId, url
     const key = entry.requestId
     const seq = generation
     try {
-      const res = await fetch(url('operations/' + encodeURIComponent(key), undefined, targetProject), {
+      const res = await request(url('operations/' + encodeURIComponent(key), undefined, targetProject), {
         cache: 'no-store',
         signal: AbortSignal.timeout(8000),
       })
@@ -211,7 +219,7 @@ export function mobileTools({ demo, active, page, online, notice, projectId, url
     const controller = loadAbort = new AbortController()
     loading.value = true
     try {
-      const out = await read<T>(url(path, params, reqProject), controller.signal)
+      const out = await read<T>(request, url(path, params, reqProject), controller.signal)
       if (seq === generation && token === loadingID && projectId.value === reqProject) apply(out)
     } catch {
       if (seq === generation && token === loadingID && projectId.value === reqProject) {

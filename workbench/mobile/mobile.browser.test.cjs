@@ -6,6 +6,54 @@ const os=require('node:os')
 const path=require('node:path')
 const {pathToFileURL}=require('node:url')
 
+test('局域网主屏幕自动重连和一次输入配对',()=>{
+  const browser=[process.env.PROGRAMFILES,process.env['PROGRAMFILES(X86)']].filter(Boolean)
+    .flatMap(root=>['Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe'].map(p=>path.join(root,p))).find(p=>fs.existsSync(p))
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'orvix-lan-'))
+  execFileSync(process.execPath,[path.join(__dirname,'build.cjs')])
+  for(const file of ['mobile.js','mobile.css'])fs.copyFileSync(path.join(__dirname,'../assets',file),path.join(dir,file))
+  const mock=()=>{
+    Object.defineProperty(navigator,'standalone',{value:true})
+    const pins=[],authorized=!!location.search
+    let count=0,started=0
+    window.fetch=async(url,init)=>{
+      if(url.endsWith('/pair')){
+        pins.push(JSON.parse(init.body).invite)
+        return Response.json({paired:true})
+      }
+      const headers={'X-Orvix-LAN':'1','X-Orvix-Pairing':'pin'}
+      if(!authorized&&!pins.length)return new Response(null,{status:401,headers})
+      return Response.json({host:'PC',project:'测试',csrf:'test'},{headers})
+    }
+    window.EventSource=class{
+      addEventListener(name,cb){
+        if(name!=='snapshot')return
+        queueMicrotask(()=>{
+          cb({data:'[]'})
+          if(++count===1){started=performance.now();this.onerror()}
+          else document.title=pins.join(',')+'|'+Math.round(performance.now()-started)
+        })
+      }
+      close(){}
+    }
+    if(!authorized)setTimeout(()=>{
+      const field=document.querySelector('#m-pair-invite')
+      if(!field||field.inputMode!=='numeric'||document.body.innerText.includes('相机'))return
+      field.value='01234567'
+      field.dispatchEvent(new Event('input',{bubbles:true}))
+    },500)
+  }
+  const preview=path.join(dir,'lan.html')
+  fs.writeFileSync(preview,'<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="mobile.css"><div id="app"></div><script>('+mock+')()</script><script src="mobile.js"></script>')
+  console.log(preview)
+  for(const query of ['?authorized','']){
+    const html=execFileSync(browser,['--headless=new','--disable-gpu','--no-first-run','--user-data-dir='+path.join(dir,'profile'),'--virtual-time-budget=3000','--dump-dom',pathToFileURL(preview).href+query+'#invite=stale'],{windowsHide:true,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']})
+    const [pin,delay]=(html.match(/<title>(.*?)<\/title>/)?.[1]||'').split('|')
+    assert.equal(pin,query?'':'01234567')
+    assert.ok(Number(delay)<500,'首次重连等待 '+delay+' ms')
+  }
+})
+
 test('手机工作台筛选、草稿隔离、新建、停止和配对',()=>{
   const browser=[process.env.PROGRAMFILES,process.env['PROGRAMFILES(X86)']].filter(Boolean)
     .flatMap(dir=>['Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe'].map(p=>path.join(dir,p))).find(p=>fs.existsSync(p))
@@ -25,6 +73,9 @@ test('手机工作台筛选、草稿隔离、新建、停止和配对',()=>{
     }
     const check=(value,step)=>{if(!value)throw Error(step)}
     check(!el('.feature, .summary, .foot, nav'),'首页出现多余内容')
+    const fabRect=el('.m-fab')?.getBoundingClientRect()
+    const headRect=el('.headline')?.getBoundingClientRect()
+    check(fabRect&&headRect&&fabRect.top>headRect.bottom+200,'新建按钮应位于右下角悬浮区域')
     await click('.search')
     const filters=el('nav')
     filters.style.width='320px'
@@ -67,12 +118,21 @@ test('手机工作台筛选、草稿隔离、新建、停止和配对',()=>{
     check(el('[data-model-id=work][aria-current=true]')&&el('[data-write=true]').disabled&&el('[data-write=true]').getAttribute('aria-checked')==='true','续聊必须继承模型和权限')
     await click('.model-close')
     window.confirm=()=>true
+    check(!el('.statusline'),'详情页不应出现多余状态栏')
+    check(el('.reply .m-stop-pill'),'运行中停止按钮应位于输入栏内')
+    check(el('.m-process')?.open,'执行过程未自动展开')
+    await click('.m-process summary')
+    check(!el('.m-process').open,'运行中无法手动折叠')
+    await click('.m-process summary')
     await click('.m-stop-pill')
-    check(!el('.m-stop-pill'),'停止失败')
+    check(!el('.m-stop-pill')&&el('.reply .m-composer-btn'),'停止后未切回发送按钮')
+    check(!el('.m-process').open,'停止后未收起执行过程')
+    await click('.m-process summary')
+    check(el('.m-process').open && el('.m-process li').textContent.includes('检查任务内容'),'不能回看执行过程')
     await click('.m-back-btn')
     await click('.m-title-row button')
     await click('.model-trigger')
-    check(el('[data-model-id=work][aria-current=true]')&&el('[data-write=false]').getAttribute('aria-checked')==='true','新任务应记住模型，不能沿用写入权限')
+    check(el('[data-model-id=work][aria-current=true]')&&el('[data-write=true]').getAttribute('aria-checked')==='true','新任务应记住模型并默认允许写入')
     await click('.model-close')
     await click('.m-back-btn')
     await click('.m-session-card.waiting')
@@ -83,7 +143,16 @@ test('手机工作台筛选、草稿隔离、新建、停止和配对',()=>{
     await click('.m-session-card:nth-child(3)')
     await click('.changes-link')
     check(el('.patches pre')?.textContent.includes('append'),'无法预览变更')
-    await click('.m-back-btn')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await Promise.resolve()
+    check(!el('.patches')&&el('#messages'),'系统返回应先退出变更视图回到对话')
+    await click('#messages article .body')
+    check(el('.msg-copy-btn'),'轻点消息未出现复制按钮')
+    await click('.msg-copy-btn')
+    check(!el('.msg-copy-btn'),'点击复制后未收起复制按钮')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await Promise.resolve()
+    check(el('.m-fab'),'系统返回应从详情回到任务列表')
     await click('.m-host-trigger')
     await click('.m-btn-danger-ghost')
     await input('#m-pair-invite','demo')
@@ -104,17 +173,30 @@ test('正式手机入口按主机授权发送模型选择，模型下线时保�
   const app=path.join(dir,'mobile.js')
   fs.copyFileSync(path.join(__dirname,'../assets/mobile.js'),app)
   const mock=()=>{
+    window.pairRequests=[]
     window.catalog={default:'a',models:['a','b'].map(id=>({id,agent:'Codex',name:id,account:'测试',efforts:['low','high'],default:'low'}))}
     window.fetch=async(url,init)=>{
+      if(url.endsWith('/pair')){
+        window.pairRequests.push(JSON.parse(init.body).invite)
+        return {ok:true,json:async()=>({paired:true})}
+      }
+      if(url.endsWith('bootstrap')&&!window.pairRequests.length)return {ok:false,status:401}
       if(url.endsWith('bootstrap'))return {ok:true,status:200,json:async()=>({canWrite:true,images:true,allowWrite:false,host:'PC',project:'测试',catalog:structuredClone(window.catalog),csrf:'test'})}
       if(url.endsWith('commands')){
         window.sent=JSON.parse(init.body)
+        if(window.acceptSend)return {ok:true,status:200,json:async()=>({id:'42'})}
         return {ok:false,status:400,json:async()=>({error:'模型已停用'})}
       }
       throw Error('意外请求 '+url)
     }
     window.EventSource=class{
-      addEventListener(name,cb){if(name==='snapshot')queueMicrotask(()=>cb({data:'[]'}))}
+      constructor(url){this.detail=url.includes('session=42')}
+      addEventListener(name,cb){
+        if(name!=='snapshot')return
+        const summary={id:'42',title:'新会话',status:'运行中',canControl:true,messages:[]}
+        if(this.detail)window.detailSnapshot=selection=>cb({data:JSON.stringify([{...summary,selection,messages:[{role:'user',text:window.sent.text,time:'10:00'}]}])})
+        else queueMicrotask(()=>cb({data:JSON.stringify(window.acceptSend?[summary]:[])}))
+      }
       close(){}
     }
   }
@@ -124,6 +206,7 @@ test('正式手机入口按主机授权发送模型选择，模型下线时保�
     const click=async s=>{if(!el(s))throw Error(s+' '+document.body.innerText.slice(0,100));el(s).click();await tick()}
     await tick()
     await click('.m-title-row button')
+    if(window.pairRequests.join(',')!=='test-invite'||location.hash)throw Error('扫码后未自动配对或重复提交')
     if(!el('.photo-add')||!el('input[type=file][multiple]'))throw Error('缺少图片入口')
     const photo=document.createElement('canvas')
     photo.width=photo.height=20
@@ -157,11 +240,23 @@ test('正式手机入口按主机授权发送模型选择，模型下线时保�
     await click('[data-model-id=a]')
     await click('.model-close')
     if(el('.m-form-footer button').disabled)throw Error('重选后没有恢复发送')
+    window.acceptSend=true
+    await click('.m-form-footer button')
+    if(!window.detailSnapshot)throw Error('发送后未进入会话详情')
+    if(el('.model-error'))throw Error('详情尚未返回时误报：'+el('.model-error').innerText)
+    if(el('.m-empty.compact'))throw Error('详情尚未返回时误显示空会话')
+    if(!el('.model-trigger.is-loading'))throw Error('未展示模型加载状态')
+    window.detailSnapshot(window.sent.selection)
+    await tick()
+    if(el('.model-error,.model-trigger.is-loading')||!el('.model-trigger'))throw Error('详情返回后模型状态错误')
+    window.detailSnapshot({...window.sent.selection,id:'offline'})
+    await tick()
+    if(!el('.model-error'))throw Error('真实失效模型未提示')
     document.title='PICK_OK'
   }
   const preview=path.join(dir,'pick.html')
   fs.writeFileSync(preview,'<!doctype html><meta charset="utf-8"><div id="app"></div><script>('+mock+')()</script><script src="mobile.js"></script><script>window.addEventListener("pageshow",()=>('+check+')().catch(e=>document.title=String(e)))</script>')
-  const html=execFileSync(browser,['--headless=new','--virtual-time-budget=5000','--disable-gpu','--no-first-run','--disable-background-networking','--user-data-dir='+path.join(dir,'profile'),'--dump-dom',pathToFileURL(preview).href],{windowsHide:true,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']})
+  const html=execFileSync(browser,['--headless=new','--virtual-time-budget=5000','--disable-gpu','--no-first-run','--disable-background-networking','--user-data-dir='+path.join(dir,'profile'),'--dump-dom',pathToFileURL(preview).href+'#invite=test-invite'],{windowsHide:true,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']})
   assert.equal(html.match(/<title>(.*?)<\/title>/)?.[1],'PICK_OK')
 })
 
@@ -261,8 +356,13 @@ test('手机端多项目切换、持久化恢复、增量重连、单次执行�
     const tick=async()=>{for(let i=0;i<30;i++)await Promise.resolve()}
     const click=async s=>{if(!el(s))throw Error('缺少元素 '+s+' | '+document.body.innerText.slice(0,120));el(s).click();await tick()}
     await tick()
-    // 1. 验证多项目切换条出现且请求带 ?project=p1
-    if(document.querySelectorAll('.m-project-chip').length!==2)throw Error('未显示多项目切换条')
+    // 1. 验证多项目切换入口收在顶栏、点击可展开底部列表且请求带 ?project=p1
+    if(!el('.project-trigger')||el('.project-strip'))throw Error('多项目切换应收入顶栏入口')
+    await click('.project-trigger')
+    if(document.querySelectorAll('.m-project-chip').length!==2)throw Error('未显示多项目选择列表')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await tick()
+    if(el('.project-sheet'))throw Error('系统返回未关闭项目选择面板')
     if(window.__log.streams[0]!=='/remote/v1/events?project=p1')throw Error('首连流未带项目参数 '+window.__log.streams[0])
 
     // 2. 验证列表 delta 事件更新（追加与排序）
@@ -300,12 +400,68 @@ test('手机端多项目切换、持久化恢复、增量重连、单次执行�
     if(reconnectedUrl!=='/remote/v1/events?project=p1&session=10&cursor=20')throw Error('增量重连未携带正确 cursor '+reconnectedUrl)
     if(!el('#messages')?.textContent.includes('增量重连恢复的输出'))throw Error('delta 增量消息未合入会话')
 
+    const progress=async(live,text,body=live?'':'最终答复')=>{
+      const msg={role:'assistant',text:body,live,processKey:live?'live-123':'2',process:[{text,status:live?'running':'done'}]}
+      const row={id:'10',title:'检查进度',status:live?'运行中':'已完成',hasChanges:true,messages:[msg]}
+      window.__sources.at(-1).emit('delta',{upsert:[row]},'22')
+      await tick()
+    }
+    await progress(true,'检查文件')
+    if(!el('.m-process')?.open)throw Error('实时执行过程未展开')
+    await click('.m-process summary')
+    await progress(true,'运行测试')
+    if(el('.m-process').open||!el('.m-process').textContent.includes('运行测试'))throw Error('进度刷新覆盖手动折叠或丢失步骤')
+    await click('.m-process summary')
+    await progress(false,'验证完成')
+    if(el('.m-process').open||el('.body')?.textContent!=='最终答复')throw Error('完成后未自动折叠或隐藏了最终答复')
+    if(el('.statusline')||document.body.innerText.includes('任务状态已更新'))throw Error('完成后仍显示多余状态栏或状态更新横幅')
+    await click('.m-process summary')
+    if(!el('.m-process').open||!el('.m-process').textContent.includes('验证完成'))throw Error('无法回看已完成步骤')
+
+    const code='const name = "'+'a'.repeat(80)+'"\n'+'console.log(name)\n'.repeat(19)
+    const markdown='## 验证结果\n\n- **已完成** [查看说明](https://example.org)\n- 保留 `name` 字段\n\n| 检查项 | 状态 |\n| --- | --- |\n| 手机端排版 | 通过 |\n\n```js\n'+code
+    await progress(true,'检查输出',markdown)
+    if(!el('.body h2')||!el('.body li strong')||!el('.body a[href="https://example.org"]')||!el('.body td')||!el('.codeBlock.isCollapsed .tok-kw'))throw Error('流式 Markdown 未正确渲染')
+    await progress(true,'检查输出',markdown+'```\n\n结束')
+    await click('.codeToggleBtn')
+    await progress(true,'检查输出',markdown+'```\n\n结束。<img src=x> ![图片](demo.png)')
+    if(el('.codeBlock.isCollapsed,.body img,.codeRunBtn')||el('#messages').scrollWidth>el('#messages').clientWidth)throw Error('流式更新丢失展开状态、加载图片或正文溢出')
+    let copied=''
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{copied=text}}})
+    await click('.codeCopyBtn')
+    if(copied!==code.trimEnd())throw Error('代码复制内容不正确')
+    await click('.tableCopyBtn')
+    if(!copied.includes('手机端排版\t通过'))throw Error('表格复制内容不正确')
+    delete navigator.clipboard
+    await progress(false,'检查完成',['| 项目 '.repeat(12)+'|','| --- '.repeat(12)+'|','| 通过 '.repeat(12)+'|'].join('\n'))
+    const tableBox=el('.mdTableBlock')
+    tableBox.style.maxWidth='280px'
+    tableBox.scrollLeft=100
+    if(!tableBox.scrollLeft||tableBox.scrollWidth<900)throw Error('窄屏宽表格无法横向滚动')
+
+    const desktopTurn={id:'10',title:'电脑接续',status:'运行中',version:'desktop',canControl:false,writes:true,hasChanges:true,messages:[]}
+    window.__sources.at(-1).emit('delta',{upsert:[desktopTurn]},'23')
+    await tick()
+    if(el('.m-composer-btn'))throw Error('手机不能接管电脑的完全访问任务')
+    window.__sources.at(-1).emit('delta',{upsert:[{...desktopTurn,status:'已完成',version:'finished',canControl:true,writes:false,selection:{id:'m1',effort:'high',write:false}}]},'24')
+    await tick()
+    const reply=el('.reply-wrap textarea')
+    if(!reply)throw Error('电脑完成后未恢复手机输入框')
+    reply.value='手机继续'
+    reply.dispatchEvent(new Event('input',{bubbles:true}))
+    await tick()
+    await click('.m-composer-btn')
+    const follow=window.__log.commands.at(-1).body
+    if(follow.action!=='send'||follow.id!=='10'||follow.version!=='finished'||follow.selection?.write!==false||follow.text!=='手机继续')throw Error('手机未以最新轮次只读续聊')
+
     // 5. 触发一个慢速 p1 changes 请求后立刻切到 p2：旧订阅关闭、迟到响应被隔离丢弃、不带 cursor
     window.__holdChanges=true
     const oldStream=window.__sources.at(-1)
     await click('.changes-link')
     await click('.m-back-btn')
+    await click('.project-trigger')
     await click('.m-project-chip:nth-child(2)')
+    if(el('.project-sheet'))throw Error('切换项目后未自动关闭抽屉')
     if(!oldStream.closed)throw Error('切换项目未关闭旧 SSE 订阅')
     window.__pendingSlowChanges?.()
     await tick()
@@ -366,7 +522,7 @@ test('手机端兼容 Linux 旧协议（无 projects、projectId、approve 与 c
     const tick=async()=>{for(let i=0;i<25;i++)await Promise.resolve()}
     const click=async s=>{if(!el(s))throw Error('缺少 '+s);el(s).click();await tick()}
     await tick()
-    if(el('.project-strip'))throw Error('单项目旧协议不应展示项目切换条')
+    if(el('.project-trigger')||el('.project-strip'))throw Error('单项目旧协议不应展示项目切换入口')
     if(window.__urls.some(u=>u.includes('project=')||u.includes('cursor=')))throw Error('旧协议不应带 project 或 cursor 参数 '+window.__urls.join(','))
     await click('.m-title-row button')
     if(el('.model-trigger'))throw Error('无 catalog 时不应显示模型选择器')
@@ -399,6 +555,7 @@ test('手机端恢复本地已选项目、失权回退、乱序 bootstrap 隔离
     window.__sources=[]
     window.__lateBoot=null
     const projects=[{id:'p1',name:'Orvix'},{id:'p2',name:'Storefront'},{id:'p3',name:'Docs'}]
+    if(mode==='#chat')projects.push({id:':chat',name:'独立对话'})
     window.EventSource=class{
       constructor(url){
         this.url=url;this.listeners={};this.closed=false
@@ -419,7 +576,11 @@ test('手机端恢复本地已选项目、失权回退、乱序 bootstrap 隔离
       triggerError(){if(!this.closed)this.onerror?.()}
       close(){this.closed=true}
     }
-    window.fetch=async url=>{
+    window.fetch=async (url,init)=>{
+      if(url.includes('/commands')){
+        window.__sent={url,body:JSON.parse(init.body)}
+        return {ok:true,status:200,json:async()=>({id:'1'})}
+      }
       window.__boots.push(url)
       const u=new URL(url,'https://mock.local')
       const proj=u.searchParams.get('project')||''
@@ -439,6 +600,25 @@ test('手机端恢复本地已选项目、失权回退、乱序 bootstrap 隔离
     const tick=async()=>{for(let i=0;i<30;i++)await Promise.resolve()}
     const click=async s=>{if(!el(s))throw Error('缺少 '+s);el(s).click();await tick()}
     await tick()
+    if(window.__mode==='#chat'){
+      await click('.new-chat')
+      if(el('.bar-project select')?.value!==':chat'||!window.__streams.at(-1).includes('project=%3Achat'))throw Error('未切换至独立对话')
+      const input=el('#m-new-prompt')
+      input.value='独立草稿'
+      input.dispatchEvent(new Event('input'))
+      await tick()
+      const select=el('.bar-project select')
+      for(const id of ['p1',':chat']){
+        select.value=id
+        select.dispatchEvent(new Event('change'))
+        await tick()
+        if(input.value!==(id==='p1'?'':'独立草稿'))throw Error('草稿串入其他项目')
+      }
+      await click('.m-form-footer button')
+      if(window.__sent?.url!=='/remote/v1/commands?project=%3Achat'||window.__sent.body.action!=='new'||window.__sent.body.text!=='独立草稿')throw Error('未向独立对话发送')
+      document.title='ISO_CHAT_OK'
+      return
+    }
     if(window.__mode==='#restore'){
       if(window.__boots[0]!=='/remote/v1/bootstrap?project=p2')throw Error('未按本地记录恢复已选项目 '+window.__boots[0])
       if(!el('.m-session-card')?.textContent.includes('任务-p2'))throw Error('恢复项目后未加载对应列表')
@@ -450,10 +630,12 @@ test('手机端恢复本地已选项目、失权回退、乱序 bootstrap 隔离
       if(!el('.m-session-card')?.textContent.includes('全量补齐快照-p2'))throw Error('服务端回退 snapshot 未覆盖列表')
       // 连续快速切 p1 -> p2(慢) -> p3，p2 迟到响应必须丢弃
       window.__slowP2=true
-      await click('.m-project-chip:nth-child(2)') // already p2? switch to p1 first
+      await click('.project-trigger')
       await click('.m-project-chip:nth-child(1)')
+      await click('.project-trigger')
       el('.m-project-chip:nth-child(2)').click()
       await Promise.resolve()
+      await click('.project-trigger')
       await click('.m-project-chip:nth-child(3)')
       window.__lateBoot?.()
       await tick()
@@ -469,8 +651,67 @@ test('手机端恢复本地已选项目、失权回退、乱序 bootstrap 隔离
   }
   const preview=path.join(dir,'iso.html')
   fs.writeFileSync(preview,'<!doctype html><meta charset="utf-8"><div id="app"></div><script>('+mock+')()</script><script src="mobile.js"></script><script>window.addEventListener("pageshow",()=>('+check+')().catch(e=>document.title=String(e)))</script>')
-  for(const [hash,expected] of [['#restore','ISO_RESTORE_OK'],['#revoked','ISO_REVOKED_OK']]){
+  for(const [hash,expected] of [['#chat','ISO_CHAT_OK'],['#restore','ISO_RESTORE_OK'],['#revoked','ISO_REVOKED_OK']]){
     const html=execFileSync(browser,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--virtual-time-budget=6000','--user-data-dir='+path.join(dir,'profile-'+hash.slice(1)),'--dump-dom',pathToFileURL(preview).href+hash],{windowsHide:true,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']})
     assert.equal(html.match(/<title>(.*?)<\/title>/)?.[1],expected)
   }
+})
+
+test('iPhone 新建与追问使用纯文本编辑区，保留中文、换行及分项目草稿',()=>{
+  const browser=[process.env.PROGRAMFILES,process.env['PROGRAMFILES(X86)']].filter(Boolean)
+    .flatMap(root=>['Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe'].map(p=>path.join(root,p))).find(p=>fs.existsSync(p))
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'orvix-ios-editor-'))
+  execFileSync(process.execPath,[path.join(__dirname,'build.cjs'),'--demo'])
+  const demo=fs.readFileSync(path.join(__dirname,'../../build/Orvix-Mobile.html'),'utf8')
+  const check=async()=>{
+    const el=s=>document.querySelector(s)
+    const tick=async()=>{for(let i=0;i<8;i++)await Promise.resolve()}
+    const click=async s=>{el(s).click();await tick()}
+    await click('.m-title-row button')
+    const input=el('#m-new-prompt')
+    if(input.contentEditable!=='plaintext-only'||el('.bar-project select'))throw Error('仍使用原生表单控件')
+    input.focus()
+    input.dispatchEvent(new CompositionEvent('compositionstart'))
+    input.textContent='ni'
+    input.dispatchEvent(new InputEvent('input',{isComposing:true}))
+    await tick()
+    if(!el('.m-form-footer button').disabled)throw Error('拼音未确认即提交')
+    input.textContent='你好'
+    input.dispatchEvent(new CompositionEvent('compositionend'))
+    await tick()
+    if(el('.m-form-footer button').disabled)throw Error('中文未同步')
+    const range=document.createRange()
+    range.selectNodeContents(input)
+    range.collapse(false)
+    getSelection().removeAllRanges()
+    getSelection().addRange(range)
+    document.execCommand('insertLineBreak')
+    document.execCommand('insertText',false,'<b>测试</b>')
+    await tick()
+    await click('.bar-project')
+    await click('.project-option:nth-child(2)')
+    if(el('#m-new-prompt').textContent)throw Error('草稿串入另一项目')
+    await click('.bar-project')
+    await click('.project-option:first-child')
+    if(el('#m-new-prompt').innerText!=='你好\n<b>测试</b>'||el('#m-new-prompt b'))throw Error('多行草稿损坏 '+JSON.stringify(el('#m-new-prompt').innerText))
+    await click('.m-form-footer button')
+    const reply=el('.reply [contenteditable]')
+    if(!reply||reply.textContent)throw Error('追问输入区异常')
+    reply.focus()
+    document.execCommand('insertText',false,'继续追问\n'.repeat(20))
+    await tick()
+    if(reply.clientHeight>132||reply.scrollHeight<=reply.clientHeight)throw Error('长追问未在输入区内滚动')
+    document.execCommand('selectAll')
+    document.execCommand('insertText',false,'继续')
+    await tick()
+    window.confirm=()=>true
+    await click('.m-stop-pill')
+    await click('.m-composer-btn')
+    if(reply.textContent||!document.body.innerText.includes('继续'))throw Error('追问未发送或未清空')
+    document.title='IOS_OK'
+  }
+  const preview=path.join(dir,'ios.html')
+  fs.writeFileSync(preview,demo.replace('</body>',()=>'<script>('+check+')().catch(e=>document.title=String(e))</script></body>'))
+  const html=execFileSync(browser,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--user-agent=Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15','--user-data-dir='+path.join(dir,'profile'),'--dump-dom',pathToFileURL(preview).href],{windowsHide:true,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']})
+  assert.equal(html.match(/<title>(.*?)<\/title>/)?.[1],'IOS_OK')
 })

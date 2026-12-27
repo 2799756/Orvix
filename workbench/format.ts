@@ -467,7 +467,7 @@ function commandButton(lang: string, code: string, session: number): string {
 }
 
 // 每条流只复用解析器确认的完整块，切换会话或正文被替换时从头解析。
-export function createMarkdownStream() {
+export function createMarkdownStream({ previewImages = true } = {}) {
   let owner = 0
   let prefix = ''
   let stable: string[] = []
@@ -485,7 +485,8 @@ export function createMarkdownStream() {
       prefix = text.slice(0, prefix.length + boundary.chars)
       stable = result.slice(0, stable.length + boundary.blocks)
     }
-    return renderChatImages(linkCommits(result, text), session)
+    const blocks = linkCommits(result, text)
+    return previewImages ? renderChatImages(blocks, session) : blocks.map(block => block.replace(/<\/?chat-image>/g, ''))
   }
 }
 

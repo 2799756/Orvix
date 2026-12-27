@@ -13,7 +13,7 @@ function bundle(demo) {
   })
   return result.outputFiles[0].text
 }
-const css=read('view.css').replace('horizon.svg','data:image/svg+xml;base64,'+Buffer.from(read('horizon.svg')).toString('base64'))
+const css=read('view.css')
 const html=read('index.html')
 if (process.argv.includes('--demo')) {
   const dir=path.join(__dirname,'../../build')

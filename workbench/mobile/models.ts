@@ -27,9 +27,9 @@ export function modelPicker(
   canWrite: Ref<boolean>,
   allow: () => boolean,
   refreshHost: () => Promise<void>,
-  switching?: Ref<boolean>,
+  pending: Ref<boolean>,
 ) {
-  const storage = demo ? 'orvix.demo.models' : 'orvix.mobile.models'
+  const storage = demo ? 'orvix.demo.models' : 'orvix.mobile.models' + (location.pathname.startsWith('/h/') ? location.pathname : '')
   const memory = reactive<Memory>({ stars: {}, efforts: {}, projects: {} })
   try {
     const saved = JSON.parse(localStorage.getItem(storage) || '{}')
@@ -42,7 +42,8 @@ export function modelPicker(
   const open = ref(false)
   const query = ref('')
   const group = ref('')
-  const loading = ref(false)
+  const refreshing = ref(false)
+  const loading = computed(() => refreshing.value || pending.value)
   const locked = computed(() => page.value !== 'new')
   const hasCatalog = computed(() => demo || catalog.value !== undefined)
   const visible = computed(() => hasCatalog.value && (page.value === 'new' ? canWrite.value : page.value === 'detail' && maySend.value))
@@ -76,7 +77,7 @@ export function modelPicker(
     if (locked.value && (!demo || active.value?.selection)) return active.value?.selection
     const id = (!locked.value && memory.projects[key.value]) || catalog.value?.default
     const m = models.value.find(row => row.id === id)
-    return id ? { id, effort: m ? remembered(m) : '', write: false } : undefined
+    return id ? { id, effort: m ? remembered(m) : '', write: !!m && !m.readOnly && (demo || allow()) } : undefined
   })
   const current = computed(() => {
     const row = models.value.find(m => m.id === selection.value?.id)
@@ -85,7 +86,7 @@ export function modelPicker(
     return row
   })
   const error = computed(() => {
-    if (!visible.value || loading.value || switching?.value) return ''
+    if (!visible.value || loading.value) return ''
     if (!models.value.length) return '主机暂无可用模型，请检查登录或刷新'
     if (!current.value) return '原模型或账号不可用，请重新选择'
     const s = selection.value!
@@ -125,12 +126,12 @@ export function modelPicker(
     query.value = ''
     group.value = current.value?.agent || groups.value[1] || '收藏'
     open.value = true
-    void nextTick(() => document.querySelector<HTMLElement>('.model-close')?.focus({ preventScroll: true }))
+    void nextTick(() => document.querySelector<HTMLElement>('.model-picker')?.focus({ preventScroll: true }))
   }
   async function refresh() {
     if (loading.value) return
-    loading.value = true
-    try { if (!demo) await refreshHost() } finally { loading.value = false }
+    refreshing.value = true
+    try { if (!demo) await refreshHost() } finally { refreshing.value = false }
   }
   function effortLabel(v: string) {
     return ({ low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', minimal: '最低', none: '关闭' } as Record<string, string>)[v] || v || '默认'
