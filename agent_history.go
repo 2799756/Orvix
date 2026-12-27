@@ -172,6 +172,7 @@ type chatSession struct {
 const maxChatPromptBytes = 16000
 
 type chatCommand struct {
+	handoff                                     *desktopHandoff
 	remoteCommand                               *remoteCommand
 	remoteRound                                 *remoteRoundRequest
 	remoteWatch                                 *remoteWatch

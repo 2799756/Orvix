@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"orvix/internal/notify"
 	"os"
 	"strconv"
 	"strings"
@@ -31,30 +32,37 @@ const (
 
 // 只有本机管理接口可以创建监听器。每次恢复时复核项目路径并重新分配访问上下文。
 type remoteServer struct {
-	mu      sync.Mutex
-	current *remoteEndpoint
-	closed  bool
+	tail         *desktopTail
+	account      *desktopAccount
+	enrolling    bool
+	installing   bool
+	transferring bool
+	mu           sync.Mutex
+	current      *remoteEndpoint
+	closed       bool
 }
 
 type remoteGrants struct {
-	Approve  bool     `json:"approve"`
-	Execute  bool     `json:"execute"`
-	Write    bool     `json:"write"`
-	Respond  bool     `json:"respond"`
-	Changes  bool     `json:"changes"`
-	Services []string `json:"services"`
-	Logs     bool     `json:"logs"`
+	FullAccess bool     `json:"fullAccess,omitempty"`
+	Approve    bool     `json:"approve"`
+	Execute    bool     `json:"execute"`
+	Write      bool     `json:"write"`
+	Respond    bool     `json:"respond"`
+	Changes    bool     `json:"changes"`
+	Services   []string `json:"services"`
+	Logs       bool     `json:"logs"`
 }
 
 type remoteEndpoint struct {
+	projectServices                   map[string][]string
 	projects                          []remoteScope
-	mode, fingerprint                 string
-	remember, ownsProxy               bool
+	mode, fingerprint, displayName    string
+	remember                          bool
 	tlsPair                           remoteTLS
 	syncer                            remoteSync
 	stopPush                          context.CancelFunc
 	grants                            remoteGrants
-	push                              remotePush
+	push                              notify.Push
 	pushEnabled                       bool
 	commands                          int
 	window                            time.Time
@@ -86,7 +94,7 @@ func remoteMatches(value string, digest [32]byte) bool {
 	return value != "" && subtle.ConstantTimeCompare(got[:], digest[:]) == 1
 }
 
-// 邀请与现有设备独立计时。新窗口通过桌面核对之前，不中断原设备。
+// 邀请与现有设备独立计时。主屏幕转移确认前，不中断原设备。
 func (e *remoteEndpoint) clearPendingLocked() {
 	e.invitation, e.pendingDevice = [32]byte{}, [32]byte{}
 	e.code, e.pin, e.pendingUntil = "", "", time.Time{}
@@ -127,7 +135,6 @@ func (s *remoteServer) stopLocked() {
 		e.revokeLocked()
 		e.mu.Unlock()
 		e.server.Close()
-		e.releaseProxy()
 		s.current = nil
 	}
 }
@@ -136,6 +143,13 @@ func (s *remoteServer) close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
+	if s.tail != nil && s.tail.cancel != nil {
+		s.tail.cancel()
+	}
+	if s.account != nil {
+		s.account.stop()
+		s.account = nil
+	}
 	s.stopLocked()
 }
 
@@ -145,6 +159,27 @@ func remoteProject(d *dashboard, project string) (string, string) {
 	return d.latest.State.remoteProject(project)
 }
 
+func (state *workspaceState) remoteConversation(id string) (string, string) {
+	if id == standaloneChat {
+		return state.dirs[id], "独立对话"
+	}
+	return state.remoteProject(id)
+}
+
+// 独立对话只对完整授权开放，不参与项目授权持久化、服务管理或工作区迁移。
+func (e *remoteEndpoint) conversationScopes() []remoteScope {
+	scopes := e.scopes()
+	if e.grants.FullAccess {
+		e.d.mu.Lock()
+		dir, name := e.d.latest.State.remoteConversation(standaloneChat)
+		e.d.mu.Unlock()
+		if dir != "" {
+			return append([]remoteScope{{standaloneChat, name, dir}}, scopes...)
+		}
+	}
+	return scopes
+}
+
 func (state *workspaceState) remoteProject(project string) (string, string) {
 	for _, p := range state.Projects {
 		if p.ID == project && project != "" {
@@ -152,6 +187,36 @@ func (state *workspaceState) remoteProject(project string) (string, string) {
 		}
 	}
 	return "", ""
+}
+
+func (e *remoteEndpoint) loadProjects(ids []string) error {
+	if e.grants.FullAccess {
+		e.grants = remoteGrants{FullAccess: true, Approve: true, Execute: true, Write: true, Respond: true, Changes: true, Logs: true}
+		e.projectServices = make(map[string][]string)
+	}
+	seen := map[string]bool{}
+	for _, id := range append([]string{e.project}, ids...) {
+		if seen[id] {
+			continue
+		}
+		root, label := remoteProject(e.d, id)
+		if root == "" || id == standaloneChat {
+			return errors.New("请选择有效的授权项目")
+		}
+		e.projects = append(e.projects, remoteScope{id, truncateRunes(remoteText(label), 64), root})
+		if e.grants.FullAccess {
+			// 服务标识绑定进程和启动配置，恢复配对时也要按项目重新生成。
+			list, err := e.d.remoteServices(id, root, nil)
+			if err != nil {
+				return fmt.Errorf("读取项目 %s 的服务失败：%w", label, err)
+			}
+			for _, service := range list {
+				e.projectServices[id] = append(e.projectServices[id], service.ID)
+			}
+		}
+		seen[id] = true
+	}
+	return nil
 }
 
 func (s *remoteServer) startLocked(d *dashboard, origin, project string, port int) error {
@@ -194,21 +259,15 @@ func (s *remoteServer) listenLocked(d *dashboard, q remoteSetup, pair remoteTLS)
 		q.Mode = "manual"
 	}
 	e := &remoteEndpoint{d: d, origin: "https://" + host, host: host, port: port, project: project, dir: dir, name: name, mode: q.Mode, remember: q.Remember, grants: q.Grants, tlsPair: pair}
-	seen := map[string]bool{}
-	for _, id := range append([]string{project}, q.Projects...) {
-		if seen[id] {
-			continue
-		}
-		root, label := remoteProject(d, id)
-		if root == "" || id == standaloneChat {
-			return errors.New("请选择有效的授权项目")
-		}
-		e.projects = append(e.projects, remoteScope{id, truncateRunes(remoteText(label), 64), root})
-		seen[id] = true
+	if err := e.loadProjects(q.Projects); err != nil {
+		return err
 	}
 	bind := "127.0.0.1"
 	var cfg *tls.Config
-	if e.mode != "manual" {
+	if e.mode != "lan" && e.mode != "manual" {
+		return errors.New("扫码直连仅支持局域网或手动地址，请从 Tailscale 页开启内置私网")
+	}
+	if e.mode == "lan" {
 		ok := false
 		for _, route := range remoteRoutes(port) {
 			if route.Mode == e.mode && route.Origin == e.origin {
@@ -219,12 +278,10 @@ func (s *remoteServer) listenLocked(d *dashboard, q remoteSetup, pair remoteTLS)
 		if !ok {
 			return errors.New("所选网络已失效，请重新检测")
 		}
-		if e.mode == "lan" {
-			bind = u.Hostname()
-			cfg, e.fingerprint, err = e.tlsPair.config(net.ParseIP(bind))
-			if err != nil {
-				return err
-			}
+		bind = u.Hostname()
+		cfg, e.fingerprint, err = e.tlsPair.config(net.ParseIP(bind))
+		if err != nil {
+			return err
 		}
 	}
 	ln, err := net.Listen("tcp4", net.JoinHostPort(bind, strconv.Itoa(port)))
@@ -233,12 +290,6 @@ func (s *remoteServer) listenLocked(d *dashboard, q remoteSetup, pair remoteTLS)
 	}
 	if cfg != nil {
 		ln = tls.NewListener(ln, cfg)
-	}
-	if e.mode == "tailscale" {
-		if err = e.setupProxy(); err != nil {
-			ln.Close()
-			return err
-		}
 	}
 	e.server = &http.Server{Handler: e, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	s.current = e
@@ -339,15 +390,17 @@ func (s *remoteServer) manage(d *dashboard, r *http.Request) (any, error) {
 		if e.access == nil && q.Action == "transfer" {
 			return nil, errors.New("原授权已失效，请生成新邀请")
 		}
-		n, err := rand.Int(rand.Reader, big.NewInt(100000000))
-		if err != nil {
-			return nil, err
-		}
 		e.clearPendingLocked()
-		e.pin = fmt.Sprintf("%08d", n)
 		if q.Action == "invite" {
 			invite = remoteToken()
 			e.invitation = sha256.Sum256([]byte(invite))
+		}
+		if q.Action == "transfer" || e.mode == "lan" {
+			n, err := rand.Int(rand.Reader, big.NewInt(100000000))
+			if err != nil {
+				return nil, err
+			}
+			e.pin = fmt.Sprintf("%08d", n)
 		}
 		e.pendingUntil = time.Now().Add(remoteInviteTTL)
 	case "cancel":
@@ -356,16 +409,8 @@ func (s *remoteServer) manage(d *dashboard, r *http.Request) (any, error) {
 		if e.code == "" || e.code != q.Code {
 			return nil, errors.New("配对码无效或已过期")
 		}
-		next := e.pendingDevice
-		if err := e.revokeLocked(); err != nil {
+		if err := e.connectLocked(e.pendingDevice); err != nil {
 			return nil, err
-		}
-		e.device, e.csrf = next, remoteToken()
-		e.until = time.Now().Add(remoteSessionTTL)
-		e.access, e.cancel = context.WithDeadline(context.Background(), e.until)
-		if err := e.saveLocked(); err != nil {
-			e.revokeLocked()
-			return nil, fmt.Errorf("无法记住此设备：%w", err)
 		}
 	case "revoke":
 		if err := e.revokeLocked(); err != nil {
@@ -382,6 +427,10 @@ func (e *remoteEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+	if strings.HasPrefix(r.URL.Path, "/account/") && e.mode != "account" {
+		e.serveDirect(w, r)
+		return
+	}
 	origins := r.Header.Values("Origin")
 	proto := r.Header.Values("X-Forwarded-Proto")
 	if len(proto) > 1 || len(proto) == 1 && !strings.EqualFold(proto[0], "https") || r.Host != e.host || len(origins) > 1 || len(origins) == 1 && origins[0] != e.origin || r.Method == http.MethodPost && len(origins) != 1 {
@@ -412,6 +461,9 @@ func (e *remoteEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	cookie, err := r.Cookie(remoteCookie)
 	e.mu.Lock()
 	e.expireLocked()
+	if path == "/remote/v1/bootstrap" && e.mode == "lan" {
+		w.Header().Set("X-Orvix-LAN", "1")
+	}
 	if !e.validProjects() {
 		e.revokeLocked()
 	}
@@ -431,9 +483,10 @@ func (e *remoteEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
+	scopes := e.conversationScopes()
 	scope := e.scopes()[0]
 	if id := r.URL.Query().Get("project"); id != "" {
-		for _, p := range e.scopes() {
+		for _, p := range scopes {
 			if p.ID == id {
 				scope = p
 				break
@@ -446,26 +499,37 @@ func (e *remoteEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	grants := e.grants
-	if scope.ID != e.project {
+	if scope.ID == standaloneChat {
+		grants.Services = nil
+		grants.Logs = false
+		grants.Changes = false
+	} else if grants.FullAccess {
+		grants.Services = e.projectServices[scope.ID]
+	} else if scope.ID != e.project {
 		grants.Services = nil
 		grants.Logs = false
 	}
 	switch path {
 	case "/remote/v1/bootstrap":
-		key, _ := e.push.publicKey()
-		e.push.mu.Lock()
-		subscribed := e.push.sub != nil
-		e.push.mu.Unlock()
+		var key string
+		if e.mode != "account" {
+			key, _ = e.push.PublicKey()
+		}
+		subscribed := e.push.Active()
 		if !subscribed && e.pushEnabled {
 			e.stopNotificationsLocked()
 			e.pushEnabled = false
 		}
+		host := e.host
+		if e.displayName != "" {
+			host = e.displayName
+		}
 		data := object{
-			"projects": e.scopes(), "projectId": scope.ID, "project": scope.Name,
+			"projects": scopes, "projectId": scope.ID, "project": scope.Name,
 			"approve": grants.Approve, "canWrite": grants.Execute, "images": grants.Execute, "allowWrite": grants.Write,
 			"respond": grants.Respond, "changes": grants.Changes, "services": len(grants.Services) > 0,
 			"logs": grants.Logs && len(grants.Services) > 0, "pushKey": key, "subscribed": e.pushEnabled,
-			"host": e.host, "csrf": e.csrf,
+			"host": host, "csrf": e.csrf,
 		}
 		e.mu.Unlock()
 		if grants.Execute {
@@ -524,6 +588,20 @@ func setRemoteCookie(w http.ResponseWriter, value string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: remoteCookie, Value: value, Path: "/", MaxAge: age, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 }
 
+func (e *remoteEndpoint) connectLocked(next [32]byte) error {
+	if err := e.revokeLocked(); err != nil {
+		return err
+	}
+	e.device, e.csrf = next, remoteToken()
+	e.until = time.Now().Add(remoteSessionTTL)
+	e.access, e.cancel = context.WithDeadline(context.Background(), e.until)
+	if err := e.saveLocked(); err != nil {
+		e.revokeLocked()
+		return fmt.Errorf("无法记住此设备：%w", err)
+	}
+	return nil
+}
+
 func (e *remoteEndpoint) pair(w http.ResponseWriter, r *http.Request) {
 	var q struct{ Invite string }
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
@@ -545,7 +623,7 @@ func (e *remoteEndpoint) pair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	validPIN := e.pin != "" && subtle.ConstantTimeCompare([]byte(q.Invite), []byte(e.pin)) == 1
-	if e.closed || (!validPIN && !remoteMatches(q.Invite, e.invitation)) {
+	if e.closed || (!validPIN && !remoteMatches(q.Invite, e.invitation)) || !e.validProjects() {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -553,13 +631,23 @@ func (e *remoteEndpoint) pair(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
+	token := remoteToken()
+	// 局域网的一次性配对码与二维码任选其一，外网数字码仍需电脑确认。
+	if !validPIN || e.mode == "lan" {
+		if err := e.connectLocked(sha256.Sum256([]byte(token))); err != nil {
+			warn(err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		setRemoteCookie(w, token, int(remoteSessionTTL/time.Second))
+		_ = json.NewEncoder(w).Encode(object{"paired": true})
+		return
+	}
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	token := remoteToken()
-	e.invitation = [32]byte{}
 	e.pin = ""
 	e.pendingDevice = sha256.Sum256([]byte(token))
 	e.code = fmt.Sprintf("%06d", n)

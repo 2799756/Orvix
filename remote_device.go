@@ -79,7 +79,7 @@ func (e *remoteEndpoint) forgetLocked() error {
 	return err
 }
 
-// 只在桌面核对校验码后持久化。授权摘要、项目路径、TLS 私钥和推送订阅一起由 Windows DPAPI 保护。
+// 建立会话后持久化。授权摘要、项目路径、TLS 私钥和推送订阅一起由 Windows DPAPI 保护。
 func (e *remoteEndpoint) saveLocked() error {
 	if !e.remember || e.access == nil {
 		return nil
@@ -91,12 +91,9 @@ func (e *remoteEndpoint) saveLocked() error {
 	for _, p := range e.scopes() {
 		saved.Dirs[p.ID] = p.Dir
 	}
-	e.push.mu.Lock()
-	if e.pushEnabled && e.push.sub != nil {
-		saved.Push, _ = json.Marshal(e.push.sub)
-		saved.Public, saved.Private = e.push.vapidPublic, e.push.vapidPrivate
+	if e.pushEnabled {
+		saved.Push, saved.Public, saved.Private = e.push.Snapshot()
 	}
-	e.push.mu.Unlock()
 	raw, err := json.Marshal(saved)
 	if err != nil {
 		return err
@@ -108,7 +105,7 @@ func (e *remoteEndpoint) saveLocked() error {
 	return atomicWrite(e.d.deviceFile(), encrypted)
 }
 
-// 系统登录时网络可能比工作台更晚就绪，只重试短暂的监听或代理错误。
+// 系统登录时网络可能比工作台更晚就绪，只重试短暂的监听错误。
 type remoteListenError struct{ error }
 
 func (s *remoteServer) restoreOnStartup(d *dashboard) {
@@ -153,6 +150,10 @@ func (s *remoteServer) restore(d *dashboard) error {
 	if json.Unmarshal(raw, &saved) != nil || !saved.Remember || saved.Device == ([32]byte{}) || len(saved.Projects) == 0 {
 		return errors.New("手机授权记录无效")
 	}
+	// 旧版系统 Serve 的授权不可迁移到局域网或内置节点。
+	if saved.Mode == "tailscale" {
+		return nil
+	}
 	if !time.Now().Before(saved.Until) {
 		return os.Remove(d.deviceFile())
 	}
@@ -172,10 +173,11 @@ func (s *remoteServer) restore(d *dashboard) error {
 	defer e.mu.Unlock()
 	e.device, e.until, e.csrf = saved.Device, saved.Until, remoteToken()
 	e.access, e.cancel = context.WithDeadline(context.Background(), e.until)
-	if len(saved.Push) > 0 {
-		e.push.vapidPrivate, e.push.vapidPublic = saved.Private, saved.Public
+	// 旧版未订阅时写入 JSON null，RawMessage 解码后仍有四个字节。
+	if len(saved.Push) > 0 && !bytes.Equal(saved.Push, []byte("null")) {
+		e.push.InitKeys(saved.Public, saved.Private)
 		r, _ := http.NewRequest("POST", "/", bytes.NewReader(saved.Push))
-		if err := e.push.subscribe(e.access, r); err != nil {
+		if err := e.push.Subscribe(e.access, r); err != nil {
 			return err
 		}
 		e.watchPushLocked(e.access)

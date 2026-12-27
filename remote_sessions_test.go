@@ -24,7 +24,7 @@ func TestRemoteSessionViewsIsolation(t *testing.T) {
 		{ID: 5, Project: "p", Title: "子线程", ParentID: 1},
 	}}}
 	for _, selected := range []string{"", "2", "1"} {
-		got := d.remoteSessionViews("p", selected)
+		got := d.remoteSessionViews("p", selected, false)
 		if len(got) != 1 || got[0].ID != "1" || got[0].Project != "项目甲" || got[0].Status != "运行中" {
 			t.Fatal(got)
 		}
@@ -49,7 +49,7 @@ func TestRemoteSessionViewsIsolation(t *testing.T) {
 		t.Fatal("桌面状态被修改")
 	}
 	delete(d.latest.State.dirs, "p")
-	if len(d.remoteSessionViews("p", "1")) != 0 {
+	if len(d.remoteSessionViews("p", "1", false)) != 0 {
 		t.Fatal("项目已移除")
 	}
 }
@@ -70,7 +70,7 @@ func TestRemoteSessionViewsSavedHistory(t *testing.T) {
 	if len(d.latest.Chats[0].Messages) != 0 {
 		t.Fatal("未选中会话应按需读取")
 	}
-	got := d.remoteSessionViews("p", "42")
+	got := d.remoteSessionViews("p", "42", false)
 	if len(got) != 1 || len(got[0].Messages) != historyPageSize {
 		t.Fatal(got)
 	}
@@ -78,7 +78,7 @@ func TestRemoteSessionViewsSavedHistory(t *testing.T) {
 		t.Fatal(got[0].Before)
 	}
 	read := func(project, root, id, key string, before int) (any, error) {
-		return d.remoteHistory(t.Context(), project, root, id, key, before)
+		return d.remoteHistory(t.Context(), project, root, id, key, before, false)
 	}
 	key := got[0].HistoryKey
 	prev, err := read("p", dir, "42", key, 5)
@@ -96,24 +96,101 @@ func TestRemoteSessionViewsSavedHistory(t *testing.T) {
 		}
 	}
 	d.latest.Chats[0].HistoryKey = "stale"
-	if len(d.remoteSessionViews("p", "42")[0].Messages) != 0 {
+	if len(d.remoteSessionViews("p", "42", false)[0].Messages) != 0 {
 		t.Fatal("读取了过期历史")
 	}
 }
 
+func TestRemoteMessageMarkdownPaths(t *testing.T) {
+	root := `D:\My Project`
+	body := "[入口](D:/My Project/workbench/mobile/app.ts:42)，见 `workbench/mobile/view.css` 和 https://example.org/a/b。\n" +
+		"| `C:\\Users\\private\\reports\\result.txt:9` | 通过 |\n" +
+		"日志 /home/private/dev/debug.log，检查完成。 token=hidden"
+	d := &dashboard{latest: workspacePacket{
+		State: workspaceState{dirs: map[string]string{"p": root}, Projects: []workspaceProject{{ID: "p", Name: "项目"}}},
+		Chats: []chatSession{{ID: 1, Project: "p", Status: "进行中", Partial: body,
+			Messages: []chatMessage{{Context: true, Body: body}}, Tasks: []agentTask{{Step: body}}}},
+	}}
+	rows := d.remoteSessionViews("p", "1", true)[0].Messages
+	if len(rows) != 2 || len(rows[1].Process) != 1 {
+		t.Fatal(rows)
+	}
+	for _, got := range []string{rows[0].Text, rows[1].Text, rows[1].Process[0].Text} {
+		for _, want := range []string{"[入口](workbench/mobile/app.ts:42)，见", "`workbench/mobile/view.css`", "https://example.org/a/b。", "| `result.txt:9` | 通过 |", "debug.log，检查完成。"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in %q", want, got)
+			}
+		}
+		for _, bad := range []string{"My Project", "private", "hidden", "[路径]"} {
+			if strings.Contains(got, bad) {
+				t.Fatalf("unexpected %q in %q", bad, got)
+			}
+		}
+	}
+}
+
+func TestRemoteProcess(t *testing.T) {
+	s := chatSession{Status: "进行中", Started: 123, Partial: "正在检查 token=hidden",
+		Tasks: []agentTask{{Step: "验证修改", Status: "inProgress"}},
+		Activities: []agentActivity{
+			{Kind: "command", Title: "hidden", Detail: "退出码 0\nhidden", Status: "done"},
+			{Kind: "edit", Files: []activityFile{{Path: "src/a.go", Patch: "hidden"}, {Path: ".env"}}, Status: "done"},
+			{Kind: "commentary", Status: "running"},
+		},
+		Messages: []chatMessage{{User: true, Body: "检查项目"}},
+	}
+	for _, files := range []bool{false, true} {
+		rows, before := remoteMessages(s, 1, files, "")
+		raw, _ := json.Marshal(rows)
+		if before != 0 || len(rows) != 2 || !rows[1].Live || rows[1].Text != "" || len(rows[1].Process) != 4 ||
+			strings.Contains(string(raw), "hidden") || strings.Contains(string(raw), ".env") || strings.Contains(string(raw), "src/a.go") != files ||
+			!strings.Contains(string(raw), "正在检查") || !strings.Contains(string(raw), "退出码 0") {
+			t.Fatal(string(raw))
+		}
+	}
+	s.Activities[2].Status, s.Activities[2].Detail = "done", s.Partial
+	s.Partial = "最终回答"
+	rows, _ := remoteMessages(s, 1, false, "")
+	if rows[1].Text != "最终回答" || !rows[1].Live {
+		t.Fatal(rows)
+	}
+	s.Messages = append(s.Messages, chatMessage{Context: true, Body: s.Partial, Activities: s.Activities, Verification: &testVerification{Status: "passed", Command: "hidden"}})
+	s.Status, s.Partial = "已完成", ""
+	rows, _ = remoteMessages(s, 2, false, "")
+	if len(rows) != 2 || rows[1].Live || len(rows[1].Process) != 4 || rows[1].Process[3].Text != "测试通过" {
+		t.Fatal(rows)
+	}
+}
+
+func TestRemoteProcessPaging(t *testing.T) {
+	steps := make([]agentActivity, 12)
+	for i := range steps {
+		steps[i] = agentActivity{Kind: "commentary", Status: "done", Detail: strings.Repeat("进展", 300)}
+	}
+	msg := chatMessage{Context: true, Body: "结果", Activities: steps}
+	s := chatSession{Messages: []chatMessage{msg, msg}}
+	for end := 2; end > 0; end-- {
+		s.Messages = s.Messages[:end]
+		rows, before := remoteMessages(s, end, false, "")
+		if before != end-1 || len(rows) != 1 || len(rows[0].Process) != len(steps) {
+			t.Fatal("分页截断了上轮的执行过程")
+		}
+	}
+}
+
 func TestRemoteLivePages(t *testing.T) {
-	s := chatSession{ID: 1, Project: "p", Status: "进行中", Partial: "当前输出", Messages: []chatMessage{
+	s := chatSession{ID: 1, Project: "p", Status: "进行中", Partial: "当前输出", Tasks: []agentTask{{Step: "当前任务"}}, Messages: []chatMessage{
 		{User: true, Body: "第一条"},
 		{Body: "内部记录"},
 		{Context: true, Body: strings.Repeat("A", 40<<10)},
 		{User: true, Body: strings.Repeat("B", 40<<10)},
 	}}
 	d := &dashboard{latest: workspacePacket{State: workspaceState{dirs: map[string]string{"p": "dir"}, Projects: []workspaceProject{{ID: "p", Name: "测试"}}}, Chats: []chatSession{s}}}
-	row := d.remoteSessionViews("p", "1")[0]
+	row := d.remoteSessionViews("p", "1", false)[0]
 	if row.Before != 3 || len(row.Messages) != 2 || row.Messages[1].Text != "当前输出" {
 		t.Fatal(row.Before, len(row.Messages))
 	}
-	page, err := d.remoteHistory(t.Context(), "p", "dir", "1", row.HistoryKey, row.Before)
+	page, err := d.remoteHistory(t.Context(), "p", "dir", "1", row.HistoryKey, row.Before, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +199,7 @@ func TestRemoteLivePages(t *testing.T) {
 		t.Fatal("分页丢失消息")
 	}
 	d.latest.Chats[0].LastMessageAt++
-	if _, err = d.remoteHistory(t.Context(), "p", "dir", "1", row.HistoryKey, row.Before); err == nil {
+	if _, err = d.remoteHistory(t.Context(), "p", "dir", "1", row.HistoryKey, row.Before, false); err == nil {
 		t.Fatal("重用了旧版本历史")
 	}
 }
@@ -130,7 +207,7 @@ func TestRemoteLivePages(t *testing.T) {
 func TestRemoteQuestionProjection(t *testing.T) {
 	s := chatSession{ID: 1, Lead: "Codex", Project: "p", Status: "待确认", ApprovalID: "request", Approval: "主机原始审批", Interaction: &codexInteraction{Agent: "Codex", Questions: []inputQuestion{{ID: "q", Question: "颜色？"}}}}
 	d := &dashboard{latest: workspacePacket{State: workspaceState{dirs: map[string]string{"p": "dir"}, Projects: []workspaceProject{{ID: "p", Name: "测试"}}}, Chats: []chatSession{s}}}
-	view := func() remoteSession { return d.remoteSessionViews("p", "1")[0] }
+	view := func() remoteSession { return d.remoteSessionViews("p", "1", false)[0] }
 	got := view()
 	if got.Version != remoteVersion(&s) || !got.CanControl || got.Writes || got.ApprovalID != "request" || got.Approval == s.Approval || len(got.Questions) != 1 || got.Questions[0] != "颜色？" {
 		t.Fatal(got)
@@ -156,7 +233,7 @@ func TestRemoteQuestionProjection(t *testing.T) {
 func TestRemoteSessionViewsBounds(t *testing.T) {
 	s := chatSession{ID: 1, Project: "p", Status: "待确认", Partial: strings.Repeat("测", 50000)}
 	d := &dashboard{latest: workspacePacket{State: workspaceState{dirs: map[string]string{"p": "root"}, Projects: []workspaceProject{{ID: "p", Name: "项目"}}}, Chats: []chatSession{s}}}
-	got := d.remoteSessionViews("p", "1")[0]
+	got := d.remoteSessionViews("p", "1", false)[0]
 	if got.Status != "待回复" || len(got.Messages) != 1 || !utf8.ValidString(got.Messages[0].Text) || len(got.Messages[0].Text) > 64<<10 {
 		t.Fatal("消息上限或状态异常")
 	}

@@ -45,7 +45,6 @@ func TestRemoteOperations(t *testing.T) {
 	pair := func() *http.Cookie {
 		invitation := remoteManageTest(t, s, e, "invite", "")["invite"].(string)
 		r := remoteCallTest(e, "POST", "pair", `{"invite":"`+invitation+`"}`, nil, "")
-		remoteManageTest(t, s, e, "approve", e.code)
 		return r.Result().Cookies()[0]
 	}
 	cookie := pair()

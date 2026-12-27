@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"orvix/internal/notify"
 	"regexp"
 	"strconv"
 	"strings"
@@ -91,7 +92,7 @@ func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ct
 		result, err = e.d.remoteChangesView(ctx, scope.ID, scope.Dir, qid, params.Get("version"))
 	case "/remote/v1/history":
 		before, _ := strconv.Atoi(params.Get("before"))
-		result, err = e.d.remoteHistory(ctx, scope.ID, scope.Dir, qid, params.Get("key"), before)
+		result, err = e.d.remoteHistory(ctx, scope.ID, scope.Dir, qid, params.Get("key"), before, grants.Changes)
 	case "/remote/v1/service-log":
 		if !grants.Logs || len(grants.Services) == 0 {
 			w.WriteHeader(403)
@@ -116,7 +117,7 @@ func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ct
 			e.pushEnabled = false
 		} else {
 			r.Body = http.MaxBytesReader(w, r.Body, 8192)
-			err = e.push.subscribe(ctx, r)
+			err = e.push.Subscribe(ctx, r)
 			if err == nil {
 				e.watchPushLocked(ctx)
 			}
@@ -238,7 +239,7 @@ func (e *remoteEndpoint) stopNotificationsLocked() {
 		e.stopPush()
 		e.stopPush = nil
 	}
-	e.push.clear()
+	e.push.Clear()
 }
 
 // 手机上没有打开事件流时也能收到状态变化。只在订阅期间观察工作区。
@@ -256,16 +257,13 @@ func (e *remoteEndpoint) watchNotifications(ctx context.Context) {
 		if !e.validProjects() {
 			return
 		}
-		var rows []remoteSession
-		for _, p := range e.scopes() {
-			rows = append(rows, d.remoteSessionViews(p.ID, "")...)
-		}
+		rows := e.notificationStates()
 		e.mu.Lock()
 		if !e.pushEnabled || ctx.Err() != nil {
 			e.mu.Unlock()
 			return
 		}
-		e.push.update(rows)
+		e.push.Update(rows)
 		e.mu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -278,4 +276,17 @@ func (e *remoteEndpoint) watchNotifications(ctx context.Context) {
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+func (e *remoteEndpoint) notificationStates() []notify.State {
+	if !e.validProjects() {
+		return nil
+	}
+	var states []notify.State
+	for _, p := range e.conversationScopes() {
+		for _, row := range e.d.remoteSessionViews(p.ID, "", false) {
+			states = append(states, notify.State{ID: p.ID + "/" + row.ID, Status: row.Status})
+		}
+	}
+	return states
 }

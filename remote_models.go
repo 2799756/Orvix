@@ -166,7 +166,7 @@ func remotePick(s *chatSession) mobilemodel.Selection {
 	case "Antigravity":
 		profile, model, effort = s.AgyProfile, s.AgyModel, s.AgyEffort
 	}
-	return mobilemodel.Selection{ID: mobilemodel.ID(s.Lead, profile, model), Effort: effort, Write: s.Write}
+	return mobilemodel.Selection{ID: mobilemodel.ID(s.Lead, profile, model), Effort: effort, Write: remoteWrites(s)}
 }
 
 func (p *workspacePacket) applyRemotePick(store *chatStore, req *agentRequest, s *chatSession, q remoteCommandRequest) error {
@@ -187,7 +187,7 @@ func (p *workspacePacket) applyRemotePick(store *chatStore, req *agentRequest, s
 	if pick == nil {
 		return errors.New("主机没有可用模型")
 	}
-	if pick.Write && !q.AllowWrite || s != nil && pick.Write != s.Write {
+	if pick.Write && !q.AllowWrite || s != nil && pick.Write != remoteWrites(s) {
 		return errors.New("当前会话不允许更改写入权限")
 	}
 	m, ok := catalog.Resolve(*pick)

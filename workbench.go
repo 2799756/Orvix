@@ -1256,6 +1256,14 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				continue
 			}
 		case cmd := <-commands:
+			if c := cmd.handoff; c != nil {
+				err := c.execute(store, &packet, writable)
+				c.reply <- err
+				if err != nil || c.action == "export" {
+					continue
+				}
+				break
+			}
 			if req := cmd.remoteRound; req != nil {
 				req.read(store, packet.State.dirs)
 				continue

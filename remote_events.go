@@ -65,6 +65,13 @@ func (store *chatStore) watchRemote(w *remoteWatch, dirs map[string]string) {
 	*w.registered = true
 }
 
+func (d *dashboard) remoteConversationDir(project string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	dir, _ := d.latest.State.remoteConversation(project)
+	return dir
+}
+
 func (d *dashboard) remoteEvents(w http.ResponseWriter, r *http.Request, project, dir string, grants remoteGrants, syncer *remoteSync) {
 	selected := r.URL.Query().Get("session")
 	if selected != "" {
@@ -105,10 +112,10 @@ func (d *dashboard) remoteEvents(w http.ResponseWriter, r *http.Request, project
 	}
 	initial := true
 	snapshot := func() bool {
-		if current, _ := remoteProject(d, project); current != dir || r.Context().Err() != nil {
+		if d.remoteConversationDir(project) != dir || r.Context().Err() != nil {
 			return false
 		}
-		rows := d.remoteSessionViews(project, selected)
+		rows := d.remoteSessionViews(project, selected, grants.Changes)
 		for i := range rows {
 			if !grants.Execute {
 				rows[i].Selection = nil
@@ -123,7 +130,7 @@ func (d *dashboard) remoteEvents(w http.ResponseWriter, r *http.Request, project
 			}
 		}
 		next, frame := syncer.frame(project, selected, cursor, rows, initial)
-		if current, _ := remoteProject(d, project); current != dir || r.Context().Err() != nil {
+		if d.remoteConversationDir(project) != dir || r.Context().Err() != nil {
 			return false
 		}
 		if len(frame) == 0 {

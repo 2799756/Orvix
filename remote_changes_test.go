@@ -28,7 +28,7 @@ func TestRemoteRoundSnapshot(t *testing.T) {
 	store := &chatStore{items: []*chatSession{s}, rounds: []*roundChanges{r}}
 	win := &workbenchWindow{commands: make(chan chatCommand), done: make(chan struct{})}
 	d := &dashboard{window: win, latest: workspacePacket{State: state, Selected: 5, Chats: store.sessionSummaries(state.dirs, 0, true)}}
-	selected := d.remoteSessionViews("p", "1")[0]
+	selected := d.remoteSessionViews("p", "1", false)[0]
 	if !selected.HasChanges {
 		t.Fatal("未投影变更")
 	}

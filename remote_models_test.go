@@ -7,6 +7,56 @@ import (
 	"testing"
 )
 
+func TestRemotePhoneDesktopPhone(t *testing.T) {
+	store, p, c := remoteCommandFixture(t)
+	p.AgyCurrent = "custom"
+	p.AgyCatalog = &agyCatalog{Models: []string{"gemini-helium"}, DefaultModel: "gemini-helium", Auto: true}
+	c.request.Selection = &mobilemodel.Selection{ID: mobilemodel.ID("Antigravity", "custom", "gemini-helium"), Write: true}
+	c.request.AllowWrite = true
+	id, err := c.execute(store, p, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := store.items[0]
+	store.queue = nil
+	s.Status, s.Thread = "已完成", "native"
+	desktop := agentRequest{Project: "p", Lead: "Antigravity", agyProfile: "custom", AgyModel: "gemini-helium", Write: true, Permission: "full", Prompt: "电脑接着聊"}
+	if err := store.handle(chatCommand{ID: s.ID, SendID: s.SendID + 1, Action: "send", Request: desktop}, p.State.dirs); err != nil {
+		t.Fatal(err)
+	}
+	view := func() remoteSession {
+		d := &dashboard{latest: workspacePacket{State: p.State, Chats: store.sessionSummaries(p.State.dirs, s.ID, true)}}
+		return d.remoteSessionViews("p", id, false)[0]
+	}
+	if view().CanControl {
+		t.Fatal("手机不能接管完全访问中的任务")
+	}
+	store.queue = nil
+	s.Status = "已完成"
+	for _, restored := range []bool{false, true} {
+		if restored {
+			s.fullAccess = false
+		}
+		v := view()
+		if !v.CanControl || v.Writes || v.Selection == nil || v.Selection.Write {
+			t.Fatal("电脑完成后手机无法只读续聊")
+		}
+		c.request = remoteCommandRequest{ID: id, Action: "send", Version: v.Version, RequestID: "follow", Text: "手机再接着聊", Selection: v.Selection, AllowWrite: true}
+		c.request.Selection.Write = true
+		if _, err := c.execute(store, p, true); err == nil {
+			t.Fatal("手机继承了电脑写入权限")
+		}
+		c.request.Selection.Write = false
+	}
+	previous := s.SendID
+	if got, err := c.execute(store, p, true); err != nil || got != id {
+		t.Fatal(got, err)
+	}
+	if len(store.items) != 1 || len(store.queue) != 1 || s.SendID <= previous || s.Thread != "native" || store.queue[0].Write || store.queue[0].Permission != "" || !store.queue[0].remote {
+		t.Fatal("未以只读方式接续原会话")
+	}
+}
+
 func TestRemoteModelChoice(t *testing.T) {
 	store, p, c := remoteCommandFixture(t)
 	p.Configs = agentProfiles{{Name: "local-a", Home: t.TempDir(), Label: "工作"}, {Name: "local-b", Home: t.TempDir(), Label: "mail@example.org"}, {Name: "off", Disabled: true}, {Name: "claude-main", Claude: true, Home: t.TempDir(), Label: "研发"}}

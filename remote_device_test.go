@@ -3,11 +3,13 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -43,20 +45,32 @@ func TestRemoteRememberProjects(t *testing.T) {
 	}
 	pair := remoteCallTest(e, "POST", "pair", fmt.Sprintf(`{"invite":%q}`, invite), nil, "")
 	cookie := pair.Result().Cookies()[0]
-	if _, err := os.Stat(d.deviceFile()); !os.IsNotExist(err) {
-		t.Fatal("未授权设备被保存")
+	if _, err := os.Stat(d.deviceFile()); err != nil {
+		t.Fatal("扫码后没有记住设备", err)
 	}
-	remoteManageTest(t, s, e, "approve", e.code)
+	s.close()
+	s = &remoteServer{}
+	defer s.close()
+	if err := s.restore(d); err != nil {
+		t.Fatal("未订阅推送时恢复手机控制失败", err)
+	}
+	e = s.current
+	if e == nil || e.pushEnabled || remoteCallTest(e, "GET", "bootstrap", "", cookie, "").Code != 200 {
+		t.Fatal("应保留手机授权并保持推送关闭")
+	}
 	csrf := e.csrf
-	keys := newTestPushClientKeys(t)
-	req := testPushSubReq("https://fcm.googleapis.com/fcm/send/test", keys, "")
-	b, _ := io.ReadAll(req.Body)
+	priv, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := base64.RawURLEncoding.EncodeToString(make([]byte, 16))
+	b, _ := json.Marshal(object{"endpoint": "https://fcm.googleapis.com/fcm/send/test", "keys": object{"auth": auth, "p256dh": base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes())}})
 	if r := remoteCallTest(e, "POST", "push", string(b), cookie, csrf); r.Code != 200 {
 		t.Fatal(r.Body.String())
 	}
 	s.close()
 	raw, err := os.ReadFile(d.deviceFile())
-	if err != nil || bytes.Contains(raw, []byte("second-dir")) || bytes.Contains(raw, []byte(keys.auth64)) {
+	if err != nil || bytes.Contains(raw, []byte("second-dir")) || bytes.Contains(raw, []byte(auth)) {
 		t.Fatal("授权未加密", err)
 	}
 	next := &remoteServer{}
@@ -212,24 +226,30 @@ func TestRemoteDesktopWriteAndApproval(t *testing.T) {
 	}
 }
 
-func TestRemoteProxyIsolation(t *testing.T) {
-	for _, test := range []struct {
-		data             string
-		exists, conflict bool
-	}{
-		{`{}`, false, false},
-		{`{"TCP":{"443":{"HTTPS":true}}}`, false, false},
-		{`{"TCP":{"17836":{"HTTPS":true}},"Web":{"pc.ts.net:17836":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:17836"}}}}}`, true, false},
-		{`{"TCP":{"17836":{"HTTPS":true}}}`, false, true},
-		{`{"Web":{"pc.ts.net:17836":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:17836"},"/other":{"Path":"test"}}}}}`, false, true},
-		{`{"Web":{"pc.ts.net:17836":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8080"}}}}}`, false, true},
-		{`{"AllowFunnel":{"pc.ts.net:17836":true}}`, false, true},
-		{`null`, false, true},
-	} {
-		exists, err := checkTailscaleProxy([]byte(test.data), "pc.ts.net:17836", 17836)
-		if exists != test.exists || (err != nil) != test.conflict {
-			t.Fatalf("代理状态误判 %s %v %v", test.data, exists, err)
+func TestRemoteLegacyServeIsNotRestored(t *testing.T) {
+	for _, route := range remoteRoutes(17836) {
+		if route.Mode != "lan" {
+			t.Fatal("非局域网线路", route.Mode)
 		}
+	}
+	s, e := testRemoteEndpoint(t)
+	d := e.d
+	d.app = &App{file: filepath.Join(t.TempDir(), "projects.json")}
+	e.mode = "tailscale"
+	e.remember = true
+	invite := remoteManageTest(t, s, e, "invite", "")["invite"].(string)
+	remoteCallTest(e, "POST", "pair", fmt.Sprintf(`{"invite":%q}`, invite), nil, "")
+	s.close()
+	if _, err := os.Stat(d.deviceFile()); err != nil {
+		t.Fatal(err)
+	}
+	next := &remoteServer{}
+	defer next.close()
+	if err := next.restore(d); err != nil || next.current != nil {
+		t.Fatal("不应恢复系统 Serve", err)
+	}
+	if err := next.listenLocked(d, remoteSetup{Mode: "tailscale", Origin: "https://pc.ts.net:17836", Project: "p"}, remoteTLS{}); err == nil {
+		t.Fatal("接受了旧版系统 Serve")
 	}
 }
 
@@ -240,7 +260,6 @@ func TestRemoteProjectDriftOnRestart(t *testing.T) {
 	e.remember = true
 	invite := remoteManageTest(t, s, e, "invite", "")["invite"].(string)
 	remoteCallTest(e, "POST", "pair", fmt.Sprintf(`{"invite":%q}`, invite), nil, "")
-	remoteManageTest(t, s, e, "approve", e.code)
 	s.close()
 	d.latest.State.dirs["p"] = "different"
 	next := &remoteServer{}
@@ -264,7 +283,6 @@ func TestRemoteStreamReconnectAndGrantFilter(t *testing.T) {
 	}
 	invite := remoteManageTest(t, s, e, "invite", "")["invite"].(string)
 	pair := remoteCallTest(e, "POST", "pair", fmt.Sprintf(`{"invite":%q}`, invite), nil, "")
-	remoteManageTest(t, s, e, "approve", e.code)
 	ts := httptest.NewServer(e)
 	defer ts.Close()
 	client := ts.Client()
@@ -305,4 +323,54 @@ func TestRemoteStreamReconnectAndGrantFilter(t *testing.T) {
 	if !strings.Contains(second, "event: delta") || !strings.Contains(second, "after") {
 		t.Fatal(second)
 	}
+}
+
+func TestRemoteFullAccessProjects(t *testing.T) {
+	d, dir, id := remoteServiceFixture(t)
+	d.app.projects = append(d.app.projects, Project{ID: "first", Dir: t.TempDir()})
+	d.latest.State = workspaceState{dirs: map[string]string{"p": dir, "first": d.app.projects[1].Dir}, Projects: []workspaceProject{{ID: "first"}, {ID: "p"}}}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	s := &remoteServer{}
+	defer s.close()
+	body := fmt.Sprintf(`{"action":"start","origin":"https://demo.example","project":"first","projects":["first","p"],"remember":true,"port":%d,"grants":{"fullAccess":true}}`, port)
+	out, err := s.manage(d, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := s.current
+	pair := remoteCallTest(e, "POST", "pair", fmt.Sprintf(`{"invite":%q}`, out.(object)["invite"]), nil, "")
+	cookie := pair.Result().Cookies()[0]
+	check := func(e *remoteEndpoint) {
+		t.Helper()
+		r := remoteCallTest(e, "GET", "bootstrap?project=p", "", cookie, "")
+		var caps map[string]any
+		if err := json.Unmarshal(r.Body.Bytes(), &caps); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"canWrite", "allowWrite", "respond", "approve", "changes", "services", "logs", "images"} {
+			if caps[key] != true {
+				t.Fatalf("missing %s", key)
+			}
+		}
+		r = remoteCallTest(e, "GET", "services?project=p", "", cookie, "")
+		if r.Code != 200 || !strings.Contains(r.Body.String(), id) {
+			t.Fatal(r.Code, r.Body.String())
+		}
+		if r := remoteCallTest(e, "GET", "services?project=first", "", cookie, ""); r.Code != 403 {
+			t.Fatal("服务跨项目泄露")
+		}
+	}
+	check(e)
+	s.close()
+	next := &remoteServer{}
+	defer next.close()
+	if err := next.restore(d); err != nil {
+		t.Fatal(err)
+	}
+	check(next.current)
 }

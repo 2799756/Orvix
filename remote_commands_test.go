@@ -187,3 +187,36 @@ func TestRemoteCommandNeverReusesDesktopMCP(t *testing.T) {
 		t.Fatal("挂载桌面 MCP 的会话可能被远程复用")
 	}
 }
+
+func TestRemoteStandaloneChat(t *testing.T) {
+	store, p, c := remoteCommandFixture(t)
+	root := c.dir + `\chats`
+	p.State.dirs[standaloneChat] = root
+	c.project, c.dir = standaloneChat, root
+	id, err := c.execute(store, p, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := store.items[0]
+	if s.Dir != chatDir(root, s.ID) || s.Project != standaloneChat || p.Selected != 88 {
+		t.Fatal("独立对话目录或桌面选择错误")
+	}
+	d := &dashboard{}
+	d.latest.State = p.State
+	d.latest.Chats = store.sessionSummaries(p.State.dirs, p.Selected, true)
+	rows := d.remoteSessionViews(standaloneChat, "", false)
+	if len(rows) != 1 || rows[0].ID != id || !rows[0].CanControl || len(d.remoteSessionViews("p", "", false)) != 0 {
+		t.Fatal("独立对话列表错误")
+	}
+	if _, _, err := d.remoteSnapshot(standaloneChat, root, id); err != nil {
+		t.Fatal(err)
+	}
+	c.request = remoteCommandRequest{RequestID: "stop", Action: "stop", ID: id, Version: rows[0].Version}
+	if _, err = c.execute(store, p, true); err != nil {
+		t.Fatal(err)
+	}
+	c.request = remoteCommandRequest{RequestID: "follow", Action: "send", ID: id, Version: remoteVersion(s), Text: "继续"}
+	if _, err = c.execute(store, p, true); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -16,7 +16,6 @@ func TestRemoteLiveStreamRevocation(t *testing.T) {
 	s, e := testRemoteEndpoint(t)
 	invite := remoteManageTest(t, s, e, "invite", "")["invite"].(string)
 	pair := remoteCallTest(e, "POST", "pair", fmt.Sprintf("{\"invite\":%q}", invite), nil, "")
-	remoteManageTest(t, s, e, "approve", e.code)
 	ts := httptest.NewServer(e)
 	defer ts.Close()
 	client := ts.Client()
@@ -100,18 +99,9 @@ func TestRemoteDevicePairAndRevoke(t *testing.T) {
 			if remoteCallTest(e, "POST", "pair", raw, nil, "").Code != 401 {
 				t.Fatal("邀请可重复使用")
 			}
-			if remoteCallTest(e, "GET", "bootstrap", "", c, "").Code != 401 {
-				t.Fatal("主机确认前已开放访问")
-			}
-			var reply struct{ Code string }
-			if json.Unmarshal(pair.Body.Bytes(), &reply) != nil || len(reply.Code) != 6 || remoteManageTest(t, s, e, "status", "")["code"] != reply.Code {
-				t.Fatal("设备配对码不一致")
-			}
-			if _, err := s.manage(e.d, httptest.NewRequest("POST", "/", strings.NewReader("{\"action\":\"approve\",\"code\":\"wrong\"}"))); err == nil {
-				t.Fatal("错误校验码未被拒绝")
-			}
-			if remoteManageTest(t, s, e, "approve", reply.Code)["paired"] != true {
-				t.Fatal("确认失败")
+			status := remoteManageTest(t, s, e, "status", "")
+			if status["paired"] != true || status["code"] != "" || status["pin"] != "" {
+				t.Fatal("扫码后未直接连接")
 			}
 			if remoteCallTest(e, "GET", "bootstrap", "", nil, "").Code != 401 {
 				t.Fatal("匿名访问成功")
@@ -197,6 +187,45 @@ func TestRemoteInvitationExpiresAndRateLimits(t *testing.T) {
 	}
 }
 
+func TestRemoteHomeScreenRePair(t *testing.T) {
+	s, e := testRemoteEndpoint(t)
+	e.mode = "lan"
+	if res := remoteCallTest(e, "GET", "bootstrap", "", nil, ""); res.Code != 401 || res.Header().Get("X-Orvix-LAN") != "1" {
+		t.Fatal("主屏幕未识别局域网配对")
+	}
+	pair := func(token string) *httptest.ResponseRecorder {
+		return remoteCallTest(e, "POST", "pair", fmt.Sprintf(`{"invite":%q}`, token), nil, "")
+	}
+	first := remoteManageTest(t, s, e, "invite", "")
+	pin, _ := first["pin"].(string)
+	if len(pin) != 8 {
+		t.Fatal("没有旧授权时也应提供主屏幕配对码")
+	}
+	pending := pair(pin)
+	if pending.Code != 200 || e.code != "" || e.access == nil {
+		t.Fatal("局域网配对码应直接连接")
+	}
+	c := pending.Result().Cookies()[0]
+	if pair(first["invite"].(string)).Code != 401 || pair(pin).Code != 401 {
+		t.Fatal("配对后旧二维码和数字码均应失效")
+	}
+	if res := remoteCallTest(e, "GET", "bootstrap", "", c, ""); res.Code != 200 || res.Header().Get("X-Orvix-LAN") != "1" {
+		t.Fatal("主屏幕配对失败")
+	}
+	next := remoteManageTest(t, s, e, "transfer", "")["pin"].(string)
+	if remoteCallTest(e, "GET", "bootstrap", "", c, "").Code != 200 {
+		t.Fatal("仅生成数字码不应断开原设备")
+	}
+	if pair(next).Code != 200 || remoteCallTest(e, "GET", "bootstrap", "", c, "").Code != 401 {
+		t.Fatal("局域网转移授权失败")
+	}
+	remoteManageTest(t, s, e, "revoke", "")
+	second := remoteManageTest(t, s, e, "invite", "")
+	if pair(second["invite"].(string)).Code != 200 || pair(second["pin"].(string)).Code != 401 {
+		t.Fatal("扫码后同一批数字码仍然有效")
+	}
+}
+
 func TestRemoteHomeScreenPairing(t *testing.T) {
 	s, e := testRemoteEndpoint(t)
 	first := remoteManageTest(t, s, e, "invite", "")
@@ -204,7 +233,6 @@ func TestRemoteHomeScreenPairing(t *testing.T) {
 		return remoteCallTest(e, "POST", "pair", fmt.Sprintf(`{"invite":%q}`, token), nil, "")
 	}
 	original := pair(first["invite"].(string)).Result().Cookies()[0]
-	remoteManageTest(t, s, e, "approve", e.code)
 	check := func(c *http.Cookie, want int) {
 		t.Helper()
 		if got := remoteCallTest(e, "GET", "bootstrap", "", c, "").Code; got != want {
@@ -248,4 +276,27 @@ func TestRemoteHomeScreenPairing(t *testing.T) {
 	check(home, 200)
 	check(original, 401)
 	check(pending, 401)
+}
+
+func TestRemoteStandaloneGrant(t *testing.T) {
+	s, e := testRemoteEndpoint(t)
+	e.d.latest.State.dirs[standaloneChat] = "private-chat-root"
+	invite := remoteManageTest(t, s, e, "invite", "")["invite"].(string)
+	pair := remoteCallTest(e, "POST", "pair", fmt.Sprintf(`{"invite":%q}`, invite), nil, "")
+	cookie := pair.Result().Cookies()[0]
+	boot := func() *httptest.ResponseRecorder {
+		return remoteCallTest(e, "GET", "bootstrap?project=%3Achat", "", cookie, "")
+	}
+	if boot().Code != 403 {
+		t.Fatal("项目授权不能访问独立对话")
+	}
+	e.grants = remoteGrants{FullAccess: true, Execute: true, Changes: true}
+	w := boot()
+	var data struct {
+		Project, ProjectID          string
+		Changes, Services, CanWrite bool
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &data) != nil || data.Project != "独立对话" || data.ProjectID != standaloneChat || data.Changes || data.Services || !data.CanWrite || strings.Contains(w.Body.String(), "private-chat-root") {
+		t.Fatal("独立对话授权或目录隔离错误")
+	}
 }

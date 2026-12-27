@@ -94,6 +94,8 @@ func startDashboard() (func(), error) {
 			once.Do(func() {
 				close(ready)
 				go d.remote.restoreOnStartup(d)
+				go d.remote.restoreAccount(d)
+				go d.remote.restoreTail(d)
 			})
 		}
 	}()
@@ -748,6 +750,12 @@ func (d *dashboard) handleDesktop(r *http.Request) (any, error) {
 
 // api 将会话命令、细粒度桌面操作与配置写操作分离，避免全局锁互相阻塞。
 func (d *dashboard) api(r *http.Request) (any, error) {
+	if r.URL.Path == "/api/remote/workspaces" {
+		return d.remote.workspaces(d, r)
+	}
+	if r.URL.Path == "/api/remote/account" {
+		return d.remote.manageAccount(d, r)
+	}
 	if r.URL.Path == "/api/remote" {
 		return d.remote.manage(d, r)
 	}
