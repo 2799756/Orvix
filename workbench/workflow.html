@@ -1,17 +1,5 @@
 <main v-else-if="workflow.visible" class="planBoard" aria-label="需求管理">
-  <header class="mainTop planHeader">
-    <button v-if="!sidebarOpen" class="iconBtn sm" @click.stop="sidebarOpen=true" title="展开侧边栏" aria-label="展开侧栏">
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
-    </button>
-    <button class="planBack" @click="workspaceView='chat'" title="切换到对话工作台">
-      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 3.5-4.5 4.5 4.5 4.5"/></svg>
-      返回对话
-    </button>
-    <h2>需求管理</h2>
-    <select v-if="projects.length" aria-label="需求所属项目" :value="workflow.project" :disabled="workflow.dirty || workflow.busy" @change="workflow.load($event.target.value)">
-      <option v-for="p in projects" :key="p.ID" :value="p.ID">{{p.Name}}</option>
-    </select>
-  </header>
+  <!-- include:workflow_header.html -->
   <div class="planBody">
     <div class="planContent">
     <p v-if="!projects.length" class="planEmpty">请先添加项目，再记录需求。</p>
