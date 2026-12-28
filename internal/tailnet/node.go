@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"orvix/internal/tailbridge"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
@@ -23,11 +24,7 @@ import (
 
 const port = "17838"
 
-type State struct {
-	Status string `json:"status"`
-	Origin string `json:"origin,omitempty"`
-	Login  string `json:"login,omitempty"`
-}
+type State = tailbridge.State
 
 func personal(p *ipnstate.PeerStatus, owner tailcfg.UserID) bool {
 	return owner != 0 && p != nil && p.UserID == owner && !p.IsTagged() && !p.ShareeNode && p.AltSharerUserID == 0

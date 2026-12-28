@@ -466,6 +466,10 @@ func (s *chatSession) appendPartial(delta string) {
 		s.stream.Grow(len(s.Partial) + len(delta))
 		s.stream.WriteString(s.Partial)
 	}
+	// 中等长度回答按倍数扩容，短回复与超长输出保留默认增长策略。
+	if capacity := s.stream.Cap(); capacity >= 1024 && capacity < 128<<10 && len(delta) > capacity-s.stream.Len() {
+		s.stream.Grow(len(delta))
+	}
 	s.stream.WriteString(delta)
 	s.Partial = s.stream.String()
 }

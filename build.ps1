@@ -1,4 +1,4 @@
-param([string]$OutputPath = 'build/Orvix.exe', [switch]$SkipWorkbench)
+param([string]$OutputPath = 'build/Orvix.exe', [switch]$SkipWorkbench, [string]$ReleaseTag)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $env:Path="$PSScriptRoot\.tools\go\bin;$env:Path"
@@ -12,7 +12,7 @@ if (!$SkipWorkbench) {
     npm.cmd --prefix workbench run build
     if ($LASTEXITCODE) { throw 'workbench build failed' }
 }
-& "$PSScriptRoot/pack-remote.ps1"
+$components = & "$PSScriptRoot/pack-remote.ps1" -ReleaseTag $ReleaseTag
 go mod verify
 if ($LASTEXITCODE) { throw 'Go module verification failed' }
 go test -mod=readonly ./...
@@ -21,5 +21,9 @@ go vet ./...
 if ($LASTEXITCODE) { throw 'native vet failed' }
 $outDir = Split-Path -Parent ($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath))
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-go build -trimpath -ldflags '-s -w -H windowsgui' -o $OutputPath .
+go build -trimpath -ldflags "-s -w -H windowsgui $components" -o $OutputPath .
 if ($LASTEXITCODE) { throw 'native build failed' }
+# Keep optional components separate from the desktop download.
+if ($OutputPath -eq 'build/Orvix.exe') {
+    Compress-Archive -LiteralPath $OutputPath -DestinationPath "$outDir/Orvix.zip" -CompressionLevel Optimal -Force
+}

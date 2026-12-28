@@ -466,6 +466,38 @@ func classifyLogLevel(clean, stream string) (string, bool) {
 		}
 		return lvl, true
 	}
+	if !mayHaveLogDiagnostic(trimmed) {
+		return "info", false
+	}
+	return classifyImplicitLog(trimmed)
+}
+
+// 普通短英文日志先排除不含任何诊断关键词的行。长行和 Unicode 交给原正则处理。
+func mayHaveLogDiagnostic(line string) bool {
+	var lower [512]byte
+	if len(line) > len(lower) {
+		return true
+	}
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if c >= utf8.RuneSelf {
+			return true
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		lower[i] = c
+	}
+	s := lower[:len(line)]
+	for _, part := range []string{"err", "warn", "fail", "exception", "fatal", "severe", "panic", "critical", "caused", "traceback"} {
+		if bytes.Contains(s, []byte(part)) {
+			return true
+		}
+	}
+	return false
+}
+
+func classifyImplicitLog(trimmed string) (string, bool) {
 	scrubbed := trimmed
 	if benignCandidateRe.MatchString(trimmed) {
 		for _, re := range []*regexp.Regexp{benignZeroRe, benignSymbolRe, benignCodeRe, benignHTTP2xxRe} {

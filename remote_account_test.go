@@ -148,10 +148,7 @@ func TestRemoteInstallArchive(t *testing.T) {
 	if _, err := q.installArgs(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := remoteRuntime.ReadFile("cmd/orvix/deploy/runtime/arm64.gz"); err != nil {
-		t.Skip("Linux bundle not built")
-	}
-	buf, err := q.archive(t.Context(), "arm64")
+	buf, err := q.archive(t.Context(), "arm64", func(context.Context) ([]byte, error) { return []byte("test-arm64"), nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,10 +185,7 @@ func TestRemoteTailInstall(t *testing.T) {
 	if _, err := q.installArgs(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := remoteRuntime.ReadFile("cmd/orvix/deploy/runtime/arm64.gz"); err != nil {
-		t.Skip("Linux bundle not built")
-	}
-	buf, err := q.archive(t.Context(), "arm64")
+	buf, err := q.archive(t.Context(), "arm64", func(context.Context) ([]byte, error) { return []byte("test-arm64"), nil })
 	if err != nil {
 		t.Fatal(err)
 	}

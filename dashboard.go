@@ -681,7 +681,7 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 			d.events(out, r)
 			return
 		}
-		d.serveAsset(out, path)
+		d.serveAssetEncoded(out, path, r.Header.Get("Accept-Encoding"))
 		return
 	}
 	limit := int64(8 << 20)

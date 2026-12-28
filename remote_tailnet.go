@@ -11,11 +11,11 @@ import (
 	"strings"
 
 	"orvix/internal/connect"
-	"orvix/internal/tailnet"
+	"orvix/internal/tailbridge"
 )
 
 type desktopTail struct {
-	state    tailnet.State
+	state    tailbridge.State
 	cancel   context.CancelFunc
 	open     func() (string, error)
 	finished bool
@@ -50,7 +50,7 @@ func (s *remoteServer) restoreTail(d *dashboard) {
 	for _, p := range scopes {
 		dir, _ := remoteProject(d, p.ID)
 		if dir != p.Dir || dir == "" {
-			s.tail = &desktopTail{state: tailnet.State{Status: "项目已变更，请关闭后重新开启"}, finished: true}
+			s.tail = &desktopTail{state: tailbridge.State{Status: "项目已变更，请关闭后重新开启"}, finished: true}
 			return
 		}
 		ids = append(ids, p.ID)
@@ -87,7 +87,7 @@ func (s *remoteServer) startTailLocked(d *dashboard, ids []string, save bool) er
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t := &desktopTail{cancel: cancel, state: tailnet.State{Status: "正在连接"}}
+	t := &desktopTail{cancel: cancel, state: tailbridge.State{Status: "正在连接"}}
 	s.tail = t
 	token := remoteToken()
 	a := &desktopAccount{endpoint: e, savedAccount: savedAccount{Credential: connect.Credential{Token: token}}, cancel: cancel}
@@ -112,7 +112,7 @@ func (s *remoteServer) startTailLocked(d *dashboard, ids []string, save bool) er
 	})
 	go func() {
 		defer a.stop()
-		err := tailnet.Run(ctx, filepath.Join(filepath.Dir(path), "tailscale"), handler, func(state tailnet.State) {
+		err := runTailComponent(ctx, filepath.Join(filepath.Dir(path), "tailscale"), handler, func(state tailbridge.State) {
 			s.mu.Lock()
 			t.state = state
 			s.mu.Unlock()
@@ -126,7 +126,7 @@ func (s *remoteServer) startTailLocked(d *dashboard, ids []string, save bool) er
 		t.finished = true
 		t.open = nil
 		if err != nil {
-			t.state = tailnet.State{Status: err.Error()}
+			t.state = tailbridge.State{Status: err.Error()}
 		}
 	}()
 	return nil

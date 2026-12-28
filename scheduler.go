@@ -160,6 +160,10 @@ func (store *chatStore) workspaceList(dirs map[string]string, selected int, page
 		}
 	}
 	list := store.sessionSummaries(dirs, selected, paged)
+	// 所有会话都已归属当前项目时，无需再次遍历查找脱离项目的会话。
+	if len(list) == len(store.items) {
+		return list, nil
+	}
 	for _, s := range store.items {
 		if s.belongsTo(dirs) {
 			continue

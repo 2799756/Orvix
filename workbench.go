@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-//go:embed workbench/assets
+//go:embed workbench/assets/index.html workbench/assets/mascot.png workbench/assets/wallpaper.jpg workbench/assets/mobile* workbench/assets/manifest.webmanifest workbench/assets/ui.js.gz workbench/assets/ui.css.gz workbench/assets/heic.js.gz
 var workbenchFiles embed.FS
 
 type workspaceProject struct {

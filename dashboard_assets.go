@@ -1,15 +1,21 @@
 package main
 
 import (
+	"compress/gzip"
 	"image/jpeg"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // serveAsset 直接输出已通过鉴权的静态资源，避免逐请求拼接页面与脚本。
 func (d *dashboard) serveAsset(out http.ResponseWriter, path string) {
+	d.serveAssetEncoded(out, path, "")
+}
+
+func (d *dashboard) serveAssetEncoded(out http.ResponseWriter, path, encoding string) {
 	h := out.Header()
 	switch path {
 	case "/":
@@ -33,12 +39,35 @@ func (d *dashboard) serveAsset(out http.ResponseWriter, path string) {
 		http.NotFound(out, nil)
 		return
 	}
+	compressed := path == "/ui.js" || path == "/ui.css" || path == "/heic.js"
+	if compressed {
+		path += ".gz"
+	}
 	f, err := workbenchFiles.Open("workbench/assets" + path)
 	if err != nil {
 		http.Error(out, "缺少工作台资源", http.StatusInternalServerError)
 		return
 	}
 	defer f.Close()
+	if compressed {
+		// WebView2 可直接接收构建时的 gzip，未明确接受时仍返回原文。
+		h.Add("Vary", "Accept-Encoding")
+		for token := range strings.SplitSeq(encoding, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "gzip") {
+				h.Set("Content-Encoding", "gzip")
+				io.Copy(out, f)
+				return
+			}
+		}
+		z, err := gzip.NewReader(f)
+		if err != nil {
+			http.Error(out, "工作台资源损坏", 500)
+			return
+		}
+		defer z.Close()
+		io.Copy(out, z)
+		return
+	}
 	io.Copy(out, f)
 }
 

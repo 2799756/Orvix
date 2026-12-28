@@ -24,3 +24,8 @@ buildSync({
 
 // 保留独立解码模块，仅在上传 HEIC / HEIF 时加载。
 fs.copyFileSync(require.resolve('heic-to/csp'), 'assets/heic.js')
+// 桌面程序只嵌入压缩副本，预览页继续使用原文件。
+for (const name of ['ui.js', 'ui.css', 'heic.js']) {
+  const path = 'assets/' + name
+  fs.writeFileSync(path + '.gz', require('node:zlib').gzipSync(fs.readFileSync(path), { level: 9 }))
+}

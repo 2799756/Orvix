@@ -22,10 +22,10 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/sys/windows"
 	"orvix/internal/connect"
-	"orvix/internal/tailnet"
+	"orvix/internal/tailbridge"
 )
 
-//go:embed cmd/orvix/deploy/runtime
+//go:embed cmd/orvix/deploy/runtime/*.service cmd/orvix/deploy/runtime/install.sh
 var remoteRuntime embed.FS
 
 type accountRequest struct {
@@ -66,12 +66,12 @@ func (q accountRequest) installArgs() ([]string, error) {
 	return []string{"-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-p", strconv.Itoa(q.Port), q.SSH}, nil
 }
 
-func (q accountRequest) archive(ctx context.Context, arch string) (*bytes.Buffer, error) {
+func (q accountRequest) archive(ctx context.Context, arch string, load func(context.Context) ([]byte, error)) (*bytes.Buffer, error) {
 	if q.Tailscale {
 		q.Origin = "https://orvix.internal"
 	}
-	if arch != "arm64" && arch != "amd64" {
-		return nil, errors.New("仅支持 Linux ARM64 或 AMD64")
+	if arch != "arm64" {
+		return nil, errors.New("远程部署仅支持 Linux ARM64")
 	}
 	origin, err := connect.Origin(q.Origin)
 	if err != nil {
@@ -85,12 +85,13 @@ func (q accountRequest) archive(ctx context.Context, arch string) (*bytes.Buffer
 	if q.AccountFull && (q.Join || q.Tailscale) {
 		files["settings.env"] = append(files["settings.env"], "ORVIX_ACCOUNT_FULL=true\nORVIX_SUBPROJECTS=true\n"...)
 	}
-	for dst, src := range map[string]string{"orvix.gz": arch + ".gz", unit: unit} {
-		data, err := remoteRuntime.ReadFile("cmd/orvix/deploy/runtime/" + src)
-		if err != nil {
-			return nil, errors.New("缺少 Linux 安装包，请重新构建 Orvix")
-		}
-		files[dst] = data
+	files["orvix.gz"], err = load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	files[unit], err = remoteRuntime.ReadFile("cmd/orvix/deploy/runtime/" + unit)
+	if err != nil {
+		return nil, err
 	}
 	for _, name := range []string{"mobile.html", "mobile.js", "mobile.css", "mobile-sw.js", "manifest.webmanifest", "mobile-icon.png"} {
 		data, err := workbenchFiles.ReadFile("workbench/assets/" + name)
@@ -165,7 +166,7 @@ func installRemote(ctx context.Context, q accountRequest) (string, error) {
 	}
 	tailStatus := func() (string, error) {
 		raw, err := run(`cat "$HOME/.local/share/orvix-hub/config/tail-status.json"`, nil)
-		var st tailnet.State
+		var st tailbridge.State
 		if err != nil || len(raw) > 8192 || json.Unmarshal([]byte(raw), &st) != nil {
 			return "", errors.New("无法读取私网状态，请检查 SSH 和服务器上的 Orvix 服务")
 		}
@@ -214,8 +215,8 @@ func installRemote(ctx context.Context, q accountRequest) (string, error) {
 	if platform == "existing" {
 		return "", errors.New("目标已有 Orvix 服务，已保留原配置")
 	}
-	arch := map[string]string{"Linux aarch64": "arm64", "Linux x86_64": "amd64"}[platform]
-	archive, err := q.archive(ctx, arch)
+	arch := map[string]string{"Linux aarch64": "arm64", "Linux arm64": "arm64"}[platform]
+	archive, err := q.archive(ctx, arch, linuxRuntime)
 	if err != nil {
 		return "", err
 	}
