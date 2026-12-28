@@ -1015,7 +1015,19 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     if($('.composerInput').value!=='副屏独立草稿')throw Error('副屏草稿丢失')
     $('.deskTitle').click();await wait()
     if($('.composerInput').value!=='保留这段需求')throw Error('分屏草稿错位')
-    if(location.hash==='#split'||location.hash==='#narrow')return
+    if(location.hash==='#split'||location.hash==='#narrow'){
+      const rows=document.querySelectorAll('.sessionRow')
+      rows[2].click();await wait()
+      if($('.deskSides'))throw Error('普通点击把第三个会话带入分屏')
+      rows[1].click();await wait()
+      const restored=$('.deskSides .composerInput')
+      if($('.composerInput').value!=='保留这段需求'||restored?.value!=='副屏独立草稿')throw Error('返回副屏时未按原顺序恢复')
+      for(const i of [0,1,1]){
+        rows[i].click();await wait()
+        if($('.deskSides .composerInput')!==restored)throw Error('侧栏切换重建或交换了分屏')
+      }
+      return
+    }
     if(location.hash==='#paneSend'){
       const pane=$('.deskBody'),field=pane.querySelector('.composerInput')
       pane.querySelector('.modelTrigger').click();await wait()
@@ -1120,6 +1132,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     ['automation','1110,740'],['automationSmall','540,650'],
     ['htmlDemo','1280,760'],['htmlDemoSmall','540,640'],
     ['linkMenu','900,650'],
+    ['browserChats','1400,820'],['browserChatsSmall','850,720'],
     ['services','1210,790'],['servicesFind','590,690'],['servicesTable','1120,720'],['fileLine','1050,730'],['historyFind','1120,720'],
     ['sentImages','710,710'],['sendReply','1150,810'],
     ['childrenSingle','1280,760'],['childrenIdle','1440,820'],['childrenList','1440,820'],['children','1440,820'],['childrenSmall','570,660'],['typography','1360,840'],['searchReply','1200,920'],
@@ -1132,7 +1145,6 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     const child=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--disable-sync','--remote-debugging-pipe',...(['markup','servicesFind','automationSmall','hubSmall','settingsSmall','remoteSettingsInstall','remoteSettingsDark','handoffConfirm'].includes(name)?['--force-dark-mode']:[]),'--user-data-dir='+path.join(dir,'profile-'+name),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']})
     let seq=0,buffer='',sessionId
     const calls=new Map()
-    ['browserChats','1400,820'],['browserChatsSmall','850,720'],
     child.stdio[4].setEncoding('utf8').on('data',data=>{
       const parts=(buffer+data).split('\0');buffer=parts.pop()
       for(const line of parts){const msg=JSON.parse(line);calls.get(msg.id)?.(msg);calls.delete(msg.id)}

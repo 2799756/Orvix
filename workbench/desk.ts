@@ -35,7 +35,23 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    if(s.ParentID){chat.openSubtask(s.ID);chat.markSessionViewed(s)}
  }
  const panes=ref<number[]>([]),width=ref(42)
- const focused=ref(0)
+ const focused=ref(0),primary=ref(0),selectedSide=ref(0)
+ const inGroup=computed(()=>primary.value===current.value&&panes.value.length>0)
+ const selected=computed(()=>split.value&&panes.value.includes(selectedSide.value)?selectedSide.value:current.value)
+ function selectRow(s:Session){
+   const side=panes.value.includes(s.ID)
+   const main=side?find(primary.value):s
+   if(!main)return chat.select(s)
+   if(!split.value||main.ID!==current.value)chat.select(main)
+   if(side){focused.value=s.ID;chat.markSessionViewed(s)}
+   selectedSide.value=side?s.ID:0
+   if(!split.value)return
+   void nextTick(()=>{
+     if(selected.value!==s.ID)return
+     const target=side?'.deskSides>section[data-session="'+s.ID+'"]':'.workspaceStage>.chatMain'
+     document.querySelector<HTMLElement>(target+' .composerInput')?.focus({preventScroll:true})
+   })
+ }
  const expandedPane=computed(()=>panes.value.includes(focused.value)?focused.value:panes.value[0])
  // 窄窗先展开收起的副屏，再点已展开标题进入该会话。
  function selectPane(e:MouseEvent,s:Session){
@@ -44,22 +60,29 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    jump(s)
  }
  const sides=computed(()=>panes.value.map(find).filter((s):s is Session=>!!s&&s.ID!==current.value))
- const split=computed(()=>workspaceView.value==='chat'&&!!active.value&&!!sides.value.length&&!services.expanded.value)
+ const split=computed(()=>inGroup.value&&workspaceView.value==='chat'&&!!active.value&&!!sides.value.length&&!services.expanded.value)
  function remove(id:number){panes.value=panes.value.filter(n=>n!==id)}
  function pin(s:Session){
    if(!s||s.Detached||s.ParentID||s.ID===current.value||!active.value)return
+   if(!inGroup.value){primary.value=current.value;panes.value=[]}
    if(panes.value.includes(s.ID))return remove(s.ID)
    if(panes.value.length>=3){showToast('最多同时查看四个对话');return}
    workspaceView.value='chat';services.expanded.value=false
    chat.ensureDraft(s);panes.value.push(s.ID);focused.value=s.ID;mode.value=''
  }
- // 切换分屏时交换主次位置，所有发送和审批继续由原会话处理。
- watch(current,(id,old)=>{
+ // 仅显式打开副屏时交换位置，组外对话不参与交换。
+ watch(current,id=>{
    mode.value='';markup.close()
-   if(focused.value===id)focused.value=old
-   if(panes.value.includes(id))panes.value=panes.value.map(n=>n===id?old:n).filter(n=>!!find(n))
+   selectedSide.value=0
+   if(!panes.value.includes(id))return
+   if(focused.value===id)focused.value=primary.value
+   panes.value=panes.value.map(n=>n===id?primary.value:n).filter(n=>!!find(n))
+   primary.value=id
+ },{flush:'sync'})
+ watch(saved,()=>{
+   if(!find(primary.value))panes.value=[]
+   else if(panes.value.some(n=>!find(n)))panes.value=panes.value.filter(n=>!!find(n))
  })
- watch(saved,()=>{if(panes.value.some(n=>!find(n)))panes.value=panes.value.filter(n=>!!find(n))})
  const childWidth=ref(42), childOverlayWidth=ref(100)
  function resize(e:PointerEvent,child=false){
    const handle=e.currentTarget as HTMLElement
@@ -175,7 +198,7 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    }else chat.moveSession(find(id)!,s,below)
    endDrag()
  }
- const dragHint=computed(()=>panes.value.includes(dragging.value)?'该对话已在分屏中':
+ const dragHint=computed(()=>!inGroup.value?'':panes.value.includes(dragging.value)?'该对话已在分屏中':
    panes.value.length>=3?'最多同时查看四个对话':'')
  // 只接受侧栏发起的对话拖动，保留输入框原有的引用行为。
  function startDrag(e:DragEvent,s:Session,pane=false){
@@ -206,7 +229,7 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    e.preventDefault()
    endDrag()
    const s=find(id)
-   if(s&&workspaceView.value==='chat'&&!panes.value.includes(id))pin(s)
+   if(s&&workspaceView.value==='chat'&&(!inGroup.value||!panes.value.includes(id)))pin(s)
  }
  function dropComposer(e:DragEvent,id:number,attach:(s:Session)=>void){
    if(!e.dataTransfer?.types.includes(sessionType))return
@@ -260,7 +283,7 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    if(s.Detached||s.ParentID||!saved.value.includes(s))return []
    const items:ContextMenuItem[]=[{label:'复制 ID',run:()=>api.copyPlainText(String(s.ID),'已复制对话 ID')}]
    if(active.value&&s.ID!==current.value)items.push(
-     {label:panes.value.includes(s.ID)?'移出分屏':'加入分屏',run:()=>pin(s)},
+     {label:inGroup.value&&panes.value.includes(s.ID)?'移出分屏':'加入分屏',run:()=>pin(s)},
      {label:'引用到当前对话',run:()=>void quote(s)})
    return [...items,{divider:true}]
  }
@@ -322,7 +345,7 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    }catch(e){error.value=String(e);showToast(error.value)}
    finally{saving.value=false}
  }
- return reactive({markup,mode,query,projectName,split,sides,panes,width,childWidth,childOverlayWidth,resize,remove,pin,
+ return reactive({selectRow,selected,selectedSide,markup,mode,query,projectName,split,sides,panes,width,childWidth,childOverlayWidth,resize,remove,pin,
  dragging,dragHint,dragTitle,sortOver,sortDrop,fromPane,before,after,expandedPane,selectPane,startDrag,endDrag,dragOver,dropSplit,
  candidates,reading,quoteTitle,sentFileNames,viewQuote,open,quoteTarget,dragComposer,dropComposer,pasteQuote,quote,actions,entries,saving,error,stash})
 }

@@ -292,7 +292,7 @@
       <!-- include:automation.html -->
 
       <!-- 模式 B：主 Agent 对话工作台 -->
-      <main v-else-if="active && draft" v-show="!expanded" class="chatMain" @click.capture="markSessionViewed(active)">
+      <main v-else-if="active && draft" v-show="!expanded" class="chatMain" @pointerdown.capture="desk.selectedSide=0" @click.capture="markSessionViewed(active)">
         <!-- 唯一单层极简顶栏 -->
         <header class="mainTop">
           <div class="topCrumb">
