@@ -190,7 +190,7 @@ func drainAgents(provider, home string) {
 	}
 }
 
-// park 将健康连接保留十分钟，限制空闲进程数量。
+// park 按服务类型暂存健康连接，限制空闲进程数量。
 func (p *liveAgent) park(id int, ttl time.Duration) {
 	idleAgents.Lock()
 	defer idleAgents.Unlock()
@@ -204,14 +204,23 @@ func (p *liveAgent) parkLocked(id int, ttl time.Duration) {
 		return
 	}
 	// 协作会不断产生新子线程，优先保留最近使用的连接。
-	if len(idleAgents.items) >= 6 {
-		var oldest *liveAgent
-		var victim int
-		for otherID, other := range idleAgents.items {
-			if oldest == nil || other.idleSince.Before(oldest.idleSince) {
-				oldest, victim = other, otherID
+	var oldest, oldestCodex *liveAgent
+	var victim, codexVictim, codexCount int
+	for otherID, other := range idleAgents.items {
+		if oldest == nil || other.idleSince.Before(oldest.idleSince) {
+			oldest, victim = other, otherID
+		}
+		if p.codex != nil && other.codex != nil {
+			codexCount++
+			if oldestCodex == nil || other.idleSince.Before(oldestCodex.idleSince) {
+				oldestCodex, codexVictim = other, otherID
 			}
 		}
+	}
+	if codexCount >= 2 {
+		oldest, victim = oldestCodex, codexVictim
+	}
+	if codexCount >= 2 || len(idleAgents.items) >= 6 {
 		delete(idleAgents.items, victim)
 		oldest.timer.Stop()
 		oldest.cancel()
@@ -457,7 +466,11 @@ func liveAgentTurn(ctx context.Context, args []string, dir string, q agentReques
 		}
 		return "", err
 	}
-	p.park(q.ID, 10*time.Minute)
+	ttl := 10 * time.Minute
+	if p.codex != nil {
+		ttl = 2 * time.Minute
+	}
+	p.park(q.ID, ttl)
 	return body, nil
 }
 

@@ -431,3 +431,23 @@ func TestLiveAgentCapacity(t *testing.T) {
 	}
 	p.cancel()
 }
+
+func TestLiveAgentCodexIdleBudget(t *testing.T) {
+	var agents []*liveAgent
+	for i := 0; i < 4; i++ {
+		id := 8200 + i
+		ctx, cancel := context.WithCancel(t.Context())
+		p := &liveAgent{id: id, ctx: ctx, cancel: cancel}
+		if i > 0 {
+			p.codex = &codexRPC{}
+		}
+		defer forgetAgent(id)
+		p.park(id, time.Minute)
+		agents = append(agents, p)
+	}
+	for i, p := range agents {
+		if (p.ctx.Err() != nil) != (i == 1) {
+			t.Fatalf("unexpected eviction %d", i)
+		}
+	}
+}
