@@ -486,7 +486,7 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
       const segment = row.m.Activities?.length || row.m.Tasks?.length ? splitTimeline(row.i, row.m.Activities, visible) : undefined
       if (row.m.Tasks?.length) cards.set(segment?.taskIndex ?? row.i, {tasks:row.m.Tasks, live:false})
       const groups = workGroups(segment?.live)
-      let hasProcess = groups.length > 0
+      let hasProcess = groups.length > 0 || row.m.Verification?.Status === 'failed'
       segment?.before.forEach((items, i) => {
         if (workGroups(items).length) hasProcess = true
         if (expandedProcesses.value.has(row.i)) before.set(i, items)

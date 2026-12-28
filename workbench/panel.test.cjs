@@ -296,10 +296,10 @@ test('需求管理仅在明确启动后发送，探索只读、开发独立、�
   assert.equal(w.status(w.rows[0]),'已合并')
 })
 
-test('侧栏收尾和应用期间优先显示单个状态，结束后恢复测试失败', async () => {
+test('侧栏收尾和应用期间优先显示单个状态', async () => {
   const {vm,push}=panel()
   const s={...vm.active,Status:'已完成',Verification:{Status:'failed'}}
-  for (const [state,label] of [[{Finish:{At:Date.now()}},'收尾中'],[{TreeApplying:true},'应用中'],[{},'测试失败']]) {
+  for (const [state,label] of [[{Finish:{At:Date.now()}},'收尾中'],[{TreeApplying:true},'应用中']]) {
     push([{...s,...state}])
     const html=await renderPanel(vm)
     const tags=Array.from(html.matchAll(/class="sessionSubTag"[^>]*>([^<]*)/g), match=>match[1])
@@ -307,21 +307,22 @@ test('侧栏收尾和应用期间优先显示单个状态，结束后恢复测�
   }
 })
 
-test('Codex 测试失败在折叠回复、侧栏和暂停队列中可见', async () => {
+test('Codex 测试失败仅在展开执行过程和暂停队列中可见', async () => {
   const {vm,push,actions}=panel()
   const Verification={Status:'failed',Command:'node --test sum.test.cjs',ExitCode:1,Hint:'请检查沙箱配置'}
   const msg={Label:'Codex',Body:'已回复',Verification,Context:true}
   const s={...vm.active,Status:'已完成',Verification,Messages:[msg],Follows:[{ID:88,Prompt:'下一项',Paused:true}]}
   push([s])
   const html=await renderPanel(vm)
-  assert.match(html,/sessionSubTag[^>]*>测试失败/)
-  assert.match(html,/class="testResult".*测试失败.*node --test sum\.test\.cjs.*退出码 1.*请检查沙箱配置.*已回复/s)
+  assert.doesNotMatch(html,/sessionSubTag[^>]*>测试失败|class="testResult"/)
+  vm.toggleProcess(0)
+  assert.match(await renderPanel(vm),/class="testResult".*测试失败.*node --test sum\.test\.cjs.*退出码 1.*请检查沙箱配置.*已回复/s)
   assert.match(html,/测试失败，已暂停.*继续发送/s)
-  assert.doesNotMatch(html,/class="sessionDone"/)
+  assert.match(html,/class="sessionDone"/)
   vm.filter='失败'
-  assert.equal(vm.visible('p')[0]?.ID,s.ID)
-  vm.filter='已完成'
   assert.equal(vm.visible('p').length,0)
+  vm.filter='已完成'
+  assert.equal(vm.visible('p')[0]?.ID,s.ID)
   assert.ok(!actions.some(a=>a.Action==='resumeFollow'||a.Action==='send'))
   vm.filter='全部'
   const passed={...Verification,Status:'passed',ExitCode:0,Hint:''}

@@ -556,7 +556,7 @@
                   <template v-if="m.Subtasks?.length" v-for="subtaskList in [subtaskCardsFor(m.Subtasks)]" :key="'st-msg-' + i">
                     <!-- include:subtask_cards.html -->
                   </template>
-                  <template v-for="check in [m.Verification]">
+                  <template v-if="expandedProcesses.has(i)" v-for="check in [m.Verification]">
                     <!-- include:verification.html -->
                   </template>
                   <template v-for="list in card ? [card] : []" :key="'tasks'">
@@ -634,9 +634,6 @@
                     <!-- include:work_steps.html -->
                   </template>
                 </div>
-                <template v-for="check in [active.Verification]">
-                  <!-- include:verification.html -->
-                </template>
                 <template v-for="list in [{tasks:liveTasks,live:busy(active)}]" :key="'tasks-'+active.ID">
                   <!-- include:task_list.html -->
                 </template>

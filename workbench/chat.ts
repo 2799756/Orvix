@@ -706,11 +706,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   })
   function childStatus(c?:Session, native?:string) {
     const status = c && busy(c) ? c.Status : native || c?.Status
-    const failed = c && !native && testsFailed(c)
     if (status === '待确认') return {statusKey:'waiting', statusLabel:c?.AwaitingInput ? '待回答' : '待确认'}
     if (status === '等待中') return {statusKey:'queued', statusLabel:'排队中'}
     if (status === '进行中' || (c && pending.value.has(c.ID))) return {statusKey:'running', statusLabel:'执行中'}
-    if (failed || status === '失败' || status === '超时') return {statusKey:'failed', statusLabel:failed ? '测试失败' : status}
+    if (status === '失败' || status === '超时') return {statusKey:'failed', statusLabel:status}
     if (status === '已完成') return {statusKey:'done', statusLabel:status}
     return {statusKey:'stopped', statusLabel:status || '暂无状态'}
   }
@@ -1961,7 +1960,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       const matches = mode === '全部' ? s.Status !== '已归档'
         : mode === '任务' ? busy(s)
         : mode === '草稿' ? !providers.value.has(s.ID) || hasDraftContent(s)
-        : providers.value.has(s.ID) && (testsFailed(s) ? '失败' : s.Status) === mode
+        : providers.value.has(s.ID) && s.Status === mode
       if (!matches) continue
       if (names && ![s.Title, s.Lead, s.Helper, s.Second, s.Model, s.Actual, s.ClaudeModel,
         s.AgyModel, names.get(s.Project)].join(' ').toLowerCase().includes(keyword)) continue

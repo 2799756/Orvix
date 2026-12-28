@@ -207,6 +207,10 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       {User:true,Body:'',ImageIDs:['a','b','c','d','e']},
       {User:true,Body:'搜一下这个',ImageIDs:['f']}
     ]
+    if(location.hash==='#verification'){
+      Chats[0].Verification=Chats[0].Messages[1].Verification={Status:'failed',Command:'go test .',ExitCode:1}
+      Chats[1].Verification=Chats[0].Verification
+    }
     if(location.hash==='#referenceSend')Object.assign(Chats[1],{Messages:null,HistoryKey:'sample',HistoryCount:125})
     if(location.hash==='#referenceLive')Chats[1].Messages=null
     if(location.hash==='#reference'||location.hash==='#referenceBody'){
@@ -236,6 +240,18 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     }
     window.receiveWorkspace({Chats,InstanceReady:location.hash.startsWith('#hub'),AgyCatalog:{Models:['gemini-helium','gemini-4-hydrogen'],DefaultModel:'gemini-helium'},State:{Projects:[{ID:'p',Name:'Orvix'}]},Models:[{Model:'gpt-5',InputModalities:['text','image']}],Selected:1})
     await wait();document.querySelectorAll('.brandLogo img').forEach(i=>i.src=logo)
+    if(location.hash==='#verification'){
+      if($('.testResult')||!$('.sessionItem.active .sessionDone'))throw Error('完成状态异常')
+      $('.replyToggle').click();await wait()
+      if(!$('.testResult')?.textContent.includes('go test .'))throw Error('缺少失败记录')
+      $('.replyToggle').click();await wait()
+      if($('.testResult'))throw Error('未收起失败记录')
+      const rows=document.querySelectorAll('.sessionRow')
+      rows[1].click();await wait()
+      if(!rows[1].closest('.active')||$('.testResult'))throw Error('进行中会话底部残留失败提示')
+      rows[0].click();await wait()
+      return
+    }
     if(location.hash.startsWith('#browserChats')){
       const show=id=>window.receiveBrowserState({chatId:id,open:true,activeTabId:'own',tabs:[
         {id:'public',public:true,title:'公共文档',url:'http://localhost:8080'},
@@ -1146,7 +1162,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     ['childrenSingle','1280,760'],['childrenIdle','1440,820'],['childrenList','1440,820'],['children','1440,820'],['childrenSmall','570,660'],['typography','1360,840'],['searchReply','1200,920'],
     ['fullAccess','900,690'],['fullAccessMenu','570,620'],
     ['splitPicker','640,540'],['splitPickerWide','720,540'],['shortTerminal','640,480'],['fileDrawer','640,480'],['fileDrawerTall','680,720'],['fileDrawerWide','1320,800'],
-    ['snip','1180,800'],['snipNew','760,740'],['replyImage','1280,840'],['replySmall','570,700'],['replyPane','1360,850'],['gallery','1280,840'],['gallerySmall','570,700'],['gallerySave','1060,760'],['paste','1060,760'],['paneSend','1440,900'],['permission','1240,820'],['models','1440,900'],['fourNarrow','720,800'],['four','1440,920'],['drag','1120,760'],['dragNarrow','720,800'],['referenceBody','960,760'],['referenceSend','960,760'],['referenceLive','620,760'],['reference','960,760'],['mention','960,760'],['split','1440,900'],['chat','1150,810'],['markup','1280,840'],['small','610,760'],['narrow','720,800'],['quoteHover','720,760'],['copyMenu','900,760'],['copyID','720,760'],['quote','1060,760'],['stash','1060,760']]){
+    ['snip','1180,800'],['snipNew','760,740'],['replyImage','1280,840'],['replySmall','570,700'],['replyPane','1360,850'],['gallery','1280,840'],['gallerySmall','570,700'],['gallerySave','1060,760'],['paste','1060,760'],['paneSend','1440,900'],['permission','1240,820'],['models','1440,900'],['fourNarrow','720,800'],['four','1440,920'],['drag','1120,760'],['dragNarrow','720,800'],['referenceBody','960,760'],['referenceSend','960,760'],['referenceLive','620,760'],['reference','960,760'],['mention','960,760'],['split','1440,900'],['verification','1150,810'],['chat','1150,810'],['markup','1280,840'],['small','610,760'],['narrow','720,800'],['quoteHover','720,760'],['copyMenu','900,760'],['copyID','720,760'],['quote','1060,760'],['stash','1060,760']]){
     if(process.env.ORVIX_DESK_CASES&&!process.env.ORVIX_DESK_CASES.split(',').includes(name))continue
     const shot=path.join(dir,name+'.png')
     // 私有管道等待真实图片解码与编码，不依赖浏览器虚拟时钟。
