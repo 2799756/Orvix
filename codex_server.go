@@ -340,6 +340,11 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 	}
 	emit(meta)
 	var response struct{ Turn struct{ ID string } }
+	timing := q.timing
+	if timing == nil {
+		timing = &outputTiming{}
+	}
+	*timing = outputTiming{start: time.Now()}
 	if err := c.request(3, "turn/start", turn, &response); err != nil {
 		return "", err
 	}
@@ -369,17 +374,7 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 	tails := map[string]string{}
 	discardLine := map[string]bool{}
 	var outputAt time.Time
-	var answer, partial strings.Builder
-	var last time.Time
-	// 等待用户前刷出最后一批文字，避免问题卡片缺失前文。
-	flushText := func() {
-		if partial.Len() == 0 {
-			return
-		}
-		emit(agentEvent{ID: q.ID, Agent: "Codex", Delta: partial.String()})
-		partial.Reset()
-		last = time.Now()
-	}
+	var answer strings.Builder
 	for {
 		f, err := read()
 		if err != nil {
@@ -422,9 +417,6 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 		}
 		if len(f.ID) > 0 {
 			owner := p.ThreadID == thread && p.TurnID == response.Turn.ID
-			if owner {
-				flushText()
-			}
 			if owner && f.Method == "item/fileChange/requestApproval" {
 				p.preview = pendingEdits[p.ItemID]
 			}
@@ -458,18 +450,21 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 			if p.WillRetry == nil || !*p.WillRetry {
 				return "", fmt.Errorf("Codex：%s", p.Error.detail())
 			}
+			timing.resetSegment()
 			emit(agentEvent{ID: q.ID, Agent: "Codex", Activity: "连接异常，Codex 正在重试"})
 		case "thread/tokenUsage/updated":
 			if p.TurnID == response.Turn.ID && p.TokenUsage != nil {
+				timing.record(p.TokenUsage.Last)
 				emit(agentEvent{ID: q.ID, Agent: "Codex", Meter: p.TokenUsage})
 			}
 		case "item/agentMessage/delta":
-			partial.WriteString(p.Delta)
-			if partial.Len() > maxLogBytes {
+			// 工作台发送队列已合并积压分片，不能等下一帧才发送本帧。
+			if len(p.Delta) > maxLogBytes {
 				return "", fmt.Errorf("回复超出容量限制")
 			}
-			if time.Since(last) >= 80*time.Millisecond {
-				flushText()
+			if p.Delta != "" {
+				timing.delta(time.Now())
+				emit(agentEvent{ID: q.ID, Agent: "Codex", Delta: p.Delta})
 			}
 		case "item/commandExecution/outputDelta":
 			pending, ok := pendingItems[p.ItemID]
@@ -497,6 +492,10 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 				continue
 			}
 			it := p.Item
+			// 工具参数也会计入输出，无法拆分时丢弃尚未匹配的文本段。
+			if f.Method == "item/started" && it.Type != "agentMessage" && it.Type != "reasoning" {
+				timing.resetSegment()
+			}
 			delete(pendingEdits, it.ID)
 			kind, title := "", ""
 			switch it.Type {
@@ -541,7 +540,6 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 					}
 				case "commentary":
 					if f.Method == "item/completed" {
-						partial.Reset()
 						a.Detail = commentaryText(it.Text)
 					}
 				case "command":
@@ -690,9 +688,9 @@ func (c *codexRPC) compact(thread string, id int, emit func(agentEvent)) (string
 			ThreadID, TurnID string
 			Turn             struct {
 				ID, Status string
-			Error      *codexTurnError
 				Error      *codexTurnError
 			}
+			Error      *codexTurnError
 			WillRetry  bool
 			TokenUsage *codexTokens
 		}

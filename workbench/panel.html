@@ -1360,17 +1360,14 @@
             </div>
             <div v-else class="tableCard">
               <table class="dataTable">
-                <thead><tr><th>时间</th><th>Agent / 模型</th><th>阶段</th><th>耗时</th><th>Token</th></tr></thead>
+                <thead><tr><th>时间</th><th>模型</th><th>阶段</th><th title="从发出请求到收到首段文本">首字</th><th title="整次调用耗时">耗时</th><th title="每秒输出 Token 数，按可计时文本段汇总">TPS</th><th>Token</th></tr></thead>
                 <tbody v-memo="[recentCalls]">
                   <tr v-for="(r, idx) in recentCalls" :key="idx">
                     <td>{{ new Date(r.At).toLocaleString() }}</td>
                     <td>
                       <div class="rowGap">
-                        <span class="agentIcon sm" :data-agent="r.Agent" v-html="agentIconSvg(r.Agent)"></span>
-                        <div>
-                          <strong>{{ r.Agent }}</strong>
-                          <div class="modalSub" :title="r.Model">{{ formatModelName(r.Model, r.Agent) || '默认模型' }}</div>
-                        </div>
+                        <span class="agentIcon sm" role="img" :aria-label="r.Agent" :title="r.Agent" :data-agent="r.Agent" v-html="agentIconSvg(r.Agent)"></span>
+                        <span class="usageModelName" :title="r.Model">{{ formatModelName(r.Model, r.Agent) || '默认模型' }}</span>
                       </div>
                     </td>
                     <td>{{ r.Stage }} <span v-if="r.Failed" class="usageFailed">未完成</span></td>
@@ -1379,7 +1376,9 @@
                   </tr>
                 </tbody>
               </table>
+                    <td>{{ r.FirstTextMillis ? (r.FirstTextMillis < 1000 ? r.FirstTextMillis + 'ms' : (r.FirstTextMillis / 1000).toFixed(1) + 's') : '—' }}</td>
             </div>
+                    <td :title="r.OutputMillis && r.StreamTokens ? r.StreamTokens + ' 输出 Token / ' + r.OutputMillis + 'ms' : '无可计时的文本流'">{{ r.OutputMillis && r.StreamTokens ? (r.StreamTokens * 1000 / r.OutputMillis).toFixed(1) : '—' }}</td>
           </div>
         </div>
       </div>

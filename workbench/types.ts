@@ -177,6 +177,9 @@ export type Stat = {
   Stage: string
   At: number
   Millis: number
+  FirstTextMillis?: number
+  OutputMillis?: number
+  StreamTokens?: number
   USD: number | null
   Failed: boolean
   Project: string
@@ -354,16 +357,16 @@ export type Health = {
   DefaultModel?: string
   DefaultEffort?: string
   DefaultFast?: boolean
+  EnvBinding?: string
+  EnvKeySaved?: boolean
   Managed?: boolean
 }
 // Codex API Key / 第三方 Responses 中转站提交参数（仅临时进内存，绝不落盘到快照）。
-  EnvBinding?: string
-  EnvKeySaved?: boolean
 export type CodexProviderInput = {
+  EnvBinding?: string
   Independent?: boolean
   ResourceHome?: string
   Profile?: string
-  EnvBinding?: string
   Label?: string
   Color?: string
   BaseURL?: string
@@ -547,10 +550,10 @@ export type WorkbenchCmd = {
 }
 
 export type BrowserTab = {
+  public?: boolean
   id: string
   url: string
   title: string
-  public?: boolean
   loading: boolean
   canGoBack: boolean
   canGoForward: boolean
@@ -578,10 +581,10 @@ export type BrowserNetworkEntry = {
 }
 
 export type BrowserPickedElement = {
+  chatId?: number
   url: string
   tag: string
   selector: string
-  chatId?: number
   role?: string
   text?: string
   html?: string
@@ -593,10 +596,10 @@ export type BrowserPickedElement = {
 }
 
 export type BrowserState = {
+  chatId?: number
   open: boolean
   tabs: BrowserTab[]
   activeTabId: string
-  chatId?: number
   agentBusy: boolean
   agentLabel?: string
   pickerActive: boolean

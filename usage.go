@@ -41,11 +41,53 @@ type callStat struct {
 	OriginProject            string `json:",omitempty"`
 	Agent, Model, Stage      string
 	At, Millis               int64
+	FirstTextMillis          int64 `json:",omitempty"`
+	OutputMillis             int64 `json:",omitempty"`
+	StreamTokens             int64 `json:",omitempty"`
 	Tokens                   *tokenCount
 	USD                      *float64
 	ContextSize, ContextUsed int64
 	Failed                   bool
 }
+
+// outputTiming 仅累计能与输出量匹配的文本段。
+type outputTiming struct {
+	start, first, from, last time.Time
+	duration                 time.Duration
+	tokens                   int64
+}
+
+func (s *outputTiming) delta(now time.Time) {
+	if s.first.IsZero() {
+		s.first = now
+	}
+	if s.from.IsZero() {
+		s.from = now
+	}
+	s.last = now
+}
+
+func (s *outputTiming) resetSegment() {
+	s.from, s.last = time.Time{}, time.Time{}
+}
+
+func (s *outputTiming) record(last *tokenCount) {
+	if last != nil && last.Thinking >= 0 && last.Output > last.Thinking && s.last.After(s.from) {
+		s.duration += s.last.Sub(s.from)
+		s.tokens += last.Output - last.Thinking
+	}
+	s.resetSegment()
+}
+
+func (s *outputTiming) apply(stat *callStat) {
+	if !s.start.IsZero() && !s.first.Before(s.start) {
+		stat.FirstTextMillis = max(1, s.first.Sub(s.start).Milliseconds())
+	}
+	if s.duration.Milliseconds() > 0 {
+		stat.OutputMillis, stat.StreamTokens = s.duration.Milliseconds(), s.tokens
+	}
+}
+
 type codexTokens struct {
 	Total, Last        *tokenCount
 	ModelContextWindow int64

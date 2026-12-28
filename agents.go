@@ -62,6 +62,7 @@ func (q agentRequest) images() []string {
 }
 
 type agentRequest struct {
+	timing          *outputTiming
 	requireOriginal bool
 	remoteMode      string
 	remote          bool // 远程请求禁止挂载桌面浏览器或密钥工具。
@@ -621,9 +622,9 @@ func agentDiagnosis(stage, body string) string {
 		return "请求超时，请检查网络连接。"
 	case has("请安装", "executable file not found"):
 		return "找不到 CLI。检查安装位置和 PATH，重启 Orvix 后重新检测。"
-	case has("401", "unauthorized", "not logged", "authentication", "invalid api key", "token_revoked", "refresh token", "access token", "sign in again", "revoked", "请检查 cli 登录状态", "尚未登录", "登录已失效", "身份验证失败", "密钥无效", "授权已过期", "授权失效"):
 	case has("missing environment variable", "environment variable not found", "缺少环境变量"):
 		return "请在 Agent 管理中检查此账号的 API 密钥。"
+	case has("401", "unauthorized", "not logged", "authentication", "invalid api key", "token_revoked", "refresh token", "access token", "sign in again", "revoked", "请检查 cli 登录状态", "尚未登录", "登录已失效", "身份验证失败", "密钥无效", "授权已过期", "授权失效"):
 		return "身份验证失败。当前账号登录已失效或被撤销，请重新登录或检查账号配置。"
 	case has("403", "permission_denied", "forbidden") && !sandboxProblem(body):
 		return "服务拒绝访问。请检查当前账号的模型权限、项目配置和服务可用范围。"

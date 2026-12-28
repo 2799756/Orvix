@@ -341,3 +341,23 @@ func TestRedactSingleLineCommands(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+func TestOutputTiming(t *testing.T) {
+	start := time.Unix(1, 0)
+	var s outputTiming
+	s.start = start
+	s.delta(start.Add(time.Second))
+	s.delta(start.Add(2 * time.Second))
+	s.record(&tokenCount{Output: 110, Thinking: 10})
+	s.delta(start.Add(4 * time.Second))
+	s.resetSegment()
+	s.delta(start.Add(20 * time.Second))
+	s.delta(start.Add(22 * time.Second))
+	s.record(&tokenCount{Output: 50})
+	s.delta(start.Add(23 * time.Second))
+	s.record(&tokenCount{Output: 500})
+	var stat callStat
+	s.apply(&stat)
+	if stat.FirstTextMillis != 1000 || stat.OutputMillis != 3000 || stat.StreamTokens != 150 {
+		t.Fatalf("%+v", stat)
+	}
+}

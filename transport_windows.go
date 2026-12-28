@@ -381,12 +381,17 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			// 每个并行调用单独记录协议起点，避免把进程启动和握手计入工作耗时。
 			forward := emit
 			var firstText time.Time
+			var timing outputTiming
 			emit := func(e agentEvent) {
 				if !e.workStart.IsZero() {
 					started = e.workStart
 					firstText = started
 				}
 				if e.Delta != "" && !firstText.IsZero() {
+					if name != "Codex" {
+						timing.start = firstText
+						timing.delta(time.Now())
+					}
 					logSlowAgentStep(targetID, name+" 请求发出至首段文本", firstText)
 					firstText = time.Time{}
 				}
@@ -416,6 +421,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				if ended.IsZero() {
 					ended = time.Now()
 				}
+				timing.apply(&stat)
 				stat.At = ended.UnixMilli()
 				stat.Millis = workMillis()
 				stat.Failed = callErr != nil
@@ -446,6 +452,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			// 分派和协作阶段一律只读，持久子线程以独立只读会话运行并保留原生线程供后续直接追问。
 			turn := q
 			turn.ID = targetID
+			turn.timing = &timing
 			prompt = turn.prepareReply(stage, prompt)
 			turn.verifyTests = !childMode && name == q.Lead && (stage == "回答" || stage == "汇总")
 			decisions := job.decisions
