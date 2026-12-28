@@ -1764,10 +1764,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (pref === 'standard') return false
     return configuredCliFast(name)
   }
-  // 切换当前会话 Fast / 标准模式，并同步保存为默认偏好，后续轮次与新会话自动沿用。
+  // 切换当前会话 Fast / 标准模式，并同步保存为默认偏好，后续轮次与排队消息自动沿用。
   function toggleFast() {
     const s = active.value
-    if (!s || !fastTier.value || busy(s)) return
+    if (!s || !fastTier.value) return
     const next = !effectiveFast.value
     if (next && !draft.value.model) {
       const resolved = effectiveModel('Codex')
@@ -2612,7 +2612,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   // 仅回填本轮普通提问，不串用之前的附件、计划或加速设置。
   function retryPrompt(s: Session) {
-    if (s.ID !== current.value || busy(s) || draft.value.text || !['失败', '超时', '已停止'].includes(s.Status)) return
+    if (s.ID !== current.value || busy(s) || draft.value.text || draft.value.image || draft.value.loading) return
     const msg = s.Messages?.slice().reverse().find(m => m.User)
     if (!msg || msg.Maintenance || draft.value.files.length) return
     reuseMessage(msg.Body)
@@ -4016,6 +4016,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       else cursor.value = (cursor.value + (e.key === 'ArrowUp' ? -1 : 1) + menu.length) % menu.length
       return
     }
+    if (e.key === 'ArrowUp' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && active.value && !draft.value.text) {
+      retryPrompt(active.value)
+      if (draft.value.text) e.preventDefault()
+      return
+    }
     if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && ['Tab', 'ArrowRight', 'Escape'].includes(e.key) && promptSuggestion.value) {
       e.preventDefault()
       e.stopPropagation?.()
@@ -4949,6 +4954,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (code && run.dataset.shell) return services.runChatCommand(code, run.dataset.shell)
       return
     }
+    const imagePath = target?.closest?.<HTMLElement>('[data-image-link]')?.dataset.imageLink
     const preview = target?.closest?.('.chatPreview')?.querySelector('img')
     if (preview || imagePath) {
       const row = (preview || target)?.closest('.msgItem')
@@ -4957,7 +4963,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (index < 0) notice.value = '图片暂时无法预览'
       else openPreview(images.map(img => img.src), index)
       return
-    const imagePath = target?.closest?.<HTMLElement>('[data-image-link]')?.dataset.imageLink
     }
     const file = services.chatFileActions(e,active.value)
     if (file) return file.open()

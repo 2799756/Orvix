@@ -142,7 +142,7 @@
                               title="收藏模型（Agent 管理中收藏的全部模型）"
                               @click="openPickerFavorites()">
                         <svg class="pickerFavIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z"/></svg>
-                        <span v-if="pickerFavoritesOnly" class="pickerTabLabel">收藏</span>
+                        <span class="pickerTabLabel">收藏</span>
                       </button>
                       <span v-if="accountSwitchGroups.length" class="pickerTabSep" aria-hidden="true"></span>
                       <template v-if="accountSwitchGroups.length">
@@ -157,9 +157,9 @@
                                   @dblclick="item.action!=='hub' && (agentPopover=false, editor?.focus())">
                             <span v-if="item.provider==='API'" class="agentIcon pickerTabIcon apiIcon" data-agent="API"><!-- include:api_icon.html --></span>
                             <span v-else class="agentIcon pickerTabIcon" :data-agent="item.provider" v-html="agentIconSvg(item.provider)"></span>
-                            <span v-if="!pickerFavoritesOnly && item.current && item.accent" class="pickerTabDot" :style="{ background: item.accent }" aria-hidden="true"></span>
-                            <span v-if="!pickerFavoritesOnly && item.current" class="pickerTabLabel">{{ item.name }}</span>
-                            <span v-if="(pickerFavoritesOnly || !item.current) && item.badge" class="accountTileBadge" aria-hidden="true">{{ item.badge }}</span>
+                            <span v-if="!pickerFavoritesOnly && item.current && item.accent && !item.badge" class="pickerTabDot" :style="{ background: item.accent }" aria-hidden="true"></span>
+                            <span v-if="!pickerFavoritesOnly && item.current && !item.badge" class="pickerTabLabel">{{ item.name }}</span>
+                            <span v-if="item.badge" class="accountTileBadge" aria-hidden="true">{{ item.badge }}</span>
                             <span v-else-if="(pickerFavoritesOnly || !item.current) && item.accent" class="accountTileDot" aria-hidden="true"></span>
                             <span v-if="item.statusTone==='warn' || item.statusTone==='err' || item.statusTone==='busy'"
                                   class="accountTileStatus" :class="item.statusTone" aria-hidden="true"></span>
@@ -217,7 +217,10 @@
                            :class="{ empty: !pickerEffortLevels.length, dense: pickerEffortLevels.length >= 6, dragging: effortDragging }"
                            :data-tier="pickerEffortTier"
                            role="radiogroup" aria-label="推理强度">
-                        <span class="pickerDeckLabel">推理强度</span>
+                        <div class="pickerEffortHead">
+                          <span class="pickerDeckLabel">推理强度</span>
+                          <span v-if="pickerEffortLevels.length >= 6" class="pickerEffortHint">{{ formatEffortLabel(pickerEffortLevels[pickerEffortIndex], true) }}</span>
+                        </div>
                         <div v-if="pickerEffortLevels.length" ref="effortTrackEl" class="effortSegmented"
                              :style="{ '--effort-count': pickerEffortLevels.length, '--effort-idx': pickerEffortIndex }"
                              @pointerdown="onEffortPointerDown($event)"
@@ -237,15 +240,30 @@
                         </div>
                         <div v-else class="effortEmptyBar" title="当前模型使用固定推理强度">当前模型固定推理强度</div>
                       </div>
-                      <button v-if="canPickPermission" type="button" class="permissionTrigger"
-                              aria-haspopup="true" :title="selectedPermission.hint" @click.stop="togglePermissionPopover()">
-                        <span class="pickerDeckLabel">访问权限</span>
-                        <span class="permissionPill" :class="{ full: selectedPermission.id==='full' }">
-                          <svg class="permissionShield" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 13 3.8v3.9c0 3.1-2.1 5.4-5 6.5-2.9-1.1-5-3.4-5-6.5V3.8L8 1.8Z"/></svg>
-                          <span>{{ selectedPermission.label }}</span>
-                        </span>
-                        <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 3 3 3-3 3"/></svg>
-                      </button>
+                      <div v-if="fastTier || canPickPermission" class="pickerDeckRows">
+                        <button v-if="fastTier" type="button" class="speedPick"
+                                :aria-pressed="effectiveFast" aria-label="快速模式"
+                                :title="effectiveFast ? '切换到标准模式（记住此模型的选择）' : '切换到快速模式（记住此模型的选择）'" @click="toggleFast()">
+                          <span class="pickerDeckLabel">响应速度</span>
+                          <span class="speedSegmented" :class="{ fast: effectiveFast }">
+                            <span class="speedSegmentThumb" aria-hidden="true"></span>
+                            <span class="speedSegmentOpt" :class="{ active: !effectiveFast }">标准</span>
+                            <span class="speedSegmentOpt fast" :class="{ active: effectiveFast }">
+                              <svg class="speedBolt" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.4 1.5 2.8 9h4.7l-.9 5.5L13.2 7H8.5Z"/></svg>
+                              <span>快速</span>
+                            </span>
+                          </span>
+                        </button>
+                        <button v-if="canPickPermission" type="button" class="permissionTrigger"
+                                aria-haspopup="true" :title="selectedPermission.hint" @click.stop="togglePermissionPopover()">
+                          <span class="pickerDeckLabel">访问权限</span>
+                          <span class="permissionPill" :class="{ full: selectedPermission.id==='full' }">
+                            <svg class="permissionShield" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 13 3.8v3.9c0 3.1-2.1 5.4-5 6.5-2.9-1.1-5-3.4-5-6.5V3.8L8 1.8Z"/></svg>
+                            <span>{{ selectedPermission.label }}</span>
+                          </span>
+                          <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 3 3 3-3 3"/></svg>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -326,7 +344,6 @@
                     >
                       <span v-if="currentAccount.provider==='API'" class="agentIcon sm apiIcon" data-agent="API"><!-- include:api_icon.html --></span>
                       <span v-else class="agentIcon sm" :data-agent="currentAccount.provider" v-html="agentIconSvg(currentAccount.provider)"></span>
-                      <span v-if="currentAccount.color" class="accountSwitchDot" :style="{ background: currentAccount.color }" aria-hidden="true"></span>
                       <span v-if="activeLead==='API' || currentAccount.busy" class="accountSwitchLabel">{{ currentAccount.name }}</span>
                       <template v-if="activeLead==='API'">
                         <template v-if="currentAccount.modelHint">
@@ -337,17 +354,9 @@
                       <template v-else>
                         <span v-if="currentAccount.busy" class="modelTriggerSep" aria-hidden="true">·</span>
                         <span class="modelTriggerName">{{ effectiveModel(activeLead) ? formatModelName(effectiveModel(activeLead), activeLead) : '默认模型' }}</span>
+                        <svg v-if="effectiveFast" class="modelFastIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.4 1.5 2.8 9h4.7l-.9 5.5L13.2 7H8.5Z"/></svg>
                         <span v-if="effectiveEffort(activeLead)" class="effortBadge">{{ formatEffortShort(effectiveEffort(activeLead)) }}</span>
                       </template>
-                    </button>
-                    <button v-if="fastTier" type="button" class="chipBtn speedPick"
-                            :disabled="busy(active)" :aria-pressed="effectiveFast" aria-label="Fast 快速模式"
-                            :title="effectiveFast ? '切换到标准模式（记住此模型的选择）' : '切换到 Fast 模式（记住此模型的选择）'" @click="toggleFast()">
-                      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path v-if="effectiveFast" d="M9.4 1.5 2.8 9h4.7l-.9 5.5L13.2 7H8.5Z"/>
-                        <path v-else d="M2.5 12.5a6.3 6.3 0 1 1 11 0h-11ZM8 10l3-4"/>
-                      </svg>
-                      <span>{{ effectiveFast ? 'Fast' : '标准' }}</span>
                     </button>
                     <button v-if="draft.plan" type="button" class="chipBtn on" :disabled="busy(active)" title="退出本轮只读计划" @click="draft.plan=false">
                       <span>只读计划</span>
@@ -358,7 +367,6 @@
                   </div>
                   <div class="composerRight">
                     <button v-if="desk.entries.length" type="button" class="iconBtn xs" title="暂存草稿 / 恢复（Ctrl+S）" aria-label="暂存草稿" :disabled="draft.loading || desk.saving" @click="desk.stash()" @contextmenu.stop.prevent="desk.stash('list')"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 3h9l3 3v8H2zM5 3v4h5V3M5 14v-4h6v4"/></svg></button>
-                    <button v-if="!draft.text && ['失败', '超时', '已停止'].includes(active.Status) && active.Messages?.filter(m=>m.User).slice(-1).some(m=>!m.Maintenance)" :disabled="busy(active)||!!draft.image||draft.loading||!!draft.files.length" class="subtleBtn xs" @click="retryPrompt(active)">回填问题</button>
                     <div v-if="activeLead!=='API'" class="popAnchor attachmentMenu" @click.stop>
                       <input hidden type="file" multiple ref="attachment" @change="readSelection($event)">
                       <input hidden type="file" webkitdirectory multiple ref="folderInput" @change="readSelection($event)">

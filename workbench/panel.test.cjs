@@ -2577,16 +2577,16 @@ test('按消息识别协作者，排除自己、重复点名、代码、路径�
   assert.equal(vm.team.join('/'),'Codex')
 })
 
-test('输入区仅保留统一附件入口，Fast 可直接切换',async()=>{
+test('输入区仅保留统一附件入口，模型菜单内可切换速度',async()=>{
   const {vm}=panel()
   vm.models=[{Model:'demo',InputModalities:['image'],ServiceTiers:[{ID:'priority'}]}]
   vm.draft.model='demo'
   const html=await renderPanel(vm)
   assert.match(html,/aria-label="添加附件"/)
   assert.doesNotMatch(html,/附件与快捷提示|退出全屏|输入常用提示词/)
-  assert.match(html,/切换到 Fast 模式/)
+  assert.doesNotMatch(html,/speedPick|回填问题/)
   vm.toggleAgentPopover()
-  assert.equal((await renderPanel(vm)).match(/切换到 Fast 模式/g)?.length,1)
+  assert.equal((await renderPanel(vm)).match(/切换到快速模式/g)?.length,1)
   vm.toggleAgentPopover()
   vm.pickFiles()
   const picker=await renderPanel(vm)
@@ -2828,25 +2828,40 @@ test('模型菜单仅展示当前主 Agent 模型，左栏顶部独立收藏汇�
   assert.ok(actions.length>=0)
 })
 
-test('模型选中后可继续选强度，Fast 在模型按钮旁显示当前模式',async()=>{
+test('模型选中后可继续选强度，菜单内显示当前速度与多档强度说明',async()=>{
   const {vm,window}=panel()
   window.receiveWorkspace({State:{Projects:[{ID:'p',Name:'项目'}]},Chats:[{...vm.active}],
-    Models:[{Model:'m',ServiceTiers:[{ID:'priority'}],SupportedReasoningEfforts:[{ReasoningEffort:'low'}]}]})
+    Models:[{Model:'m',ServiceTiers:[{ID:'priority'}],SupportedReasoningEfforts:[
+      {ReasoningEffort:'low'},{ReasoningEffort:'medium'},{ReasoningEffort:'high'},
+      {ReasoningEffort:'xhigh'},{ReasoningEffort:'max'},{ReasoningEffort:'ultra'},{ReasoningEffort:'persistent'},
+    ]}]})
   vm.toggleAgentPopover()
   vm.pickModel('Codex','m')
   vm.pickModel('Codex','m')
   assert.equal(vm.agentPopover,true)
-  assert.match(await renderPanel(vm),/modelTrigger[^>]*>[\s\S]*?<\/button>\s*<button[^>]*aria-pressed="false"[^>]*切换到 Fast 模式[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>[^]*?<\/svg>\s*<span>标准<\/span>/)
+  const openStd=await renderPanel(vm)
+  assert.match(openStd,/class="pickerEffort dense"[^]*?class="pickerEffortHint">Medium · 均衡<\/span>/)
+  assert.match(openStd,/pickerDeck"[^]*?speedPick"[^>]*aria-pressed="false"[^]*?响应速度[^]*?标准<\/span>/)
+  assert.doesNotMatch(openStd,/class="modelFastIcon"/)
+  vm.setEffort('persistent')
+  assert.match(await renderPanel(vm),/class="pickerEffortHint">Persistent · 持续深度<\/span>/)
   vm.pickEffort('low')
   assert.equal(vm.draft.effort,'low')
   assert.equal(vm.agentPopover,false)
   vm.draft.fast=true
-  assert.match(await renderPanel(vm),/class="chipBtn speedPick"[^>]*aria-pressed="true"[^>]*切换到标准模式[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>[^]*?<\/svg>\s*<span>Fast<\/span>/)
-  // 在对话栏点击切换 Fast/标准 自动持久化为默认速度模式，新建会话与跨轮发送持续保留。
+  const closedFast=await renderPanel(vm)
+  assert.doesNotMatch(closedFast,/speedPick/)
+  assert.match(closedFast,/class="modelFastIcon"[^]*?class="effortBadge">Low<\/span>/)
+  vm.toggleAgentPopover()
+  assert.match(await renderPanel(vm),/pickerDeck"[^]*?class="speedPick"[^>]*aria-pressed="true"[^]*?响应速度[^]*?快速<\/span>/)
+  vm.toggleAgentPopover()
   vm.draft.fast=undefined
+  // 运行中仍可切换后续轮次响应速度，不置灰阻断。
+  vm.active.Status='运行中'
   vm.toggleFast()
   assert.equal(vm.effectiveFast,true)
   assert.equal(vm.globalSettings.agent.modelFast.m,true)
+  vm.active.Status='就绪'
   vm.create('p')
   assert.equal(vm.effectiveFast,true)
   vm.toggleFast()
@@ -5145,7 +5160,17 @@ test('失败回填不取压缩之前的问题或混入现有附件',()=>{
  assert.equal(vm.draft.text,'')
  vm.draft.files=[]
  vm.draft.fast=vm.draft.plan=true
- vm.retryPrompt(vm.active)
+ const up=opts=>vm.keydown({key:'ArrowUp',preventDefault(){},...opts})
+ up({isComposing:true})
+ assert.equal(vm.draft.text,'')
+ up()
+ assert.equal(vm.draft.text,'问题')
+ vm.draft.text='草稿'
+ up()
+ assert.equal(vm.draft.text,'草稿')
+ vm.draft.text=''
+ push([{...s,Status:'已完成',Messages:s.Messages.slice(0,1)}])
+ up()
  assert.equal(vm.draft.text,'问题')
  assert.equal(vm.draft.fast||vm.draft.plan,false)
 })
@@ -5316,6 +5341,7 @@ test('连续读取搜索合并，修改、命令、异常和授权独立显示',
  const s={...vm.active,ID:22,Status:'进行中',Activities:events}
  push([s]);vm.select(s)
  const html=await renderPanel(vm)
+ assert.match(html,/<summary[^>]*>\s*<svg class="workIcon"[^>]*><path[^>]*><\/path><\/svg>\s*操作4<\/summary>/)
  assert.match(html,/已搜索 1 次，已读取 2 次.*workTree.*搜索详情.*操作3.*操作4.*操作5.*失败.*操作6.*待确认/s)
  assert.equal((html.match(/class="workHeading[^"]*"[^>]*>\s*<svg class="workIcon"/g)||[]).length,5)
  assert.equal((html.match(/class="workStep">(?:<!--\[-->|<details><summary[^>]*>)?\s*<svg class="workIcon"/g)||[]).length,5)
@@ -5341,7 +5367,6 @@ test('对话锚点按提问定位，筛选后保留消息索引，回看时暂�
  await Promise.resolve()
  vm.jumpTurn(2)
  assert.equal(vm.history.scrollTop,318)
- assert.match(html,/<summary[^>]*>\s*<svg class="workIcon"[^>]*><path[^>]*><\/path><\/svg>\s*操作4<\/summary>/)
  assert.equal(vm.currentTurn,2)
  assert.equal(vm.scrollLocked,true)
  vm.history.scrollTop=800;vm.trackScroll()
@@ -6349,12 +6374,12 @@ test('输入框 Codex 模型按钮显示模型名或默认模型，回复标题�
   vm.draft.model='gpt-5'
   vm.active.Messages=[{Body:'完成',Label:'Codex · 回答'}]
   for (const [Label,expected] of [['','Codex'],[' 工作号 ','工作号'],['   ','Codex']]) {
-    vm.instances.configs=[{Name:'Codex3',Label}]
+    vm.instances.configs=[{Name:'Codex3',Label,Color:'#4267db'}]
     const html=await renderPanel(vm)
     assert.equal(html.match(/class="agentName">([^<]+)/)[1],expected)
     const button=html.match(/class="chipBtn modelTrigger[^]*?<\/button>/)[0]
     assert.equal(button.match(/title="([^"]+)"/)[1],(Label.trim()||'Codex3')+' · 访问权限：审核')
-    assert.doesNotMatch(button,/accountSwitchLabel|modelTriggerSep/)
+    assert.doesNotMatch(button,/accountSwitchDot|accountSwitchLabel|modelTriggerSep/)
     assert.equal(button.match(/class="modelTriggerName">([^<]+)/)[1],'GPT-5')
     assert.doesNotMatch(button,/permissionBadge|miniNum/)
   }
@@ -8454,6 +8479,11 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
   const accA = { ID: curId, Label: '主力 Google', Model: '', Effort: '', SignedIn: true }
   window.receiveWorkspace({ ...basePacket, AgyAccounts: [accA, accB, accNoSnap] })
   await vue.nextTick()
+  await vm.selectRailItem(agyGroup().items.find(i => i.id === accBId))
+  window.receiveWorkspace({ ...basePacket, AgyCurrent: '', AgyAccounts: [accA, accB, accNoSnap] })
+  window.receiveWorkspace({ ...basePacket, AgyAccounts: [accA, accB, accNoSnap] })
+  await vue.nextTick()
+  assert.equal(vm.hubView.id, accBId)
   // 3. 选择添加菜单中的 Antigravity发起 addAgyAccount，进行中禁用添加并展示登录提示，成功后自动选中新账号，失败展示提示。
   await vm.onRailAddClick({value:'Antigravity'})
   const addCmd = actions.at(-1)
@@ -8479,11 +8509,6 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
   assert.equal(vm.current, origSessionId)
   assert.equal(actions.some(a => a.Action === 'switchAgyAccount'), false)
   const inactiveHtml = await renderPanel(vm)
-  await vm.selectRailItem(agyGroup().items.find(i => i.id === accBId))
-  window.receiveWorkspace({ ...basePacket, AgyCurrent: '', AgyAccounts: [accA, accB, accNoSnap] })
-  window.receiveWorkspace({ ...basePacket, AgyAccounts: [accA, accB, accNoSnap] })
-  await vue.nextTick()
-  assert.equal(vm.hubView.id, accBId)
   assert.match(inactiveHtml, /设为默认[\s\S]*agyInactiveCard[\s\S]*已登录[\s\S]*在模型选择器显示/)
   assert.doesNotMatch(inactiveHtml, /modelCatalogCard|accountQuotaRow/)
   // 全局用量按钮仍展示最低余量，只检查非活跃账号详情卡内的百分比。
@@ -8504,6 +8529,13 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
   assert.equal(vm.agySwitchDisabled(accNoSnap), true)
   const noSnapHtml = await renderPanel(vm)
   assert.match(noSnapHtml, /agyNoSnapshotBanner[\s\S]*请重新登录此账号[\s\S]*重新登录/)
+
+  assert.match(noSnapHtml, /刷新此账号的登录状态/)
+  const beforeRefresh = actions.length
+  await Promise.all([vm.refreshAgy(), vm.refreshAgy()])
+  assert.equal(actions.length, beforeRefresh + 1)
+  assert.equal(actions.at(-1).Action, 'refreshAgyAccount')
+  assert.equal(actions.at(-1).AgyAccount.ID, accNoSnapId)
 
   // 6. 在非活跃有快照账号页点击「切换为此账号」发起 switchAgyAccount，成功后右侧切至活跃视图且保留当前对话。
   await vm.selectRailItem(agyGroup().items.find(i => i.id === accBId))
@@ -8530,13 +8562,6 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
   window.receiveWorkspace({
     ...basePacket, AgyCurrent: '', AgyNeedsLogin: true,
     AgyAccounts: [accA, accBRenamed, accNoSnap],
-  assert.match(noSnapHtml, /刷新此账号的登录状态/)
-  const beforeRefresh = actions.length
-  await Promise.all([vm.refreshAgy(), vm.refreshAgy()])
-  assert.equal(actions.length, beforeRefresh + 1)
-  assert.equal(actions.at(-1).Action, 'refreshAgyAccount')
-  assert.equal(actions.at(-1).AgyAccount.ID, accNoSnapId)
-
   })
   await vm.chooseProvider('Antigravity')
   assert.deepEqual(Array.from(vm.agyRecoverableAccounts, a => a.ID), [curId, accBId])
@@ -9814,31 +9839,6 @@ test('内联子线程卡片、右侧分栏抽屉直接续聊与审批、Esc 关�
   assert.equal(vm.activeSubtask, undefined)
 })
 
-test('右侧内置浏览器收起后忽略迟到的新标签响应，仍允许 Agent 再次打开', async () => {
-  let finish
-  const pending = new Promise(resolve => { finish = resolve })
-  const sandbox = {module:{exports:{}}, require:()=>vue, window:{addEventListener(){}}}
-  moduleScript('./browser.ts').runInNewContext(sandbox)
-  const browser = sandbox.module.exports.createBrowser(
-    {isBrowser:true, current:vue.ref(1), projects:vue.ref([]), project:vue.ref()},
-    {apiRequest:(_, __, {op}) => op === 'newTab' ? pending : {open:false, tabs:[]}},
-    {framed:vue.ref(false), obscured:vue.ref(false)},
-  )
-  const opening = browser.browserNewTab()
-  const closing = browser.closeBrowser()
-  const live = {open:true, tabs:[{id:'1', url:'http://localhost:5173'}], activeTabId:'1'}
-  browser.receiveBrowserState(live)
-  assert.equal(browser.browserOpen.value, false)
-  await closing
-  finish(live)
-  await opening
-  assert.equal(browser.browserOpen.value, false)
-  browser.receiveBrowserState(live)
-  assert.equal(browser.browserOpen.value, true)
-
-})
-
-test('右侧内置浏览器面板支持顶栏切换、Agent 状态自动展开、元素拾取入稿与报错一键发给 Agent', async () => {
 test('右侧内置浏览器按对话恢复，忽略后台状态、拾取和迟到响应', async () => {
   const sandbox = {module:{exports:{}}, require:()=>vue, window:{addEventListener(){}}}
   moduleScript('./browser.ts').runInNewContext(sandbox)
@@ -9872,6 +9872,39 @@ test('右侧内置浏览器按对话恢复，忽略后台状态、拾取和迟�
   assert.equal(browser.browserState.value.activeTabId,'a')
 })
 
+test('右侧内置浏览器收起后忽略迟到的新标签响应，仍允许 Agent 再次打开', async () => {
+  let finish
+  const pending = new Promise(resolve => { finish = resolve })
+  const sandbox = {module:{exports:{}}, require:()=>vue, window:{addEventListener(){}}}
+  moduleScript('./browser.ts').runInNewContext(sandbox)
+  const browser = sandbox.module.exports.createBrowser(
+    {isBrowser:true, current:vue.ref(1), projects:vue.ref([]), project:vue.ref()},
+    {apiRequest:(_, __, {op}) => op === 'newTab' ? pending : {open:false, tabs:[]}},
+    {framed:vue.ref(false), obscured:vue.ref(false)},
+  )
+  const opening = browser.browserNewTab()
+  const closing = browser.closeBrowser()
+  const live = {open:true, tabs:[{id:'1', url:'http://localhost:5173'}], activeTabId:'1'}
+  browser.receiveBrowserState(live)
+  assert.equal(browser.browserOpen.value, false)
+  await closing
+  finish(live)
+  await opening
+  assert.equal(browser.browserOpen.value, false)
+  browser.receiveBrowserState(live)
+  assert.equal(browser.browserOpen.value, true)
+  browser.receiveBrowserState({...live, tabs: [...live.tabs, {id:'2'}]})
+  browser.receiveBrowserState(live)
+  assert.equal(browser.browserOpen.value, true)
+  browser.receiveBrowserState({open:false, tabs:[]})
+  assert.equal(browser.browserOpen.value, false)
+  browser.receiveBrowserState(live)
+  assert.equal(browser.browserOpen.value, true)
+  await browser.browserCloseTab('1')
+  assert.equal(browser.browserOpen.value, false)
+})
+
+test('右侧内置浏览器面板支持顶栏切换、Agent 状态自动展开、元素拾取入稿与报错一键发给 Agent', async () => {
   const { vm, window } = panel()
   window.receiveWorkspace({
     State: { Projects: [{ ID: 'p1', Name: 'Demo', Dir: 'D:/demo' }] },
@@ -9894,15 +9927,7 @@ test('右侧内置浏览器按对话恢复，忽略后台状态、拾取和迟�
   assert.equal(vm.browserOpen, true)
   const emptyHtml = await renderPanel(vm)
   assert.match(emptyHtml, /class="browserPane"[\s\S]*内置调试浏览器[\s\S]*web :5173/)
-  browser.receiveBrowserState({...live, tabs: [...live.tabs, {id:'2'}]})
-  browser.receiveBrowserState(live)
-  assert.equal(browser.browserOpen.value, true)
-  browser.receiveBrowserState({open:false, tabs:[]})
-  assert.equal(browser.browserOpen.value, false)
-  browser.receiveBrowserState(live)
-  assert.equal(browser.browserOpen.value, true)
-  await browser.browserCloseTab('1')
-  assert.equal(browser.browserOpen.value, false)
+
   // 2. Agent 通过 MCP 打开网页并设置 Thinking 状态时自动更新标签与徽标。
   await vm.closeBrowser()
   assert.equal(vm.browserOpen, false)
@@ -9921,6 +9946,7 @@ test('右侧内置浏览器按对话恢复，忽略后台状态、拾取和迟�
   assert.equal(vm.browserErrorTotal, 3)
   assert.equal(vm.browserUrlInput, 'http://localhost:5173/')
   const liveHtml = await renderPanel(vm)
+  assert.doesNotMatch(liveHtml, /browserFallbackFloat|browserFallbackPill/)
   assert.match(liveHtml, /class="browserTab active"[\s\S]*Demo App[\s\S]*Thinking\.\.\.[\s\S]*browserErrCount">3</)
 
   // 3. 点选元素回传后直接插入当前草稿输入框；控制台错误可一键填入输入框。
@@ -9946,7 +9972,6 @@ test('右侧内置浏览器按对话恢复，忽略后台状态、拾取和迟�
 test('Codex 账号认证失效（401/令牌撤销）时隐藏过期额度条，避免同时显示连接异常与旧剩余额度', async () => {
   const { vm, window } = panel()
   const reset = Date.now() + 3 * 3600 * 1000
-  assert.doesNotMatch(liveHtml, /browserFallbackFloat|browserFallbackPill/)
   window.receiveWorkspace({
     State: { Projects: [{ ID: 'p1', Name: 'Demo', Dir: 'D:/demo' }] },
     Chats: [],
@@ -10039,6 +10064,26 @@ test('对话内账号认证失效时展示清晰重登或改配置提示，不�
   const apiHtml = await renderPanel(vm)
   assert.match(apiHtml, /中转站 认证失败或密钥无效，请更新配置[\s\S]*重试检测[\s\S]*修改配置/)
 
+  window.receiveWorkspace({
+    ...basePacket, Chats: [{ ...failedChat, Profile: 'CodexAPI' }],
+    Health: { CodexAPI: { Login: '未读取到 API 密钥，请更新配置', AuthMode: 'apikey', Managed: true } },
+  })
+  await vue.nextTick()
+  assert.equal(vm.accountIssue?.manageId, 'CodexAPI')
+  assert.equal(vm.accountIssue?.login, undefined)
+  const missingEnv = '缺少环境变量 CPA_API_KEY，请检查导入目录中的接口地址。'
+  window.receiveWorkspace({ ...basePacket, Health: { Codex3: { Login: missingEnv, AuthMode: 'custom' } } })
+  await vue.nextTick()
+  assert.equal(vm.accountIssue?.message, missingEnv)
+  assert.equal(vm.accountIssue?.relogin, undefined)
+  assert.equal(vm.accountIssue?.probeId, 'Codex3')
+  assert.match(await renderPanel(vm), /缺少环境变量 CPA_API_KEY[\s\S]*重试检测/)
+  const fallback = '调用未完成。请查看上方报错信息，或检查当前账号连接后重试。'
+  window.receiveWorkspace({ ...basePacket, Chats: [{ ...failedChat, Diagnosis: fallback, Messages: [{ User: false, Body: fallback }] }], Health: {} })
+  await vue.nextTick()
+  assert.match(vm.diagnosisNotice.message, /未保留错误详情/)
+  assert.equal(vm.diagnosisNotice.action, undefined)
+
   // 3. 历史旧失败会话尚无健康状态时，自动将「请检查 CLI 登录状态」升级为清晰认证提示与「重新登录」按钮，不显示「切换到本地历史」。
   window.receiveWorkspace({
     ...basePacket,
@@ -10064,26 +10109,6 @@ test('对话内账号认证失效时展示清晰重登或改配置提示，不�
       Codex3: { Login: '连接超时，请检查网络/代理或重新登录', AuthMode: 'chatgpt' },
     },
   })
-  window.receiveWorkspace({
-    ...basePacket, Chats: [{ ...failedChat, Profile: 'CodexAPI' }],
-    Health: { CodexAPI: { Login: '未读取到 API 密钥，请更新配置', AuthMode: 'apikey', Managed: true } },
-  })
-  await vue.nextTick()
-  assert.equal(vm.accountIssue?.manageId, 'CodexAPI')
-  assert.equal(vm.accountIssue?.login, undefined)
-  const missingEnv = '缺少环境变量 CPA_API_KEY，请检查导入目录中的接口地址。'
-  window.receiveWorkspace({ ...basePacket, Health: { Codex3: { Login: missingEnv, AuthMode: 'custom' } } })
-  await vue.nextTick()
-  assert.equal(vm.accountIssue?.message, missingEnv)
-  assert.equal(vm.accountIssue?.relogin, undefined)
-  assert.equal(vm.accountIssue?.probeId, 'Codex3')
-  assert.match(await renderPanel(vm), /缺少环境变量 CPA_API_KEY[\s\S]*重试检测/)
-  const fallback = '调用未完成。请查看上方报错信息，或检查当前账号连接后重试。'
-  window.receiveWorkspace({ ...basePacket, Chats: [{ ...failedChat, Diagnosis: fallback, Messages: [{ User: false, Body: fallback }] }], Health: {} })
-  await vue.nextTick()
-  assert.match(vm.diagnosisNotice.message, /未保留错误详情/)
-  assert.equal(vm.diagnosisNotice.action, undefined)
-
   await vue.nextTick()
   assert.equal(vm.instances.isAuthInvalidHealth(vm.instances.health.Codex3), false)
   assert.equal(vm.accountIssue, undefined)
