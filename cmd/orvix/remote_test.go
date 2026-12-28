@@ -487,6 +487,9 @@ func TestRemoteCommandsLifecycleIdempotencyAndStop(t *testing.T) {
 	var mu sync.Mutex
 	runner := &stubTurnRunner{
 		fn: func(ctx context.Context, req codexTurnRequest) (codexTurnResult, error) {
+			if _, ok := ctx.Deadline(); ok {
+				t.Error("默认执行不应设置单轮截止时间")
+			}
 			mu.Lock()
 			turnCount++
 			n := turnCount
@@ -515,6 +518,7 @@ func TestRemoteCommandsLifecycleIdempotencyAndStop(t *testing.T) {
 	}
 
 	env := newRemoteTestEnv(t, true, runner)
+	env.engine.cfg.TurnTimeout = defaultTurnTimeout
 	cA, csrfA, _ := env.pairAndApprove(t, true)
 	cB, _, _ := env.pairAndApprove(t, true)
 
@@ -683,13 +687,22 @@ func TestRemoteSSELiveStreamingAndRevocation(t *testing.T) {
 	defer res.Body.Close()
 
 	reader := bufio.NewReader(res.Body)
+	heartbeats := 0
 	readEvent := func() ([]remoteSession, error) {
+		heartbeat := false
 		for {
 			line, err := reader.ReadString('\n')
 			if err != nil {
 				return nil, err
 			}
+			if strings.HasPrefix(line, "event: ") {
+				heartbeat = strings.TrimSpace(line) == "event: heartbeat"
+			}
 			if strings.HasPrefix(line, "data: ") {
+				if heartbeat {
+					heartbeats++
+					continue
+				}
 				var sessions []remoteSession
 				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &sessions); err != nil {
 					return nil, err
@@ -719,6 +732,26 @@ func TestRemoteSSELiveStreamingAndRevocation(t *testing.T) {
 	}
 	if len(updated) != 1 || updated[0].Status != "已完成" || len(updated[0].Messages) != 2 || updated[0].Messages[1].Text != "最终结果" {
 		t.Fatalf("expected updated completed snapshot, got %+v", updated)
+	}
+
+	// 模拟最后一个变更通知丢失，浏览器仍应收到心跳和修正后的快照。
+	env.engine.mu.Lock()
+	env.engine.store.sessions["1"].Summary = "已同步"
+	env.engine.mu.Unlock()
+	recovered, err := readEvent()
+	if err != nil || len(recovered) != 1 || recovered[0].Summary != "已同步" {
+		t.Fatalf("missing heartbeat refresh: %v %v", recovered, err)
+	}
+	if heartbeats == 0 {
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.TrimSpace(line) == "event: heartbeat" {
+				break
+			}
+		}
 	}
 
 	// Non-selected view omits messages.
@@ -808,5 +841,77 @@ func TestHistorySessionBinding(t *testing.T) {
 	}
 	if res := env.call("POST", "/remote/v1/commands", `{"requestId":"req-other","action":"send","id":"1","version":"5","text":"test"}`, cookie, csrf); res.Code != 404 {
 		t.Fatal("跨目录继续任务", res.Code)
+	}
+}
+
+func TestConfiguredTurnTimeout(t *testing.T) {
+	env := newRemoteTestEnv(t, true, &stubTurnRunner{fn: func(ctx context.Context, _ codexTurnRequest) (codexTurnResult, error) {
+		select {
+		case <-ctx.Done():
+			return codexTurnResult{}, ctx.Err()
+		case <-time.After(time.Second):
+			return codexTurnResult{}, errors.New("未按配置超时")
+		}
+	}})
+	env.engine.cfg.TurnTimeout = 10 * time.Millisecond
+	cookie, csrf, _ := env.pairAndApprove(t, true)
+	w := env.call(http.MethodPost, "/remote/v1/commands", `{"requestId":"req-timeout","action":"new","text":"test"}`, cookie, csrf)
+	if w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	env.engine.mu.Lock()
+	run := env.engine.runs["1"]
+	env.engine.mu.Unlock()
+	if run != nil {
+		<-run.done
+	}
+	if status := env.store.sessions["1"].Status; status != "超时" {
+		t.Fatalf("status = %q, want 超时", status)
+	}
+}
+
+func TestMobileTurnTimeout(t *testing.T) {
+	const timeout = "已达单轮超时上限"
+	interrupted := errors.New("interrupted")
+	for _, tc := range []struct {
+		name                   string
+		expired, stopping      bool
+		err                    error
+		status, summary, opErr string
+	}{
+		{"interrupted at deadline", true, false, interrupted, "超时", timeout, timeout},
+		{"canceled at deadline", true, false, context.Canceled, "超时", timeout, timeout},
+		{"manual stop", false, true, interrupted, "已停止", "已停止", ""},
+		{"model interrupted", false, false, interrupted, "失败", "interrupted", "interrupted"},
+		{"runner deadline", false, false, context.DeadlineExceeded, "超时", "超时", "执行超时"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newRemoteTestEnv(t, false, &stubTurnRunner{fn: func(ctx context.Context, req codexTurnRequest) (codexTurnResult, error) {
+				req.OnDelta("部分回答")
+				return codexTurnResult{}, tc.err
+			}})
+			duration := time.Minute
+			if tc.expired {
+				duration = 0
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), duration)
+			defer cancel()
+			if tc.stopping {
+				cancel()
+			}
+			rec := &sessionRecord{ID: "1", ProjectDir: env.project.Dir}
+			op := &operationRecord{}
+			run := &activeRun{sessionID: rec.ID, opKey: "op", cancel: cancel, done: make(chan struct{}), stopping: tc.stopping}
+			env.store.sessions[rec.ID] = rec
+			env.store.ops[run.opKey] = op
+			env.engine.runs[rec.ID] = run
+			env.engine.runTurn(ctx, run, "test", "")
+			if rec.Status != tc.status || rec.Summary != tc.summary || op.Error != tc.opErr {
+				t.Errorf("status=%q summary=%q op.Error=%q", rec.Status, rec.Summary, op.Error)
+			}
+			if len(rec.Messages) != 1 || rec.Messages[0].Text != "部分回答" {
+				t.Errorf("partial answer lost: %v", rec.Messages)
+			}
+		})
 	}
 }

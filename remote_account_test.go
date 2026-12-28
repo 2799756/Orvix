@@ -184,7 +184,7 @@ func TestRemoteInstallArchive(t *testing.T) {
 }
 
 func TestRemoteTailInstall(t *testing.T) {
-	q := accountRequest{Tailscale: true, SSH: "user@server", Port: 22}
+	q := accountRequest{Tailscale: true, AccountFull: true, SSH: "user@server", Port: 22}
 	if _, err := q.installArgs(); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestRemoteTailInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr := tar.NewReader(buf)
-	found := false
+	found, authorized := false, false
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
@@ -208,6 +208,10 @@ func TestRemoteTailInstall(t *testing.T) {
 		if strings.HasPrefix(h.Name, "config/") {
 			t.Fatalf("unexpected account data %s", h.Name)
 		}
+		if h.Name == "settings.env" {
+			settings, err := io.ReadAll(tr)
+			authorized = err == nil && bytes.Contains(settings, []byte("ORVIX_ACCOUNT_FULL=true\n")) && bytes.Contains(settings, []byte("ORVIX_SUBPROJECTS=true\n"))
+		}
 		if h.Name == "orvix-worker.service" {
 			unit, err := io.ReadAll(tr)
 			if err != nil || !bytes.Contains(unit, []byte("serve --tailscale ")) || bytes.Contains(unit, []byte("--hub ")) {
@@ -216,7 +220,7 @@ func TestRemoteTailInstall(t *testing.T) {
 			found = true
 		}
 	}
-	if !found {
-		t.Fatal("missing systemd unit")
+	if !found || !authorized {
+		t.Fatal("missing systemd unit or account grant")
 	}
 }

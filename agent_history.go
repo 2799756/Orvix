@@ -574,8 +574,10 @@ func (store *chatStore) update(e agentEvent) {
 		}
 		if a.Kind == "commentary" {
 			s.Partial, s.stream = "", nil
+			a.Detail = commentaryText(a.Detail)
+		} else {
+			a.Detail = activityText(a.Detail, 2048)
 		}
-		a.Detail = activityText(a.Detail, 2048)
 		i := slices.IndexFunc(s.Activities, func(v agentActivity) bool { return v.ID == a.ID })
 		if i >= 0 {
 			s.Activities[i] = a

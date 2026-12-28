@@ -33,6 +33,7 @@ type dashboard struct {
 	requestExit        func() bool
 	remote             remoteServer
 	remoteChanges      map[chan struct{}]bool
+	lastMobileQuota    time.Time
 	port, sessionToken string
 	app                *App
 	window             *workbenchWindow

@@ -1,5 +1,5 @@
 import type { Selection } from './models'
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, onUnmounted, ref, watch, type Ref } from 'vue'
 
 export type Message = {
   role: 'user' | 'assistant'
@@ -43,6 +43,7 @@ export type Boot = {
   approve?: boolean
   logs?: boolean
   services?: boolean
+  usage?: boolean
   pushKey?: string
   subscribed?: boolean
 }
@@ -54,6 +55,7 @@ type Env = {
   notice: Ref<string>
   projectId: Ref<string>
   url: (path: string, params?: Record<string, string>, proj?: string) => string
+  resync: () => void
   request: (path: string, init: RequestInit) => Promise<Response>
   post: (action: string, data: object, proj?: string) => Promise<Response>
 }
@@ -82,8 +84,13 @@ function savedHosts(): string[] {
   }
 }
 
-export function mobileTools({ demo, active, page, online, notice, projectId, url, post, request }: Env) {
-  const caps = ref<Boot>(demo ? { canWrite: true, allowWrite: true, changes: true, respond: true, approve: true, logs: true, services: true } : {})
+export function newRequestID() {
+  // HTTP over Tailscale lacks randomUUID, but getRandomValues is available.
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+}
+
+export function mobileTools({ demo, active, page, online, notice, projectId, url, post, request, resync }: Env) {
+  const caps = ref<Boot>(demo ? { canWrite: true, allowWrite: true, changes: true, respond: true, approve: true, logs: true, services: true, usage: true } : {})
   const busy = ref(false)
   const loading = ref(false)
   const answers = ref<string[]>([])
@@ -99,6 +106,21 @@ export function mobileTools({ demo, active, page, online, notice, projectId, url
 
   const pendingMap = ref<Record<string, { requestId: string; done?: (id: string) => void }>>({})
   const pending = computed(() => pendingMap.value[projectId.value]?.requestId || '')
+
+  // 只查询原请求，避免因丢包重复执行。切换项目、断线和后台暂停查询。
+  let retryTimer = 0
+  let retries = 0
+  const checking = new Set<string>()
+  function scheduleCheck() {
+    clearTimeout(retryTimer)
+    if (!pending.value || !online.value || document.hidden || retries >= 6) return
+    retryTimer = window.setTimeout(() => {
+      retries++
+      void checkResult()
+    }, Math.min(1000 * 2 ** retries, 10000))
+  }
+  watch([pending, online, projectId], () => { retries = 0; scheduleCheck() })
+  onUnmounted(() => { clearTimeout(retryTimer); clear() })
 
   let generation = 0
   let loadingID = 0
@@ -146,8 +168,7 @@ export function mobileTools({ demo, active, page, online, notice, projectId, url
   async function command(action: string, data: object, done: (id: string) => void) {
     const reqProject = projectId.value
     if (busy.value || pendingMap.value[reqProject]?.requestId || !online.value) return
-    // HTTP over Tailscale lacks randomUUID, but getRandomValues is available.
-    const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+    const requestId = newRequestID()
     const seq = generation
     busy.value = true
     notice.value = ''
@@ -159,15 +180,16 @@ export function mobileTools({ demo, active, page, online, notice, projectId, url
         /* 断网后仅查询结果 */
       }
       if (seq !== generation || projectId.value !== reqProject) return
-      if (!res || res.status === 202 || res.status >= 500) {
+      const out = await res?.json().catch(() => null)
+      if (seq !== generation || projectId.value !== reqProject) return
+      if (!res || res.status === 202 || res.status >= 500 || res.ok && !out?.id) {
         pendingMap.value = { ...pendingMap.value, [reqProject]: { requestId, done } }
-        await checkResult(reqProject)
+        void checkResult(reqProject)
         return
       }
-      const out = await res.json().catch(() => ({}))
-      if (seq !== generation || projectId.value !== reqProject) return
       if (!res.ok) {
-        notice.value = out.error || '主机拒绝了操作，请刷新'
+        notice.value = out?.error || '主机拒绝了操作，请刷新'
+        if (res.status === 409 || res.status === 401) resync()
         return
       }
       done(out.id)
@@ -178,8 +200,10 @@ export function mobileTools({ demo, active, page, online, notice, projectId, url
 
   async function checkResult(targetProject = projectId.value) {
     const entry = pendingMap.value[targetProject]
-    if (!entry?.requestId) return
+    if (!entry?.requestId || checking.has(entry.requestId) || document.hidden) return
     const key = entry.requestId
+    checking.add(key)
+    clearTimeout(retryTimer)
     const seq = generation
     try {
       const res = await request(url('operations/' + encodeURIComponent(key), undefined, targetProject), {
@@ -193,14 +217,19 @@ export function mobileTools({ demo, active, page, online, notice, projectId, url
         delete next[targetProject]
         pendingMap.value = next
         entry.done?.(out.id)
+        resync()
       } else if (res.status === 409) {
         const next = { ...pendingMap.value }
         delete next[targetProject]
         pendingMap.value = next
         notice.value = out.error || '操作未执行'
+        resync()
       }
     } catch {
       /* 保留请求编号，绝不自动重发 */
+    } finally {
+      checking.delete(key)
+      if (pending.value === key) scheduleCheck()
     }
   }
 

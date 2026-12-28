@@ -509,7 +509,7 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 				case "commentary":
 					if f.Method == "item/completed" {
 						partial.Reset()
-						a.Detail = activityText(it.Text, 2048)
+						a.Detail = commentaryText(it.Text)
 					}
 				case "command":
 					if it.Command != "" {

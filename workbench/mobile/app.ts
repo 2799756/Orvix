@@ -5,7 +5,8 @@ declare const render: RenderFunction
 import { workspaceRoute, type RemoteStream } from './route'
 import { usePhotos } from './photos'
 import { modelPicker } from './models'
-import { mobileTools, type ProjectOption, type Session } from './tools'
+import { mobileTools, newRequestID, type ProjectOption, type Session } from './tools'
+import { mobileUsage } from './usage'
 
 const hubPath = location.pathname.match(/^\/h\/(?:server|[a-f0-9]{32})\//)?.[0].slice(0, -1) || ''
 const PROJECT_STORAGE_KEY = 'orvix.mobile.project' + hubPath
@@ -167,6 +168,7 @@ function setup() {
     if (paired.value && !switchingProject.value && !document.hidden) stream()
   })
   let timer = 0
+  let streamTimeout = 0
   let epoch = 0
   let bootAbort: AbortController | undefined
   let csrf = ''
@@ -210,7 +212,29 @@ function setup() {
     })
   }
 
-  const tools = mobileTools({ demo, active, page, online, notice, projectId, url: remoteUrl, post, request: route.request })
+  const tools = mobileTools({
+    demo, active, page, online, notice, projectId, url: remoteUrl, post, request: route.request,
+    resync: () => { if (paired.value && !document.hidden) void refresh(true) },
+  })
+  // 旧主机可能为同一轮的每个操作发一条空回复。合并相邻步骤，保留用户消息边界。
+  const conversation = computed(() => {
+    const messages: Session['messages'] = []
+    for (const msg of [...tools.older.value, ...(active.value?.messages || [])]) {
+      if (msg.role !== 'assistant') { messages.push(msg); continue }
+      const text = /^执行中[.…。]*$/.test(msg.text?.trim() || '') && (msg.live || msg.process?.length) ? '' : msg.text
+      const process = msg.process?.filter(step => step.text && !/^执行中[.…。]*$/.test(step.text.trim()))
+      if (!text && !process?.length) continue
+      const last = messages.at(-1)
+      if (last?.role === 'assistant' && !last.text) {
+        messages.pop()
+        messages.push({ ...msg, text, process: [...(last.process || []), ...(process || [])] })
+      } else messages.push({ ...msg, text, process })
+    }
+    return messages
+  })
+  const usageEnabled = computed(() => !!tools.caps.value.usage)
+  const usageCtl = mobileUsage({ demo, canWrite, enabled: usageEnabled, projectId, switchingProject, notice, url: remoteUrl, request: route.request })
+  const { usage } = usageCtl
   const controllable = computed(() => active.value?.canControl !== false && (!active.value?.writes || !!tools.caps.value.allowWrite))
   const maySend = computed(() => canWrite.value && controllable.value && (demo || active.value?.status !== '待回复'))
   const picker = modelPicker(demo, page, projectKey, active, maySend, canWrite, () => !!tools.caps.value.allowWrite, () => !!tools.caps.value.allowFull, () => refresh(false), modelPending)
@@ -511,6 +535,7 @@ function setup() {
   function close() {
     epoch++
     clearTimeout(timer)
+    clearTimeout(streamTimeout)
     bootAbort?.abort()
     bootAbort = undefined
     source?.close()
@@ -533,6 +558,7 @@ function setup() {
     drafts.value = {}
     attachment.clearPhotos()
     picker.reset()
+    usageCtl.reset()
     id.value = query.value = csrf = waiting.value = invite.value = resumePage = loadedProjectId = ''
     projectId.value = ''
     demoProjectFilter.value = ''
@@ -639,6 +665,21 @@ function setup() {
     if (id.value) params.session = id.value
     if (canResume) params.cursor = cursor
     const conn = source = route.events(remoteUrl('events', params))
+    // 浏览器在半开连接上可能永远不触发 error。首帧与后续心跳分别计时。
+    const arm = (ms = 35000) => {
+      clearTimeout(streamTimeout)
+      streamTimeout = window.setTimeout(() => {
+        if (source !== conn || document.hidden) return
+        online.value = false
+        notice.value = '连接中断，正在重新连接'
+        route.stop()
+        void refresh(true)
+      }, ms)
+    }
+    arm(12000)
+    conn.addEventListener('heartbeat', () => {
+      if (source === conn && baselineKey.value === targetKey) arm()
+    })
     conn.addEventListener('snapshot', event => {
       if (source !== conn) return
       const me = event as MessageEvent
@@ -648,11 +689,14 @@ function setup() {
       } catch {
         return
       }
-      applyUpdates(Array.isArray(updates) ? updates : [], targetKey, me.lastEventId || '', true)
+      if (!Array.isArray(updates)) return
+      arm()
+      applyUpdates(updates, targetKey, me.lastEventId || '', true)
     })
     conn.addEventListener('delta', event => {
       if (source !== conn) return
       const me = event as MessageEvent
+      arm()
       applyDelta(me.data, me.lastEventId || '', targetKey)
     })
     conn.onerror = () => {
@@ -678,6 +722,7 @@ function setup() {
         if (feed.value) feed.value.scrollTop = 0
       } else {
         projectId.value = nextId
+        if (page.value === 'usage') void usageCtl.reload()
       }
       return
     }
@@ -697,6 +742,7 @@ function setup() {
     if (page.value === 'detail') page.value = 'list'
     tools.resetProject()
     picker.resetProject()
+    usageCtl.resetProject()
     notice.value = ''
     void refresh(true, { explicitProject: true })
   }
@@ -733,6 +779,12 @@ function setup() {
     bottom()
   }
 
+  function openUsage() {
+    if (!paired.value || !tools.caps.value.usage) return
+    go('usage')
+    void usageCtl.reload()
+  }
+
   function send() {
     const pictures = attachment.photos.value
     const original = draft.value.trim()
@@ -744,7 +796,7 @@ function setup() {
       const isNew = page.value === 'new'
       const key = draftKey()
       const editKey = picker.key.value
-      if (!isNew && (!maySend.value || !item || item.status === '运行中')) return
+      if (!isNew && (detailPending.value || !maySend.value || !item || item.status === '运行中')) return
       const payload: Record<string, unknown> = { text, id: item?.id || '', version: item?.version || '' }
       if (pictures.length) payload.images = pictures
       // 自动编辑需显式发送，否则 Linux 会按旧版受限写入策略拒绝命令。
@@ -796,12 +848,32 @@ function setup() {
     openSession(item.id)
   }
 
-  function stop() {
-    if (!online.value || !canWrite.value || !controllable.value || active.value?.status !== '运行中' || !confirm('停止当前任务？')) return
+  // 停止按会话和轮次单独加锁，发送回执丢失时也能停止已在运行的任务。
+  const stopping = ref(new Set<string>())
+  const stopKey = computed(() => streamKey.value + '\0' + active.value?.version)
+  const stopDisabled = computed(() => !online.value || detailPending.value || stopping.value.has(stopKey.value))
+  const canStop = computed(() => canWrite.value && controllable.value &&
+    (active.value?.status === '运行中' || active.value?.status === '待回复'))
+  async function stop() {
+    if (!active.value || stopDisabled.value || !canStop.value || !confirm('停止当前任务？')) return
     if (!demo) {
-      void tools.command('stop', { id: active.value.id, version: active.value.version }, () => { notice.value = '已提交停止请求' })
+      const key = stopKey.value
+      const requestId = newRequestID()
+      stopping.value.add(key)
+      try {
+        const res = await post('commands', { action: 'stop', id: active.value.id, version: active.value.version, requestId })
+        const out = await res.json().catch(() => ({}))
+        if (stopKey.value !== key || !canStop.value) return
+        notice.value = res.ok ? '已提交停止请求' : out.error || '停止失败，正在刷新会话'
+      } catch {
+        if (stopKey.value === key && canStop.value) notice.value = '停止结果待确认，正在刷新会话'
+      } finally {
+        stopping.value.delete(key)
+        if (stopKey.value === key && canStop.value && !document.hidden) void refresh(true)
+      }
       return
     }
+    active.value.approvalId = ''
     active.value.status = '已停止'
     const last = active.value.messages.at(-1)
     if (last?.live) {
@@ -883,6 +955,7 @@ function setup() {
         resetStreamBaseline()
         rows.value = []
         tools.resetProject()
+        usageCtl.resetProject()
         if (page.value === 'detail') {
           id.value = ''
           page.value = 'list'
@@ -902,6 +975,7 @@ function setup() {
         approve: !!data.approve,
         services: data.services,
         logs: data.logs,
+        usage: !!data.usage,
         pushKey: data.pushKey,
         subscribed: data.subscribed,
       }
@@ -918,6 +992,7 @@ function setup() {
       }
       switchingProject.value = false
       if (page.value === 'new' && !canWrite.value) page.value = 'list'
+      if (page.value === 'usage' && !tools.caps.value.usage) page.value = 'list'
       if (waiting.value) notice.value = ''
       else if (fellBack && opts?.explicitProject) notice.value = '所选项目已取消授权，已切换到默认项目'
       if (tools.pending.value) void tools.checkResult()
@@ -926,6 +1001,7 @@ function setup() {
       paired.value = true
       stream()
       route.start(csrf, res.headers?.get?.('X-Orvix-Hub') === '1', res.headers?.get?.('X-Orvix-STUN') === '1', Math.max(1,Math.round(performance.now() - began)))
+      if (page.value === 'usage' && tools.caps.value.usage) void usageCtl.reload()
     } catch {
       if (seq !== epoch) return
       switchingProject.value = false
@@ -1067,12 +1143,14 @@ function setup() {
   }
   return {
     ...tools,
-    stepLabels,
+    stepLabels, conversation,
     ...attachment,
     readyToSend,
     supportsPhotos,
     pick,
-    controllable,
+    usage,
+    openUsage,
+    controllable, canStop, stopDisabled,
     maySend,
     mayAnswer,
     mayApprove,

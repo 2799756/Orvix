@@ -242,21 +242,23 @@ func remoteProcess(tasks []agentTask, activities []agentActivity, verification *
 			status = "pending"
 		}
 		if text != "" {
-			steps = append(steps, remoteStep{truncateHeadTailBytes(text, 2048), status})
+			steps = append(steps, remoteStep{truncateHeadTailBytes(text, maxCommentaryBytes), status})
 		}
 	}
 	for _, task := range tasks {
-		add(grants.chatText(task.Step, root), task.Status)
+		add(truncateHeadTailBytes(grants.chatText(task.Step, root), 2048), task.Status)
 	}
 	for _, a := range activities {
 		label := remoteActivityLabels[a.Kind]
 		switch a.Kind {
 		case "commentary":
-			note := a.Detail
-			if partial != nil && a.Status == "running" {
-				note, *partial = *partial, ""
+			if a.Status == "running" {
+				if partial != nil {
+					*partial = ""
+				}
+				continue
 			}
-			add(grants.chatText(note, root), a.Status)
+			add(grants.chatText(a.Detail, root), a.Status)
 			continue
 		case "stage":
 			if a.Title == "模型推理处理" {

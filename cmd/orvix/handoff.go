@@ -73,7 +73,7 @@ func (e *workspaceEngine) transfer(ctx context.Context, q handoff.Request) (hand
 			return result, errors.New("服务器正在退出、传输中断或会话已满")
 		}
 		now := e.now().UnixMilli()
-		rec := &sessionRecord{ID: e.store.nextSessionID(), ProjectID: e.project.ID, ProjectDir: e.project.Dir, Workspace: s.Key, WorkspaceName: s.Name, Title: s.Title, Status: "已完成", Version: 1, CreatedAt: now, UpdatedAt: now}
+		rec := &sessionRecord{ID: e.store.nextSessionID(), ProjectID: e.project.ID, ProjectDir: e.project.Dir, Subproject: e.defaultSubproject, Workspace: s.Key, WorkspaceName: s.Name, Title: s.Title, Status: "已完成", Version: 1, CreatedAt: now, UpdatedAt: now}
 		for _, m := range s.Messages {
 			role := "assistant"
 			if m.User {
@@ -141,17 +141,20 @@ func (e *workspaceEngine) transfer(ctx context.Context, q handoff.Request) (hand
 }
 
 func (e *workspaceEngine) sessionProject(rec *sessionRecord) (verifiedProject, error) {
-	p, ok := e.subproject(rec.Subproject)
-	if !ok {
-		return p, errors.New("项目已失效")
-	}
 	if rec.Workspace != "" {
+		// Imported workspaces always live under the authorized root.
+		p := e.project
 		if len(rec.Workspace) != 32 || strings.Trim(rec.Workspace, "0123456789abcdef") != "" {
 			return p, errors.New("迁移项目路径无效")
 		}
 		p.Dir = filepath.Join(p.Dir, handoff.Folder, rec.Workspace)
 		p.Info = nil
 		p.Name = rec.WorkspaceName
+		return p, nil
+	}
+	p, ok := e.subproject(rec.Subproject)
+	if !ok {
+		return p, errors.New("项目已失效")
 	}
 	return p, nil
 }

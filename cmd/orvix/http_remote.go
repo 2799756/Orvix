@@ -195,14 +195,25 @@ func (s *remoteHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		var projects []projectOption
 		var projectID string
+		projectName := s.cfg.ProjectName
 		if s.cfg.Subprojects {
 			projects = s.engine.projectOptions()
-			projectID = projects[0].ID
+			if len(projects) == 0 {
+				writeJSONError(w, http.StatusConflict, "没有可用项目，请检查项目目录")
+				return
+			}
+			selected := projects[0]
+			requested := s.engine.projectKey(r)
 			for _, p := range projects {
-				if p.ID == r.URL.Query().Get("project") {
-					projectID = p.ID
+				if p.ID == requested {
+					selected = p
+					break
+				}
+				if p.ID == s.engine.defaultSubproject {
+					selected = p
 				}
 			}
+			projectID, projectName = selected.ID, selected.Name
 		}
 		full := s.engine.full(dev)
 		key, subscribed := s.auth.pushStatus(dev.ID)
@@ -217,9 +228,9 @@ func (s *remoteHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"allowFull": full, "images": dev.CanWrite, "changes": full, "fileDownloads": full, "textFiles": full, "approve": full, "respond": full, "services": services, "logs": services, "pushKey": key, "subscribed": subscribed,
-			"catalog": catalog, "projects": projects, "projectId": projectID,
+			"usage": true, "catalog": catalog, "projects": projects, "projectId": projectID,
 			"host":       host,
-			"project":    truncateRunes(remoteText(s.cfg.ProjectName), 64),
+			"project":    truncateRunes(remoteText(projectName), 64),
 			"csrf":       dev.CSRF,
 			"canWrite":   dev.CanWrite,
 			"allowWrite": dev.CanWrite && s.cfg.CodexSandbox == "workspace-write",
@@ -244,6 +255,12 @@ func (s *remoteHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.mobileFile(w, r, d)
+	case r.Method == http.MethodGet && path == "/remote/v1/usage":
+		dev, ok := s.authenticate(w, r, true)
+		if ok {
+			s.mobileUsage(w, r, dev)
+		}
+		return
 	case r.Method == "GET" && (path == "/remote/v1/changes" || path == "/remote/v1/services" || path == "/remote/v1/service-log"):
 		d, ok := s.authenticate(w, r, true)
 		if !ok {
@@ -539,7 +556,8 @@ func (s *remoteHTTPServer) handleEvents(w http.ResponseWriter, r *http.Request, 
 			if ctx.Err() != nil || s.engine.VerifyProject() != nil {
 				return
 			}
-			if !send([]byte(": keepalive\n\n")) {
+			// 同时核对最新状态，丢失最后一次变更通知也能恢复。
+			if !snapshot() || !send([]byte("event: heartbeat\ndata: {}\n\n")) {
 				return
 			}
 		case <-changes:

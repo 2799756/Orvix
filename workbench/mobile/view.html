@@ -25,6 +25,7 @@
     <symbol id="stopped" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.4" fill="currentColor" stroke="none"/></symbol>
     <symbol id="star" viewBox="0 0 16 16"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z" stroke-width="1.45"/></symbol>
     <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9.5" rx="2.2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></symbol>
+    <symbol id="usage" viewBox="0 0 24 24"><path d="M5 19v-5m5 5V9m5 10v-7m5 7V5"/></symbol>
     <symbol id="agent-codex" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.21 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.07zM13.26 22.43a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.8.8 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zM3.6 18.3a4.47 4.47 0 0 1-.54-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06L9.74 19.95a4.5 4.5 0 0 1-6.14-1.65zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.83-2.79A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.86-5.83-3.39 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.67a.79.79 0 0 0-.41-.67zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86 6.29 11.7a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08-4.78 2.76a.8.8 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z"/></symbol>
     <symbol id="agent-claude" viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2.1" stroke-linecap="round" fill="none"><line x1="12" y1="2.4" x2="12" y2="21.6"/><line x1="2.4" y1="12" x2="21.6" y2="12"/><line x1="4.7" y1="5.6" x2="19.3" y2="18.4"/><line x1="19.3" y1="5.6" x2="4.7" y2="18.4"/><line x1="8.1" y1="3.3" x2="15.9" y2="20.7"/><line x1="15.9" y1="3.3" x2="8.1" y2="20.7"/></g><circle cx="12" cy="12" r="2.7" fill="currentColor" stroke="none"/></symbol>
     <symbol id="agent-antigravity" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M10.8 2.2c.65 5.2 4.55 9.1 9.75 9.75-5.2.65-9.1 4.55-9.75 9.75-.65-5.2-4.55-9.1-9.75-9.75 5.2-.65 9.1-4.55 9.75-9.75Z"/><path fill="currentColor" stroke="none" d="M19.3 2.3c.25 1.75 1.55 3.05 3.3 3.3-1.75.25-3.05 1.55-3.3 3.3-.25-1.75-1.55-3.05-3.3-3.3 1.75-.25 3.05-1.55 3.3-3.3Z" opacity=".88"/></symbol>
@@ -51,6 +52,7 @@
         </button>
       </template>
       <label v-else class="find"><svg><use href="#search"/></svg><input ref="searchInput" v-model="query" type="search" aria-label="搜索任务" placeholder="搜索任务和项目" @keydown.esc="toggleSearch"></label>
+      <button v-if="!searching && caps.usage" type="button" class="icon-btn m-usage-btn" aria-label="用量" @click="openUsage"><svg aria-hidden="true"><use href="#usage"/></svg></button>
       <button class="icon-btn search" :aria-label="searching?'关闭搜索':'搜索任务'" @click="toggleSearch"><svg><use :href="searching?'#close':'#search'"/></svg></button>
       <button v-if="!searching && !canWrite" class="icon-btn refresh" aria-label="刷新任务" @click="refresh(true)"><svg><use href="#refresh"/></svg></button>
     </header>
@@ -97,29 +99,32 @@
       <div class="bar-title">
         <div class="bar-title-row">
           <i v-if="page==='detail' && active && (active.status==='运行中'||active.status==='待回复'||active.status==='失败')" class="bar-dot" :class="tone(active.status)" :title="active.status" :aria-label="active.status"></i>
-          <strong>{{page==='detail'?active?.title||'任务详情':page==='new'?(isChat?'新对话':'新建任务'):'主机与连接'}}</strong>
+          <strong>{{page==='detail'?active?.title||'任务详情':page==='new'?(isChat?'新对话':'新建任务'):page==='usage'?'用量':'主机与连接'}}</strong>
         </div>
         <span v-if="page==='detail' && projects.length > 1 && active?.project">{{active.project}}</span>
-        <span v-else-if="page==='new' && projects.length <= 1 && project">{{project}}</span>
+        <span v-else-if="(page==='new' || page==='usage') && projects.length <= 1 && project">{{project}}</span>
       </div>
-      <button v-if="iosEditor && page==='new' && projects.length > 1" type="button" class="bar-project" aria-haspopup="dialog" :aria-expanded="projectMenuOpen" :aria-label="'选择项目，当前：'+project" @click="projectMenuOpen=true">
+      <button v-if="iosEditor && (page==='new' || page==='usage') && projects.length > 1" type="button" class="bar-project" aria-haspopup="dialog" :aria-expanded="projectMenuOpen" :aria-label="'选择项目，当前：'+project" @click="projectMenuOpen=true">
         <svg aria-hidden="true"><use :href="isChat?'#chat':'#folder'"/></svg>
         <span>{{project}}</span>
         <svg aria-hidden="true"><use href="#down"/></svg>
       </button>
-      <label v-else-if="page==='new' && projects.length > 1" class="bar-project">
-        <svg aria-hidden="true"><use href="#folder"/></svg>
+      <label v-else-if="(page==='new' || page==='usage') && projects.length > 1" class="bar-project">
+        <svg aria-hidden="true"><use :href="isChat?'#chat':'#folder'"/></svg>
         <select aria-label="选择项目" :value="projectId" @change="switchProject($event.target.value)">
           <option v-for="p in projects" :key="p.id || p.name" :value="p.id">{{p.name}}</option>
         </select>
         <svg aria-hidden="true"><use href="#down"/></svg>
       </label>
+      <div v-if="page==='usage'" class="bar-actions">
+        <button type="button" class="icon-btn m-usage-refresh" :class="{ spinning: usage.loading }" :disabled="usage.loading || switchingProject" aria-label="刷新用量" @click="usage.refresh()"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
+      </div>
       <div v-if="page==='detail' && active" class="bar-actions">
         <button v-if="caps.changes && active.hasChanges" class="changes-link" :class="{active:!!changes}" :aria-pressed="!!changes" :disabled="loading" @click="showChanges">
           <svg aria-hidden="true"><use :href="changes?'#back':'#diff'"/></svg>
           <span>{{changes?'会话':'变更'}}</span>
         </button>
-        <button v-if="changes && active.status==='运行中' && canWrite && controllable" :disabled="!online||busy||!!pending" class="icon-btn m-stop-pill bar-stop" aria-label="停止任务" @click="stop"><svg aria-hidden="true"><use href="#stopped"/></svg></button>
+        <button v-if="canStop && (changes || !maySend)" :disabled="stopDisabled" class="icon-btn m-stop-pill bar-stop" aria-label="停止任务" @click="stop"><svg aria-hidden="true"><use href="#stopped"/></svg></button>
         <button class="icon-btn" aria-label="刷新会话" @click="refresh(true)"><svg><use href="#refresh"/></svg></button>
       </div>
     </header>
@@ -135,12 +140,12 @@
       <main v-else class="scroll conversation" id="messages" @scroll.passive="onMessagesScroll" @click="selectedMsg=''">
         <p v-if="active.status==='失败' && ((active.summary && active.summary!=='失败') || !active.messages.length)" class="failure">{{active.summary && active.summary!=='失败' ? active.summary : '任务执行失败'}}</p>
         <button v-if="before" :disabled="loading" class="earlier" @click="historyPage">{{loading?'加载中…':'加载更早的消息'}}</button>
-        <div class="m-empty compact" v-if="!detailPending && !active.messages.length && active.status!=='失败'">{{active.summary==='历史暂不可用'?active.summary:'暂无消息'}}</div>
-        <article v-for="(msg,index) in [...older,...active.messages]" :key="msg.processKey ? active.id+'-'+msg.processKey : index" :class="msg.role" @click.stop="tapMessage(msg.processKey ? active.id+'-'+msg.processKey : String(index), msg.text, $event)">
-          <details v-if="msg.process?.length" class="m-process" :open="!!msg.live">
+        <div class="m-empty compact" v-if="!detailPending && !conversation.length && active.status!=='失败' && active.status!=='运行中' && active.status!=='待回复'">{{active.summary==='历史暂不可用'?active.summary:'暂无消息'}}</div>
+        <article v-for="(msg,index) in conversation" :key="msg.processKey ? active.id+'-'+msg.processKey : index" :class="msg.role" @click.stop="tapMessage(msg.processKey ? active.id+'-'+msg.processKey : String(index), msg.text, $event)">
+          <details v-if="msg.process?.length" class="m-process" :key="!!msg.live ? 'live' : 'saved'">
             <summary>
               <svg class="m-process-chev" aria-hidden="true"><use href="#down"/></svg>
-              <span class="m-process-title">{{msg.live?'执行中':'执行过程'}}</span>
+              <span class="m-process-title">执行过程</span>
               <span class="m-process-count">{{msg.process.length}} 项</span>
               <time v-if="msg.time">{{displayTime(msg.time)}}</time>
             </summary>
@@ -157,7 +162,7 @@
             <button type="button" class="msg-copy-btn" @click.stop="copyText(msg.text)"><svg aria-hidden="true"><use href="#copy"/></svg>复制</button>
           </div>
         </article>
-        <div class="live" v-if="active.status==='运行中'"><i></i><i></i><i></i><span>{{demo?'模拟执行中':online?'正在输出…':'等待主机连接…'}}</span></div>
+        <div class="live" v-if="active.status==='运行中'" role="status" aria-label="任务运行中"><i></i><i></i><i></i><span v-if="!online">等待主机连接…</span></div>
         <div v-if="mayAnswer" class="questions">
           <div class="questions-head">需要确认</div>
           <label v-for="(q,i) in active.questions" :key="i"><span class="question-label">{{q}}</span><textarea v-model="answers[i]" rows="2" placeholder="填写答复"></textarea></label>
@@ -212,12 +217,12 @@
               <span v-if="pick.advanced && pick.mode === 'full'" class="model-trigger-effort">完全访问</span>
               <svg class="model-trigger-chev" aria-hidden="true"><use href="#down"/></svg>
             </button>
-            <button v-if="active.status==='运行中'" class="m-stop-pill" aria-label="停止任务" :disabled="!online||busy||!!pending" @click="stop"><svg aria-hidden="true"><use href="#stopped"/></svg></button>
-            <button v-else class="m-composer-btn" aria-label="发送消息" :disabled="busy || !!pending || !online || switchingProject || !readyToSend || !!pick.error || pick.loading" @click="send"><svg><use href="#send"/></svg></button>
+            <button v-if="active.status==='运行中'" class="m-stop-pill" aria-label="停止任务" :disabled="stopDisabled" @click="stop"><svg aria-hidden="true"><use href="#stopped"/></svg></button>
+            <button v-else class="m-composer-btn" aria-label="发送消息" :disabled="detailPending || busy || !!pending || !online || switchingProject || !readyToSend || !!pick.error || pick.loading" @click="send"><svg><use href="#send"/></svg></button>
           </div>
           <template v-else>
-            <button v-if="active.status==='运行中'" class="m-stop-pill" aria-label="停止任务" :disabled="!online||busy||!!pending" @click="stop"><svg aria-hidden="true"><use href="#stopped"/></svg></button>
-            <button v-else class="m-composer-btn" aria-label="发送消息" :disabled="busy || !!pending || !online || switchingProject || !readyToSend || !!pick.error || pick.loading" @click="send"><svg><use href="#send"/></svg></button>
+            <button v-if="active.status==='运行中'" class="m-stop-pill" aria-label="停止任务" :disabled="stopDisabled" @click="stop"><svg aria-hidden="true"><use href="#stopped"/></svg></button>
+            <button v-else class="m-composer-btn" aria-label="发送消息" :disabled="detailPending || busy || !!pending || !online || switchingProject || !readyToSend || !!pick.error || pick.loading" @click="send"><svg><use href="#send"/></svg></button>
           </template>
         </div>
       </footer>
@@ -268,6 +273,134 @@
       </main>
       <footer class="m-form-footer"><button class="primary" :disabled="busy||!!pending||!online||switchingProject||!project||!readyToSend||!!pick.error||pick.loading" @click="send">{{isChat?'开始对话':'发起任务'}}<svg aria-hidden="true"><use href="#arrow"/></svg></button></footer>
     </template>
+
+    <main v-else-if="page==='usage'" class="scroll usage-view">
+      <div v-if="switchingProject || (usage.loading && !usage.loaded)" class="m-empty usage-state">
+        <span class="empty-icon" aria-hidden="true"><svg class="spin"><use href="#refresh"/></svg></span>
+        <h2>{{ switchingProject ? '正在切换项目…' : '正在加载用量…' }}</h2>
+      </div>
+      <div v-else-if="usage.error && !usage.loaded" class="m-empty usage-state usage-error-state" role="alert">
+        <span class="empty-icon is-error" aria-hidden="true"><svg><use href="#failed"/></svg></span>
+        <h2>{{ usage.error }}</h2>
+        <button type="button" class="empty-action m-usage-retry" @click="usage.refresh()">重试</button>
+      </div>
+      <template v-else-if="usage.loaded">
+        <div v-if="usage.error" class="model-error usage-banner" role="alert">
+          <svg aria-hidden="true"><use href="#failed"/></svg>
+          <span class="model-error-text">{{ usage.error }}</span>
+          <button type="button" class="model-error-retry m-usage-retry" :disabled="usage.loading" @click="usage.refresh()">重试</button>
+        </div>
+        <div v-if="usage.isEmpty" class="m-empty usage-state usage-empty-state">
+          <span class="empty-icon" aria-hidden="true"><svg><use href="#usage"/></svg></span>
+          <h2>暂无用量记录</h2>
+          <p class="usage-empty-sub">近 7 天暂无调用数据</p>
+          <button type="button" class="empty-action" :disabled="usage.loading" @click="usage.refresh()">刷新</button>
+        </div>
+        <template v-else>
+          <section v-if="usage.limits.length" class="usage-card usage-limits" aria-label="当前额度">
+            <div class="usage-card-head">
+              <h2>当前额度</h2>
+              <span class="usage-card-meta">剩余比例</span>
+            </div>
+            <div class="usage-limit-list">
+              <div v-for="(item, idx) in usage.limits" :key="item.agent + ':' + item.name + ':' + idx" class="usage-limit-item" :class="'is-' + usage.limitTone(item.remaining)">
+                <div class="usage-limit-top">
+                  <span class="usage-limit-title">
+                    <span class="usage-agent-icon" :data-agent="item.agent" aria-hidden="true">
+                      <svg><use :href="item.agent==='Codex'?'#agent-codex':item.agent==='Claude Code'?'#agent-claude':item.agent==='Antigravity'?'#agent-antigravity':'#mark'"/></svg>
+                    </span>
+                    <strong class="usage-limit-agent">{{ item.agent }}</strong>
+                    <span v-if="item.name" class="usage-limit-name">{{ item.name }}</span>
+                  </span>
+                  <span class="usage-limit-pct">{{ usage.formatRemaining(item.remaining) }}</span>
+                </div>
+                <div class="usage-track" role="progressbar" :aria-valuenow="Math.round(item.remaining)" aria-valuemin="0" aria-valuemax="100" :aria-label="item.agent + ' ' + item.name + ' 剩余 ' + usage.formatRemaining(item.remaining)">
+                  <span class="usage-fill" :style="{ width: item.remaining + '%' }"></span>
+                </div>
+                <div v-if="usage.formatReset(item.reset)" class="usage-limit-reset">{{ usage.formatReset(item.reset) }}</div>
+              </div>
+            </div>
+          </section>
+
+          <section class="usage-card usage-stats" aria-label="调用与 Token 统计">
+            <div class="usage-card-head">
+              <h2>Token 统计</h2>
+              <div class="model-seg usage-range-seg" role="radiogroup" aria-label="统计范围">
+                <button type="button" role="radio" class="model-seg-btn usage-range-btn" data-range="today" :aria-checked="usage.range === 'today'" @click="usage.range = 'today'">今日</button>
+                <button type="button" role="radio" class="model-seg-btn usage-range-btn" data-range="7d" :aria-checked="usage.range === '7d'" @click="usage.range = '7d'">近 7 天</button>
+              </div>
+            </div>
+            <template v-if="usage.summary.hasRecord">
+              <div class="usage-hero">
+                <div class="usage-hero-main">
+                  <span class="usage-hero-val" :title="usage.summary.total.toLocaleString('zh-CN')">{{ usage.summary.known === 0 && usage.summary.total === 0 ? '—' : usage.formatTokens(usage.summary.total) }}</span>
+                  <span class="usage-hero-label">总 Token</span>
+                </div>
+                <div class="usage-hero-side">
+                  <span class="usage-calls-val">{{ usage.summary.calls }} 次调用</span>
+                  <span v-if="usage.summary.calls > 0 && usage.summary.known < usage.summary.calls" class="usage-known-note">{{ usage.summary.known }}/{{ usage.summary.calls }} 次含统计</span>
+                </div>
+              </div>
+              <div class="usage-grid">
+                <div class="usage-metric">
+                  <span class="usage-metric-label">输入</span>
+                  <b class="usage-metric-val" :title="usage.summary.input.toLocaleString('zh-CN')">{{ usage.summary.known === 0 && usage.summary.input === 0 ? '—' : usage.formatTokens(usage.summary.input) }}</b>
+                </div>
+                <div class="usage-metric">
+                  <span class="usage-metric-label">输出</span>
+                  <b class="usage-metric-val" :title="usage.summary.output.toLocaleString('zh-CN')">{{ usage.summary.known === 0 && usage.summary.output === 0 ? '—' : usage.formatTokens(usage.summary.output) }}</b>
+                </div>
+                <div class="usage-metric">
+                  <span class="usage-metric-label">缓存</span>
+                  <b class="usage-metric-val" :title="usage.summary.cached.toLocaleString('zh-CN')">{{ usage.summary.known === 0 && usage.summary.cached === 0 ? '—' : usage.formatTokens(usage.summary.cached) }}</b>
+                </div>
+              </div>
+            </template>
+            <div v-else class="usage-stats-empty">
+              <span>{{ usage.range === 'today' ? '今日暂无调用记录' : '近 7 天暂无调用记录' }}</span>
+              <button v-if="usage.range === 'today' && usage.days.length" type="button" class="usage-inline-link" @click="usage.range = '7d'">查看近 7 天</button>
+            </div>
+          </section>
+
+          <section v-if="usage.range === '7d' && usage.days.length" class="usage-card usage-days" aria-label="每日明细">
+            <div class="usage-card-head">
+              <h2>每日明细</h2>
+              <span class="usage-card-meta">已记录 {{ usage.days.length }} 天</span>
+            </div>
+            <div class="usage-day-list">
+              <div v-for="day in usage.days" :key="day.date" class="usage-day-row">
+                <div class="usage-day-top">
+                  <span class="usage-day-date">
+                    <span>{{ usage.formatDate(day.date) }}</span>
+                    <small v-if="usage.dayTag(day.date)">{{ usage.dayTag(day.date) }}</small>
+                  </span>
+                  <span class="usage-day-total">
+                    <b :title="day.total.toLocaleString('zh-CN')">{{ day.known === 0 && day.total === 0 ? '未统计' : usage.formatTokens(day.total) }}</b>
+                    <span class="usage-day-calls">{{ day.calls }} 次</span>
+                  </span>
+                </div>
+                <div class="usage-day-bar" aria-hidden="true">
+                  <span class="usage-day-fill" :style="{ width: usage.barWidth(day) + '%' }"></span>
+                </div>
+                <div class="usage-day-meta">
+                  <template v-if="day.known > 0 || day.total > 0">
+                    <span>输入 {{ usage.formatTokens(day.input) }}</span>
+                    <span>输出 {{ usage.formatTokens(day.output) }}</span>
+                    <span v-if="day.cached > 0">缓存 {{ usage.formatTokens(day.cached) }}</span>
+                  </template>
+                  <span v-if="day.calls > 0 && day.known < day.calls" class="usage-day-partial">{{ day.known }}/{{ day.calls }} 含统计</span>
+                </div>
+              </div>
+            </div>
+          </section>
+        </template>
+      </template>
+      <div v-else class="m-empty usage-state">
+        <span class="empty-icon" aria-hidden="true"><svg><use href="#usage"/></svg></span>
+        <h2>{{ online ? '暂无用量数据' : '正在连接主机…' }}</h2>
+        <button type="button" class="empty-action" @click="online ? usage.refresh() : refresh(true)">{{ online ? '重新加载' : '重新连接' }}</button>
+      </div>
+    </main>
 
     <main v-else-if="page==='host'" class="scroll connect">
       <section class="host-card">
@@ -361,7 +494,7 @@
     <div v-if="pending" class="notice notice-warn" role="status">
       <span class="notice-text">结果待核对</span>
       <div class="notice-actions">
-        <button class="notice-btn" @click="checkResult">查询</button>
+        <button class="notice-btn" @click="checkResult()">查询</button>
         <button class="notice-btn" @click="dismissPending">清除</button>
       </div>
     </div>
@@ -371,7 +504,7 @@
     </div>
   </div>
 
-  <div v-if="(page==='list' || page==='new') && projects.length > 1 && projectMenuOpen" class="model-picker-scrim" @click.self="projectMenuOpen=false" @keydown.esc.stop.prevent="projectMenuOpen=false">
+  <div v-if="(page==='list' || page==='new' || page==='usage') && projects.length > 1 && projectMenuOpen" class="model-picker-scrim" @click.self="projectMenuOpen=false" @keydown.esc.stop.prevent="projectMenuOpen=false">
     <section class="model-picker project-sheet" tabindex="-1" role="dialog" aria-modal="true" aria-label="切换项目">
       <div class="sheet-drag-zone" @touchstart.passive="sheetStart" @touchend.passive="sheetEnd">
         <div class="sheet-grab" aria-hidden="true"><span></span></div>

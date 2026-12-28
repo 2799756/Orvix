@@ -141,3 +141,36 @@ func TestMobilePhotosAndPermissions(t *testing.T) {
 	}
 	t.Fatal("turn incomplete")
 }
+
+func TestMobileAccountGrant(t *testing.T) {
+	env := newRemoteTestEnv(t, true, nil)
+	for _, mode := range []string{"linked", "tail", "direct"} {
+		for _, grant := range []bool{false, true} {
+			cfg := env.cfg
+			cfg.Linked, cfg.Tailscale, cfg.AccountFull = mode == "linked", mode == "tail", grant
+			e := newWorkspaceEngine(cfg, env.project, env.store, env.auth, env.audit, env.runner)
+			d := authenticatedDevice{ID: "account", CanWrite: true}
+			if e.full(d) != (grant && mode != "direct") || e.full(authenticatedDevice{ID: "account"}) || e.full(authenticatedDevice{ID: "unrelated", CanWrite: true}) {
+				t.Fatal(mode, grant)
+			}
+			e.cfg.CodexSandbox = "read-only"
+			if e.full(d) {
+				t.Fatal("read-only sandbox")
+			}
+		}
+	}
+}
+
+func TestMobileHistoryKeepsWholeMessages(t *testing.T) {
+	e := workspaceEngine{project: verifiedProject{Dir: "/repo"}}
+	first := strings.Repeat("甲", 14000)
+	msgs := []storedMessage{{Text: first}, {Text: strings.Repeat("乙", 14000)}}
+	page, before := e.buildRemoteMessages(msgs, "")
+	if len(page) != 1 || before != 1 {
+		t.Fatal("earlier message truncated")
+	}
+	page, before = e.buildRemoteMessages(msgs[:before], "")
+	if len(page) != 1 || before != 0 || page[0].Text != first {
+		t.Fatal("earlier message incomplete")
+	}
+}

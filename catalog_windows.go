@@ -7,11 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"orvix/internal/mobileusage"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unsafe"
@@ -295,19 +294,7 @@ func (res codexUsage) allowances() []allowance {
 	var out []allowance
 	for i, v := range []*usageWindow{res.RateLimits.Primary, res.RateLimits.Secondary} {
 		if v != nil && v.UsedPercent != nil && *v.UsedPercent >= 0 && *v.UsedPercent <= 100 {
-			label := []string{"主要额度", "次要额度"}[i]
-			if mins := v.WindowDurationMins; mins > 0 {
-				switch {
-				case mins == 10080:
-					label = "每周"
-				case mins%1440 == 0:
-					label = fmt.Sprintf("%d 天", mins/1440)
-				case mins%60 == 0:
-					label = fmt.Sprintf("%d 小时", mins/60)
-				default:
-					label = fmt.Sprintf("%d 分钟", mins)
-				}
-			}
+			label := mobileusage.WindowName(v.WindowDurationMins, []string{"主要额度", "次要额度"}[i])
 			out = append(out, allowance{
 				Agent:      "Codex",
 				Name:       label,
@@ -338,44 +325,6 @@ func mergeCodexLimits(current, updates []allowance) []allowance {
 func replaceAgentLimits(current []allowance, agent string, updates []allowance) []allowance {
 	next := slices.DeleteFunc(slices.Clone(current), func(a allowance) bool { return a.Agent == agent })
 	return append(next, updates...)
-}
-
-var quotaWindowUnitRe = regexp.MustCompile(`(?i)(\d+)\s*(weeks?|wks?|w|days?|d|hours?|hrs?|h|mins?|minutes?|m|周|天|小时|分钟)`)
-
-// parseQuotaWindowMins 从窗口标签提取周期时长（分钟），无法识别时返回 0。
-func parseQuotaWindowMins(label string) int64 {
-	s := strings.ToLower(strings.TrimSpace(label))
-	if s == "" {
-		return 0
-	}
-	if strings.Contains(s, "weekly") || strings.Contains(s, "每周") {
-		return 10080
-	}
-	if strings.Contains(s, "daily") || strings.Contains(s, "每日") {
-		return 1440
-	}
-	if strings.Contains(s, "hourly") || strings.Contains(s, "每小时") {
-		return 60
-	}
-	sub := quotaWindowUnitRe.FindStringSubmatch(s)
-	if len(sub) < 3 {
-		return 0
-	}
-	n, err := strconv.ParseInt(sub[1], 10, 64)
-	if err != nil || n <= 0 {
-		return 0
-	}
-	switch sub[2] {
-	case "w", "wk", "wks", "week", "weeks", "周":
-		return n * 10080
-	case "d", "day", "days", "天":
-		return n * 1440
-	case "h", "hr", "hrs", "hour", "hours", "小时":
-		return n * 60
-	case "m", "min", "mins", "minute", "minutes", "分钟":
-		return n
-	}
-	return 0
 }
 
 // quotaAuthHint 检查错误或输出文本是否明确指向未登录或授权失效，排除网络与探测超时文案。
@@ -472,3 +421,5 @@ func readAgyLimits(ctx context.Context, dir string) ([]allowance, error) {
 	}
 	return out, nil
 }
+
+func parseQuotaWindowMins(label string) int64 { return mobileusage.WindowMinutes(label) }

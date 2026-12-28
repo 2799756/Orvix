@@ -143,16 +143,16 @@ func TestRemoteProcess(t *testing.T) {
 	for _, files := range []bool{false, true} {
 		rows, before := remoteMessages(s, 1, remoteGrants{Changes: files}, "")
 		raw, _ := json.Marshal(rows)
-		if before != 0 || len(rows) != 2 || !rows[1].Live || rows[1].Text != "" || len(rows[1].Process) != 4 ||
+		if before != 0 || len(rows) != 2 || !rows[1].Live || rows[1].Text != "" || len(rows[1].Process) != 3 ||
 			strings.Contains(string(raw), "hidden") || strings.Contains(string(raw), ".env") || strings.Contains(string(raw), "src/a.go") != files ||
-			!strings.Contains(string(raw), "正在检查") || !strings.Contains(string(raw), "退出码 0") {
+			strings.Contains(string(raw), "正在检查") || !strings.Contains(string(raw), "退出码 0") {
 			t.Fatal(string(raw))
 		}
 	}
 	s.Activities[2].Status, s.Activities[2].Detail = "done", s.Partial
 	s.Partial = "最终回答"
 	rows, _ := remoteMessages(s, 1, remoteGrants{}, "")
-	if rows[1].Text != "最终回答" || !rows[1].Live {
+	if rows[1].Text != "最终回答" || !rows[1].Live || len(rows[1].Process) != 4 || !strings.Contains(rows[1].Process[3].Text, "正在检查") {
 		t.Fatal(rows)
 	}
 	s.Messages = append(s.Messages, chatMessage{Context: true, Body: s.Partial, Activities: s.Activities, Verification: &testVerification{Status: "passed", Command: "hidden"}})
@@ -160,6 +160,16 @@ func TestRemoteProcess(t *testing.T) {
 	rows, _ = remoteMessages(s, 2, remoteGrants{}, "")
 	if len(rows) != 2 || rows[1].Live || len(rows[1].Process) != 4 || rows[1].Process[3].Text != "测试通过" {
 		t.Fatal(rows)
+	}
+}
+
+func TestRemoteCommentaryLength(t *testing.T) {
+	for _, n := range []int{800, 4000} {
+		note := strings.Repeat("段", n) + "。完整结尾"
+		steps := remoteProcess(nil, []agentActivity{{Kind: "commentary", Status: "done", Detail: commentaryText(note)}}, nil, nil, remoteGrants{}, "")
+		if len(steps) != 1 || !strings.HasSuffix(steps[0].Text, "。完整结尾") || len(steps[0].Text) > maxCommentaryBytes || (len(note) <= maxCommentaryBytes && steps[0].Text != note) || (len(note) > maxCommentaryBytes && !strings.Contains(steps[0].Text, bridgeTruncateMarker)) {
+			t.Fatal("进展截断或缺少标记", n)
+		}
 	}
 }
 

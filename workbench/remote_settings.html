@@ -198,6 +198,10 @@
         </div>
       </div>
 
+      <div v-if="deployRole !== 'hub'" class="remoteOptions">
+        <label><input type="checkbox" v-model="accountFull" :disabled="accountBusy">允许手机完整访问</label>
+        <small>{{ deployTail ? '同一私网账号下的设备' : '登录该个人账号的设备' }}可审批操作、下载项目文件、管理已授权服务，并可让 AI 在沙箱外执行命令。</small>
+      </div>
       <details class="remoteOptions" :open="autoHTTPS || ownSTUN">
         <summary>高级设置</summary>
         <label v-if="deployRole === 'hub'"><input type="checkbox" v-model="autoHTTPS" :disabled="accountBusy">自动申请和续签 HTTPS 证书</label>

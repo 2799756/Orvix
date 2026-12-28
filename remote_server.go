@@ -448,7 +448,7 @@ func (e *remoteEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusUnsupportedMediaType)
 			return
 		}
-	case r.Method == http.MethodGet && (path == "/remote/v1/bootstrap" || path == "/remote/v1/events" || path == "/remote/v1/changes" || path == "/remote/v1/services" || path == "/remote/v1/service-log" || path == "/remote/v1/history" || strings.HasPrefix(path, "/remote/v1/operations/")):
+	case r.Method == http.MethodGet && (path == "/remote/v1/bootstrap" || path == "/remote/v1/events" || path == "/remote/v1/changes" || path == "/remote/v1/services" || path == "/remote/v1/service-log" || path == "/remote/v1/history" || path == "/remote/v1/usage" || strings.HasPrefix(path, "/remote/v1/operations/")):
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -525,7 +525,7 @@ func (e *remoteEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			host = e.displayName
 		}
 		data := object{
-			"projects": scopes, "projectId": scope.ID, "project": scope.Name,
+			"usage": true, "projects": scopes, "projectId": scope.ID, "project": scope.Name,
 			"fileDownloads": grants.FullAccess, "textFiles": grants.FullAccess, "approve": grants.Approve, "canWrite": grants.Execute, "images": grants.Execute, "allowWrite": grants.Write, "allowFull": grants.FullAccess && grants.Write && grants.Execute,
 			"respond": grants.Respond, "changes": grants.Changes, "services": len(grants.Services) > 0,
 			"logs": grants.Logs && len(grants.Services) > 0, "pushKey": key, "subscribed": e.pushEnabled,

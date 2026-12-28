@@ -168,6 +168,8 @@ func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ct
 			return
 		}
 		result, err = e.d.remoteChangesView(ctx, scope.ID, scope.Dir, qid, params.Get("version"))
+	case "/remote/v1/usage":
+		result, err = e.d.remoteUsage(ctx, scope, grants.Execute)
 	case "/remote/v1/history":
 		before, _ := strconv.Atoi(params.Get("before"))
 		result, err = e.d.remoteHistory(ctx, scope.ID, scope.Dir, qid, params.Get("key"), before, grants)

@@ -150,7 +150,8 @@ func (d *dashboard) remoteEvents(w http.ResponseWriter, r *http.Request, project
 		case <-r.Context().Done():
 			return
 		case <-heartbeat.C:
-			if !send([]byte(": keepalive\n\n")) {
+			// 同时核对最新状态，丢失最后一次变更通知也能恢复。
+			if !snapshot() || !send([]byte("event: heartbeat\ndata: {}\n\n")) {
 				return
 			}
 		case <-changes:

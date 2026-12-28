@@ -571,6 +571,9 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if sse {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("X-Accel-Buffering", "no")
+	} else if tail == "remote/v1/file" && res.StatusCode == 200 {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", "attachment")
 	} else {
 		w.Header().Set("Content-Type", "application/json")
 	}
@@ -630,7 +633,8 @@ func (s *remoteHTTPServer) linkHost(client *http.Client) error {
 		case "/remote/v1/route", "/remote/v1/ping":
 			w.WriteHeader(204)
 			return
-		case "/remote/v1/bootstrap", "/remote/v1/events", "/remote/v1/history", "/remote/v1/commands":
+		case "/remote/v1/bootstrap", "/remote/v1/events", "/remote/v1/history", "/remote/v1/usage", "/remote/v1/commands",
+			"/remote/v1/changes", "/remote/v1/file", "/remote/v1/text-file", "/remote/v1/services", "/remote/v1/service-log":
 		default:
 			if !strings.HasPrefix(r.URL.Path, "/remote/v1/operations/") {
 				w.WriteHeader(404)

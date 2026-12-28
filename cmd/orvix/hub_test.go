@@ -196,6 +196,9 @@ func TestHubLoginRelay(t *testing.T) {
 	if stream.StatusCode != 200 {
 		t.Fatal(stream.Status)
 	}
+	if got := call(prefix+"usage?project=b", nil, 200); got != "/remote/v1/usage?project=b" {
+		t.Fatal(got)
+	}
 	if got := call(prefix+"bootstrap?project=b", nil, 200); got != "/remote/v1/bootstrap?project=b" {
 		t.Fatal(got)
 	}
@@ -378,6 +381,12 @@ func TestHubSecondServer(t *testing.T) {
 	second.srv.cfg.Origin = srv.URL
 	second.srv.cfg.Host = h.remote.cfg.Host
 	second.srv.cfg.Linked = true
+	second.srv.cfg.AccountFull = true
+	second.engine.cfg = second.srv.cfg
+	second.engine.fullDevice = "account"
+	if err := os.WriteFile(filepath.Join(second.project.Dir, "report.txt"), []byte("linked file"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	cred, err := connect.Enroll(t.Context(), client, srv.URL, connect.Account{User: "owner", Password: "test-only-login", Name: "Linux 2"})
 	if err != nil {
 		t.Fatal(err)
@@ -407,8 +416,8 @@ func TestHubSecondServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		var boot struct {
-			Host, CSRF string
-			AllowWrite bool
+			Host, CSRF                                                      string
+			AllowWrite, AllowFull, FileDownloads, Changes, Respond, Approve bool
 		}
 		err = json.NewDecoder(res.Body).Decode(&boot)
 		res.Body.Close()
@@ -416,8 +425,23 @@ func TestHubSecondServer(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 			continue
 		}
-		if err != nil || boot.Host != "Linux 2" || !boot.AllowWrite || boot.CSRF == "" {
+		if err != nil || boot.Host != "Linux 2" || !boot.AllowWrite || !boot.AllowFull || !boot.FileDownloads || !boot.Changes || !boot.Respond || !boot.Approve || boot.CSRF == "" {
 			t.Fatalf("bootstrap %d %v", res.StatusCode, err)
+		}
+		for _, endpoint := range []string{"file", "text-file"} {
+			fileReq, _ := http.NewRequest("POST", path+endpoint, strings.NewReader(`{"path":"report.txt"}`))
+			fileReq.Header.Set("Content-Type", "application/json")
+			fileReq.Header.Set("Origin", srv.URL)
+			fileReq.Header.Set("X-CSRF-Token", boot.CSRF)
+			resp, err := client.Do(fileReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != 200 || !strings.Contains(string(data), "linked file") {
+				t.Fatal(endpoint, resp.Status)
+			}
 		}
 		req, _ := http.NewRequest("POST", path+"commands", strings.NewReader(`{"requestId":"test-second","action":"new","text":"test"}`))
 		req.Header.Set("Content-Type", "application/json")

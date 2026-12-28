@@ -17,21 +17,12 @@ type agyRunner struct{ home, bin string }
 
 func (a agyRunner) RunTurn(ctx context.Context, req codexTurnRequest) (codexTurnResult, error) {
 	var zero codexTurnResult
-	if err := req.Project.verifyIntact(); err != nil {
-		return zero, err
-	}
-	if !filepath.IsAbs(a.home) || isWithinDir(a.home, req.Project.Dir) {
-		return zero, errors.New("AGY 账号目录无效")
-	}
-	bin, err := resolveCodexBinary(a.bin, req.Project.Dir)
+	bin, err := a.binary(req.Project)
 	if err != nil {
-		return zero, errors.New("找不到独立安装的 Antigravity CLI")
+		return zero, err
 	}
 	root := filepath.Join(a.home, ".gemini")
 	base := filepath.Join(root, "antigravity-cli")
-	if err := checkPrivateFilePermissions(filepath.Join(base, "antigravity-oauth-token")); err != nil {
-		return zero, errors.New("请检查 AGY 登录文件和权限")
-	}
 	tmp, err := os.MkdirTemp(base, "orvix-")
 	if err != nil {
 		return zero, errors.New("创建 AGY 权限目录失败")
@@ -65,7 +56,7 @@ func (a agyRunner) RunTurn(ctx context.Context, req codexTurnRequest) (codexTurn
 	}
 	cmd := exec.Command(bin, "acp", "--stdio", "--gemini-dir", root, "--cli_dir_name", filepath.Base(tmp))
 	cmd.Dir = req.Project.Dir
-	cmd.Env = []string{"HOME=" + a.home, "GEMINI_HOME=" + root, "PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "AGY_ACP_FORCE_FILE_STORAGE=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true", "AGY_UNIFIED_LOGIN=false"}
+	cmd.Env = a.env()
 	configureChildProcess(cmd)
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -116,6 +107,8 @@ func agySession(c *codexConn, req codexTurnRequest, mode string) (codexTurnResul
 	var zero codexTurnResult
 	var s agySessionInfo
 	var text strings.Builder
+	var betweenMessages bool
+	var usage tokenUsage
 	id := 0
 	call := func(method string, params rpcObject, dest any) error {
 		id++
@@ -142,6 +135,9 @@ func agySession(c *codexConn, req codexTurnRequest, mode string) (codexTurnResul
 					var u struct {
 						SessionID string
 						Update    struct {
+							Meta struct {
+								Antigravity struct{ TurnUsage tokenUsage }
+							} `json:"_meta"`
 							SessionUpdate             string
 							ToolCallID, Title, Status string
 							Content                   struct{ Type, Text string }
@@ -149,6 +145,12 @@ func agySession(c *codexConn, req codexTurnRequest, mode string) (codexTurnResul
 					}
 					if json.Unmarshal(f.Params, &u) != nil || u.SessionID != s.SessionID {
 						continue
+					}
+					if meter := u.Update.Meta.Antigravity.TurnUsage; meter.TotalTokens > 0 {
+						usage = meter
+					}
+					if u.Update.SessionUpdate == "tool_call" && text.Len() > 0 {
+						betweenMessages = true
 					}
 					if req.Step != nil && u.Update.ToolCallID != "" && (u.Update.SessionUpdate == "tool_call" || u.Update.SessionUpdate == "tool_call_update") {
 						status := map[string]string{"completed": "done", "failed": "failed"}[u.Update.Status]
@@ -158,6 +160,10 @@ func agySession(c *codexConn, req codexTurnRequest, mode string) (codexTurnResul
 						req.Step(u.Update.ToolCallID, u.Update.Title, status)
 					}
 					if u.Update.SessionUpdate == "agent_message_chunk" && u.Update.Content.Type == "text" {
+						if betweenMessages && u.Update.Content.Text != "" {
+							text.WriteString("\n\n")
+							betweenMessages = false
+						}
 						if text.Len()+len(u.Update.Content.Text) > 4<<20 {
 							return errors.New("AGY 输出过长")
 						}
@@ -216,7 +222,10 @@ func agySession(c *codexConn, req codexTurnRequest, mode string) (codexTurnResul
 	if req.OnThread != nil {
 		req.OnThread(s.SessionID)
 	}
-	var result struct{ StopReason string }
+	var result struct {
+		StopReason string
+		Usage      tokenUsage
+	}
 	prompt := []rpcObject{{"type": "text", "text": req.Prompt}}
 	for _, u := range req.Images {
 		h, data, _ := strings.Cut(u, ",")
@@ -228,5 +237,33 @@ func agySession(c *codexConn, req codexTurnRequest, mode string) (codexTurnResul
 	if result.StopReason != "end_turn" || strings.TrimSpace(text.String()) == "" {
 		return zero, errors.New("AGY 未返回完整回答")
 	}
-	return codexTurnResult{Text: text.String(), ThreadID: s.SessionID, Model: req.Model}, nil
+	if result.Usage.TotalTokens > 0 {
+		usage = result.Usage
+	}
+	return codexTurnResult{Tokens: usage.counts(), Text: text.String(), ThreadID: s.SessionID, Model: req.Model}, nil
+}
+
+func (a agyRunner) binary(project verifiedProject) (string, error) {
+	if err := project.verifyIntact(); err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(a.home) || isWithinDir(a.home, project.Dir) {
+		return "", errors.New("AGY 账号目录无效")
+	}
+	bin, err := resolveCodexBinary(a.bin, project.Dir)
+	if err != nil {
+		return "", errors.New("找不到独立安装的 Antigravity CLI")
+	}
+	root := filepath.Join(a.home, ".gemini")
+	base := filepath.Join(root, "antigravity-cli")
+	if err := checkPrivateFilePermissions(filepath.Join(base, "antigravity-oauth-token")); err != nil {
+		return "", errors.New("请检查 AGY 登录文件和权限")
+	}
+
+	return bin, nil
+}
+
+func (a agyRunner) env() []string {
+	root := filepath.Join(a.home, ".gemini")
+	return []string{"HOME=" + a.home, "GEMINI_HOME=" + root, "PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "AGY_ACP_FORCE_FILE_STORAGE=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true", "AGY_UNIFIED_LOGIN=false"}
 }

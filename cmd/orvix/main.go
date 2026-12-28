@@ -121,6 +121,7 @@ func bindServerFlags(fs *flag.FlagSet, cfg *serverConfig) {
 	fs.StringVar(&cfg.DataDir, "data-dir", envString("ORVIX_DATA_DIR", ""), "私有数据目录（默认 XDG 数据目录，0700）")
 	fs.StringVar(&cfg.ConfigDir, "config-dir", envString("ORVIX_CONFIG_DIR", ""), "私有配置目录（默认 XDG 配置目录，0700）")
 	fs.StringVar(&cfg.SocketPath, "socket", envString("ORVIX_SOCKET", ""), "本机管理 Unix 套接字路径（0600）")
+	fs.BoolVar(&cfg.AccountFull, "account-full", envBool("ORVIX_ACCOUNT_FULL", false), "向个人服务器或私网账号授权完整手机功能（需 can-write 和 workspace-write）")
 	fs.BoolVar(&cfg.CanWrite, "can-write", envBool("ORVIX_CAN_WRITE", false), "允许手机端发起、继续和停止受限 Codex 任务（默认关闭）")
 	fs.StringVar(&cfg.ClaudeBin, "claude-bin", envString("ORVIX_CLAUDE_BIN", "claude"), "Claude Code CLI 路径")
 	fs.StringVar(&cfg.ClaudeModels, "claude-models", envString("ORVIX_CLAUDE_MODELS", ""), "已登录的 Claude Code 模型列表，以逗号分隔")
@@ -128,6 +129,7 @@ func bindServerFlags(fs *flag.FlagSet, cfg *serverConfig) {
 	fs.StringVar(&cfg.CodexSandbox, "codex-sandbox", envString("ORVIX_CODEX_SANDBOX", defaultSandboxMode), "Codex 沙箱策略：read-only 或 workspace-write")
 	fs.StringVar(&cfg.AgyHome, "agy-home", envString("ORVIX_AGY_HOME", ""), "独立 AGY 用户目录")
 	fs.StringVar(&cfg.AgyModels, "agy-models", envString("ORVIX_AGY_MODELS", ""), "可选 AGY 模型列表")
+	fs.StringVar(&cfg.DefaultSubproject, "default-subproject", envString("ORVIX_DEFAULT_SUBPROJECT", ""), "隐藏工作区根目录，将原根目录会话归入指定的一级项目")
 	fs.BoolVar(&cfg.Subprojects, "subprojects", envBool("ORVIX_SUBPROJECTS", false), "允许选择授权目录下的一级项目")
 	fs.StringVar(&cfg.AgySecondHome, "agy-second-home", envString("ORVIX_AGY_SECOND_HOME", ""), "第二个 AGY 账号的独立用户目录")
 	fs.StringVar(&cfg.AgySecondModels, "agy-second-models", envString("ORVIX_AGY_SECOND_MODELS", ""), "第二个 AGY 账号的模型列表")
@@ -136,7 +138,7 @@ func bindServerFlags(fs *flag.FlagSet, cfg *serverConfig) {
 	fs.StringVar(&cfg.CodexModels, "codex-models", envString("ORVIX_CODEX_MODELS", ""), "可选 Codex 模型列表，逗号分隔，首项默认")
 	fs.StringVar(&cfg.CodexModel, "codex-model", envString("ORVIX_CODEX_MODEL", ""), "可选固定 Codex 模型")
 	fs.StringVar(&cfg.CodexEffort, "codex-effort", envString("ORVIX_CODEX_EFFORT", ""), "可选固定推理强度（low/medium/high/xhigh）")
-	fs.DurationVar(&cfg.TurnTimeout, "turn-timeout", envDuration("ORVIX_TURN_TIMEOUT", defaultTurnTimeout), "单轮 Codex 执行超时")
+	fs.DurationVar(&cfg.TurnTimeout, "turn-timeout", envDuration("ORVIX_TURN_TIMEOUT", defaultTurnTimeout), "单轮执行超时（0 表示不限时）")
 	fs.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", envDuration("ORVIX_SHUTDOWN_TIMEOUT", defaultShutdownTimeout), "退出清理超时")
 	fs.IntVar(&cfg.MaxStreams, "max-streams", envInt("ORVIX_MAX_STREAMS", defaultMaxStreams), "最大并发 SSE 连接数")
 	fs.IntVar(&cfg.MaxConcurrentRuns, "max-runs", envInt("ORVIX_MAX_RUNS", defaultMaxConcurrentRuns), "最大并发 Codex 执行数")
@@ -226,6 +228,10 @@ func startDaemon(cfg serverConfig, runner turnRunner) (*daemonRuntime, error) {
 	}
 	engine := newWorkspaceEngine(cfg, project, store, auth, audit, runner)
 
+	if err := engine.initDefaultSubproject(); err != nil {
+		auth.Close()
+		return nil, err
+	}
 	remote, err := newRemoteHTTPServer(cfg, engine, auth, audit)
 	if err != nil {
 		auth.Close()

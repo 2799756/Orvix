@@ -124,10 +124,9 @@ test('手机工作台筛选、草稿隔离、新建、停止和配对',()=>{
     window.confirm=()=>true
     check(!el('.statusline'),'详情页不应出现多余状态栏')
     check(el('.reply .m-stop-pill'),'运行中停止按钮应位于输入栏内')
-    check(el('.m-process')?.open,'执行过程未自动展开')
+    check(el('.m-process')&&!el('.m-process').open,'执行过程应默认收起')
     await click('.m-process summary')
-    check(!el('.m-process').open,'运行中无法手动折叠')
-    await click('.m-process summary')
+    check(el('.m-process').open,'运行中无法展开步骤')
     await click('.m-stop-pill')
     check(!el('.m-stop-pill')&&el('.reply .m-composer-btn'),'停止后未切回发送按钮')
     check(!el('.m-process').open,'停止后未收起执行过程')
@@ -309,6 +308,12 @@ test('手机端多项目切换、持久化恢复、增量重连、单次执行�
     }
     window.__log={fetches:[],streams:[],commands:[]}
     window.__pendingSlowChanges=null
+    const delay=window.setTimeout.bind(window)
+    window.setTimeout=(fn,ms,...args)=>{
+      if(ms===35000)window.__expireStream=fn
+      return delay(fn,ms,...args)
+    }
+    window.__checks=0
     window.__sources=[]
     window.EventSource=class MockES{
       constructor(url){
@@ -365,7 +370,13 @@ test('手机端多项目切换、持久化恢复、增量重连、单次执行�
       if(u.pathname==='/remote/v1/commands'){
         const body=JSON.parse(init.body)
         window.__log.commands.push({url,body})
+        if(body.action==='send')return Response.json({pending:true},{status:202})
+        if(body.action==='stop')return Response.json({error:'轮次已结束'},{status:409})
         return {ok:true,status:200,json:async()=>({id:body.id||'10'})}
+      }
+      if(u.pathname.startsWith('/remote/v1/operations/')){
+        if(!u.pathname.endsWith(window.__log.commands.find(c=>c.body.action==='send').body.requestId))throw Error('查询编号错误')
+        return ++window.__checks===1 ? Response.json({pending:true},{status:202}) : Response.json({id:'10'})
       }
       if(u.pathname==='/remote/v1/changes'){
         if(window.__holdChanges){
@@ -443,11 +454,10 @@ test('手机端多项目切换、持久化恢复、增量重连、单次执行�
       await tick()
     }
     await progress(true,'检查文件')
-    if(!el('.m-process')?.open)throw Error('实时执行过程未展开')
+    if(!el('.m-process')||el('.m-process').open||el('#messages').innerText.includes('执行中'))throw Error('实时执行过程应默认收起且无占位文案')
     await click('.m-process summary')
     await progress(true,'运行测试')
-    if(el('.m-process').open||!el('.m-process').textContent.includes('运行测试'))throw Error('进度刷新覆盖手动折叠或丢失步骤')
-    await click('.m-process summary')
+    if(!el('.m-process').open||!el('.m-process').textContent.includes('运行测试'))throw Error('进度刷新覆盖手动展开或丢失步骤')
     await progress(false,'验证完成')
     if(el('.m-process').open||el('.body')?.textContent!=='最终答复')throw Error('完成后未自动折叠或隐藏了最终答复')
     if(el('.statusline')||document.body.innerText.includes('任务状态已更新'))throw Error('完成后仍显示多余状态栏或状态更新横幅')
@@ -475,6 +485,21 @@ test('手机端多项目切换、持久化恢复、增量重连、单次执行�
     tableBox.scrollLeft=100
     if(!tableBox.scrollLeft||tableBox.scrollWidth<900)throw Error('窄屏宽表格无法横向滚动')
 
+    const stale=window.__sources.at(-1)
+    stale.emit('delta',{upsert:[{id:'10',title:'进展',status:'运行中',version:'old',messages:[
+      {role:'assistant',text:'执行中',live:true,process:[{text:'第一步',status:'done'}]},
+      {role:'assistant',text:'执行中…',live:true,process:[{text:'第二步',status:'done'}]},
+      {role:'assistant',text:'完整答复'}
+    ]}]},'23')
+    await tick()
+    if(document.querySelectorAll('.m-process').length!==1||el('#messages').innerText.includes('执行中')||!el('.body').textContent.includes('完整答复'))throw Error('重复步骤或缺少答复')
+    const timeout=window.__expireStream
+    stale.emit('heartbeat',{})
+    if(timeout===window.__expireStream)throw Error('心跳未续期')
+    window.__expireStream()
+    await tick()
+    if(!stale.closed||window.__log.streams.at(-1).includes('cursor=')||!el('.approval-card')||!el('.bar-stop'))throw Error('静默断流未恢复审批和停止操作')
+
     const desktopTurn={id:'10',title:'电脑接续',status:'运行中',version:'desktop',canControl:false,writes:true,hasChanges:true,messages:[]}
     window.__sources.at(-1).emit('delta',{upsert:[desktopTurn]},'23')
     await tick()
@@ -490,6 +515,14 @@ test('手机端多项目切换、持久化恢复、增量重连、单次执行�
     const follow=window.__log.commands.at(-1).body
     if(follow.action!=='send'||follow.id!=='10'||follow.version!=='finished'||follow.selection?.write!==false||follow.text!=='手机继续')throw Error('手机未以最新轮次只读续聊')
 
+    await new Promise(r=>setTimeout(r,100))
+    if(!el('.notice-warn'))throw Error('丢失回执未进入查询状态')
+    window.__sources.at(-1).emit('delta',{upsert:[{...desktopTurn,version:'next',canControl:true}]},'25')
+    await tick()
+    if(el('.m-stop-pill')?.disabled)throw Error('回执核对阻塞了停止')
+    await click('.m-stop-pill')
+    await new Promise(r=>setTimeout(r,1300))
+    if(window.__checks<2||el('.notice-warn')||window.__log.commands.filter(c=>c.body.action==='send').length!==1||window.__log.commands.at(-1).body.action!=='stop'||!el('.approval-card'))throw Error('操作未自动核对或冲突后未恢复')
     // 5. 触发一个慢速 p1 changes 请求后立刻切到 p2：旧订阅关闭、迟到响应被隔离丢弃、不带 cursor
     window.__holdChanges=true
     const oldStream=window.__sources.at(-1)
@@ -750,4 +783,197 @@ test('iPhone 新建与追问使用纯文本编辑区，保留中文、换行及�
   fs.writeFileSync(preview,demo.replace('</body>',()=>'<script>('+check+')().catch(e=>document.title=String(e))</script></body>'))
   const html=execFileSync(browser,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--user-agent=Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15','--user-data-dir='+path.join(dir,'profile'),'--dump-dom',pathToFileURL(preview).href],{windowsHide:true,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']})
   assert.equal(html.match(/<title>(.*?)<\/title>/)?.[1],'IOS_OK')
+})
+
+test('手机端用量入口、额度权限、今日/7天切换、刷新、失败重试、空态、切项目隔离与窄屏排版',()=>{
+  const browser=[process.env.PROGRAMFILES,process.env['PROGRAMFILES(X86)']].filter(Boolean)
+    .flatMap(root=>['Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe'].map(p=>path.join(root,p)))
+    .concat(['/usr/bin/google-chrome','/usr/bin/chromium','/usr/bin/chromium-browser'])
+    .find(p=>fs.existsSync(p))
+  assert.ok(browser,'未找到 Chrome 或 Edge')
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'orvix-mobile-usage-'))
+  execFileSync(process.execPath,[path.join(__dirname,'build.cjs')])
+  fs.copyFileSync(path.join(__dirname,'../assets/mobile.js'),path.join(dir,'mobile.js'))
+  fs.copyFileSync(path.join(__dirname,'../assets/mobile.css'),path.join(dir,'mobile.css'))
+  const mock=()=>{
+    const pad=n=>String(n).padStart(2,'0')
+    const dayStr=offset=>{
+      const d=new Date()
+      d.setDate(d.getDate()+offset)
+      return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())
+    }
+    const today=dayStr(0),yesterday=dayStr(-1),older=dayStr(-2)
+    const projects=[
+      {id:'p1',name:'Orvix'},
+      {id:'p2',name:'Storefront'},
+      {id:'p_empty',name:'EmptyProj'},
+      {id:'p_ro',name:'ReadOnlyProj'},
+      {id:'p_off',name:'NoUsageProj'},
+    ]
+    window.__usageUrls=[]
+    window.__failP1=false
+    window.__p1Remaining=85.5
+    window.__emptyTries=0
+    window.__holdP1=false
+    window.__releaseP1=null
+    window.EventSource=class{
+      constructor(){this.listeners={}}
+      addEventListener(name,cb){
+        (this.listeners[name]??=[]).push(cb)
+        if(name==='snapshot')queueMicrotask(()=>cb({data:'[]',lastEventId:'1'}))
+      }
+      close(){}
+    }
+    window.fetch=async url=>{
+      const u=new URL(url,'https://mock.local')
+      const proj=u.searchParams.get('project')||'p1'
+      if(u.pathname==='/remote/v1/bootstrap'){
+        const name=projects.find(p=>p.id===proj)?.name||'Orvix'
+        return {ok:true,status:200,json:async()=>({
+          host:'DeskPC',project:name,projectId:proj,projects,csrf:'tok',
+          canWrite:proj!=='p_ro',allowWrite:proj!=='p_ro',usage:proj!=='p_off',
+        })}
+      }
+      if(u.pathname==='/remote/v1/usage'){
+        window.__usageUrls.push(url)
+        if(proj==='p1'){
+          if(window.__holdP1){
+            return await new Promise(resolve=>{
+              window.__releaseP1=()=>resolve({ok:true,status:200,json:async()=>({
+                limits:[{agent:'Codex',name:'5 小时',remaining:99,reset:0}],
+                days:[{date:today,calls:9,known:9,input:900,output:90,cached:0,total:990}],
+              })})
+            })
+          }
+          if(window.__failP1)return {ok:false,status:500,json:async()=>({error:'刷新失败'})}
+          return {ok:true,status:200,json:async()=>({
+            today: yesterday,
+            limits:[
+              {agent:'Codex',name:'5 小时',remaining:window.__p1Remaining,reset:Date.now()+75*60000},
+              {agent:'Claude Code',name:'7 天',remaining:20,reset:0},
+            ],
+            days:[
+              {date:yesterday,calls:3,known:2,input:100,output:20,cached:10,total:120},
+              {date:older,calls:4,known:4,input:1800,output:400,cached:200,total:2200},
+            ],
+          })}
+        }
+        if(proj==='p2'){
+          return {ok:true,status:200,json:async()=>({
+            limits:[{agent:'Antigravity',name:'5 小时',remaining:42,reset:Date.now()+3600000}],
+            days:[{date:today,calls:1,known:1,input:700,output:77,cached:50,total:777}],
+          })}
+        }
+        if(proj==='p_empty'){
+          if(++window.__emptyTries===1)return {ok:false,status:500,json:async()=>({error:'统计服务暂不可用'})}
+          return {ok:true,status:200,json:async()=>({limits:[],days:[]})}
+        }
+        if(proj==='p_ro'){
+          return {ok:true,status:200,json:async()=>({
+            limits:[{agent:'Codex',name:'5 小时',remaining:50,reset:0}],
+            days:[{date:yesterday,calls:2,known:2,input:500,output:100,cached:0,total:600}],
+          })}
+        }
+        throw Error('意外项目用量请求 '+url)
+      }
+      throw Error('意外请求 '+url)
+    }
+  }
+  const check=async()=>{
+    const el=s=>document.querySelector(s)
+    const tick=async()=>{for(let i=0;i<30;i++)await Promise.resolve()}
+    const click=async s=>{if(!el(s))throw Error('缺少元素 '+s+' | '+document.body.innerText.slice(0,120));el(s).click();await tick()}
+    const selectProj=async id=>{
+      const sel=el('.bar-project select')
+      if(!sel)throw Error('缺少项目选择器')
+      sel.value=id
+      sel.dispatchEvent(new Event('change',{bubbles:true}))
+      await tick()
+    }
+    await tick()
+    if(!el('.m-usage-btn'))throw Error('bootstrap.usage=true 时未显示用量入口')
+    if(window.__usageUrls.length)throw Error('打开用量页前不应预请求用量接口')
+
+    // 1. 打开用量页：验证请求路径、limits 展示、reset=0 不显示重置、7天汇总与每日明细、known 展示
+    await click('.m-usage-btn')
+    if(window.__usageUrls.at(-1)!=='/remote/v1/usage?project=p1')throw Error('用量请求路径错误 '+window.__usageUrls.at(-1))
+    if(document.querySelectorAll('.usage-limit-item').length!==2)throw Error('额度项数量异常')
+    if(!el('.usage-limits')?.textContent.includes('85.5%')||!el('.usage-limits')?.textContent.includes('5 小时'))throw Error('未正确展示额度数据')
+    if(document.querySelectorAll('.usage-limit-reset').length!==1)throw Error('reset=0 不应渲染重置时间')
+    if(!el('.usage-hero-val')?.textContent.includes('2.3K')||!el('.usage-known-note')?.textContent.includes('6/7'))throw Error('7 天汇总或 known 统计异常')
+    if(document.querySelectorAll('.usage-day-row').length!==2)throw Error('每日明细应仅渲染已记录日期')
+
+    if(!el('.usage-days')?.innerText.includes('今天')||!el('.usage-days')?.innerText.includes('昨天'))throw Error('日期标签未使用主机日期')
+
+    // 2. 今日 / 近 7 天切换
+    await click('[data-range="today"]')
+    if(el('.usage-hero-val')?.textContent.trim()!=='120'||!el('.usage-known-note')?.textContent.includes('2/3'))throw Error('今日统计异常 '+el('.usage-stats')?.textContent)
+    if(el('.usage-days'))throw Error('今日视图不应显示 7 天每日明细')
+    await click('[data-range="7d"]')
+    if(!el('.usage-days'))throw Error('切回 7 天未恢复每日明细')
+
+    // 3. 320px 窄屏无横向溢出
+    const shell=el('.shell')
+    shell.style.width='320px'
+    if(el('.bar').scrollWidth>el('.bar').clientWidth)throw Error('窄屏用量顶栏溢出')
+    if(el('.usage-view').scrollWidth>el('.usage-view').clientWidth)throw Error('窄屏用量内容溢出')
+    shell.style.width=''
+
+    // 4. 刷新失败保留已有数据并支持重试恢复
+    window.__failP1=true
+    await click('.m-usage-refresh')
+    if(!el('.usage-banner')||!el('.usage-limits'))throw Error('刷新失败提示或保留数据异常')
+    window.__failP1=false
+    window.__p1Remaining=90
+    await click('.m-usage-retry')
+    if(el('.usage-banner')||!el('.usage-limits')?.textContent.includes('90%'))throw Error('重试刷新未更新数据')
+
+    // 5. 首次加载失败 -> 重试 -> 空数据态
+    await selectProj('p_empty')
+    if(!el('.usage-error-state')?.textContent.includes('统计服务暂不可用'))throw Error('首次加载失败未显示错误态')
+    await click('.m-usage-retry')
+    if(!el('.usage-empty-state')?.textContent.includes('暂无用量记录'))throw Error('空数据未显示空态')
+
+    // 6. 无执行权限不显示 limits，且今日无记录时可一键切回近 7 天
+    await selectProj('p_ro')
+    if(el('.usage-limits'))throw Error('无执行权限不应显示 limits')
+    if(!el('.usage-hero-val')?.textContent.includes('600'))throw Error('只读项目未展示 Token 统计')
+    await click('[data-range="today"]')
+    if(!el('.usage-stats-empty')?.textContent.includes('今日暂无调用记录'))throw Error('今日无记录提示缺失')
+    await click('.usage-inline-link')
+    if(!el('.usage-days'))throw Error('未能从今日空态切回近 7 天')
+
+    // 7. 切项目防串数据：挂起 p1 慢请求后切至 p2，释放迟到 p1 响应不得覆盖 p2
+    window.__holdP1=true
+    await selectProj('p1')
+    if(!window.__releaseP1)throw Error('未发出待隔离的 p1 用量请求')
+    await selectProj('p2')
+    if(!el('.usage-limits')?.textContent.includes('Antigravity')||el('.usage-hero-val')?.textContent.trim()!=='777')throw Error('切至 p2 未加载新项目用量')
+    window.__releaseP1()
+    await tick()
+    if(!el('.usage-limits')?.textContent.includes('Antigravity')||el('.usage-limits')?.textContent.includes('Codex')||el('.usage-hero-val')?.textContent.trim()!=='777')throw Error('迟到的 p1 用量响应污染了 p2')
+
+    // 8. 切至未开启 usage 的项目时自动退出用量页并隐藏入口
+    window.__holdP1=false
+    await selectProj('p_off')
+    if(el('.usage-view')||el('.m-usage-btn'))throw Error('未开启 usage 的项目不应停留用量页或显示入口')
+
+    // 9. 切回 p1 验证窄屏首页顶栏与系统返回退出用量页
+    await click('.project-trigger')
+    await click('.m-project-chip:nth-child(1)')
+    if(!el('.m-usage-btn'))throw Error('切回支持 usage 的项目后未恢复入口')
+    shell.style.width='320px'
+    if(el('.headline').scrollWidth>el('.headline').clientWidth)throw Error('窄屏首页顶栏溢出')
+    shell.style.width=''
+    await click('.m-usage-btn')
+    if(!el('.usage-view'))throw Error('再次打开用量页失败')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await tick()
+    if(el('.usage-view')||!el('.m-usage-btn'))throw Error('系统返回未从用量页回到任务列表')
+    document.title='USAGE_OK'
+  }
+  const preview=path.join(dir,'usage.html')
+  fs.writeFileSync(preview,'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="mobile.css"><div id="app"></div><script>('+mock+')()</script><script src="mobile.js"></script><script>window.addEventListener("pageshow",()=>('+check+')().catch(e=>document.title=String(e)))</script>')
+  const html=execFileSync(browser,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--virtual-time-budget=6000','--user-data-dir='+path.join(dir,'profile'),'--dump-dom',pathToFileURL(preview).href],{windowsHide:true,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']})
+  assert.equal(html.match(/<title>(.*?)<\/title>/)?.[1],'USAGE_OK')
 })

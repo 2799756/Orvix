@@ -52,10 +52,11 @@ export function remoteSettings(
   const autoHTTPS = ref(false)
   const ownSTUN = ref(false)
   const linger = ref(true)
+  const accountFull = ref(false)
   watch(deployRole, () => {
     sshHost.value = ''
     accountPassword.value = ''
-    autoHTTPS.value = ownSTUN.value = false
+    autoHTTPS.value = ownSTUN.value = accountFull.value = false
   })
   const phoneLink = ref('')
   const localOnly = ref(false)
@@ -387,7 +388,7 @@ export function remoteSettings(
         action, origin: origin.trim(),
         ...(credentials ? { user: user.trim(), password: accountPassword.value } : {}),
         ...(action === 'connect' ? { name: name.trim(), projects: projectIDs.value } : {}),
-        ...(action === 'install' || action === 'tailCheck' ? { ssh: sshHost.value.trim(), port: sshPort.value, join: deployRole.value === 'worker', tailscale: deployTail.value, autoHTTPS: deployRole.value === 'hub' && autoHTTPS.value, stun: deployRole.value === 'hub' && ownSTUN.value, linger: linger.value } : {}),
+        ...(action === 'install' || action === 'tailCheck' ? { ssh: sshHost.value.trim(), port: sshPort.value, join: deployRole.value === 'worker', tailscale: deployTail.value, autoHTTPS: deployRole.value === 'hub' && autoHTTPS.value, stun: deployRole.value === 'hub' && ownSTUN.value, linger: linger.value, accountFull: deployRole.value !== 'hub' && accountFull.value } : {}),
       })
       if (action === 'connect' || action === 'disconnect') localOnly.value = false
       if (action === 'install' || action === 'tailCheck') {
@@ -464,7 +465,7 @@ export function remoteSettings(
   return {
     devices, deviceBusy, deviceSelf, deviceError, loadDevices,
     phoneLink, phoneBusy, phoneInvite, localOnly,
-    tail, tailBusy, tailAction, tailError, tailTone, tailBadge, deployTail, deployRole, autoHTTPS, ownSTUN, linger,
+    tail, tailBusy, tailAction, tailError, tailTone, tailBadge, deployTail, deployRole, autoHTTPS, ownSTUN, linger, accountFull,
     copyTailLink: () => api.copyPlainText(tail.value.origin, '已复制私网地址'),
     copyAccountOrigin: () => api.copyPlainText(account.value.origin, '已复制服务器地址'),
     accountTone, scanTabDot, tailTabDot, accountTabDot,

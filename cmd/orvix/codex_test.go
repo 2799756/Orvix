@@ -41,6 +41,8 @@ func TestHelperFakeCodex(t *testing.T) {
 		switch req.Method {
 		case "initialize":
 			send(rpcObject{"id": req.ID, "result": rpcObject{"ok": true}})
+		case "account/rateLimits/read":
+			send(rpcObject{"id": req.ID, "result": rpcObject{"rateLimits": rpcObject{"limitId": "private", "primary": rpcObject{"usedPercent": 13.5, "windowDurationMins": 300, "resetsAt": 1800000000}, "secondary": rpcObject{"usedPercent": 120}}}})
 		case "initialized":
 			// notification
 		case "thread/start", "thread/resume":
@@ -153,9 +155,15 @@ func TestHelperFakeCodex(t *testing.T) {
 				}
 			}
 
+			send(rpcObject{"method": "thread/tokenUsage/updated", "params": rpcObject{"threadId": p.ThreadID, "turnId": turnID, "tokenUsage": rpcObject{"total": rpcObject{"inputTokens": 100, "cachedInputTokens": 30, "outputTokens": 20, "totalTokens": 120}}}})
 			prompt := ""
 			if len(p.Input) > 0 {
 				prompt = p.Input[0].Text
+			}
+			if mode == "progress" {
+				for _, method := range []string{"item/started", "item/agentMessage/delta", "item/completed"} {
+					send(rpcObject{"method": method, "params": rpcObject{"threadId": p.ThreadID, "turnId": turnID, "itemId": "note", "delta": "先检", "item": rpcObject{"type": "agentMessage", "phase": "commentary", "text": "先检查配置。", "id": "note"}}})
+				}
 			}
 			send(rpcObject{
 				"method": "item/agentMessage/delta",
@@ -455,5 +463,14 @@ func TestDaemonShutdownCleansActiveCodexSubprocess(t *testing.T) {
 	op := reloaded.ops[opKey(dev.ID, "shut-run-1")]
 	if op == nil || op.Status != "stopped" {
 		t.Fatalf("expected stopped op after graceful shutdown, got %+v", op)
+	}
+}
+
+func TestMobileProgressBoundaries(t *testing.T) {
+	runner, project := newFakeCodexRunner(t, "progress")
+	var output, notes []string
+	res, err := runner.RunTurn(t.Context(), codexTurnRequest{Project: project, Prompt: "测试", Sandbox: "read-only", OnDelta: func(s string) { output = append(output, s) }, Step: func(id, title, status string) { notes = append(notes, title) }})
+	if err != nil || strings.Join(notes, "") != "先检查配置。" || strings.Contains(strings.Join(output, ""), "先检") || len(output) == 0 || output[len(output)-1] != res.Text {
+		t.Fatal(err, notes, output, res.Text)
 	}
 }

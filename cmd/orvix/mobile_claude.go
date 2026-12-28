@@ -65,6 +65,12 @@ func (c claudeRunner) RunTurn(ctx context.Context, r codexTurnRequest) (codexTur
 		return zero, ctx.Err()
 	}
 	var reply struct {
+		Usage struct {
+			Input  int64 `json:"input_tokens"`
+			Output int64 `json:"output_tokens"`
+			Read   int64 `json:"cache_read_input_tokens"`
+			Create int64 `json:"cache_creation_input_tokens"`
+		}
 		Result string
 		ID     string `json:"session_id"`
 		Failed bool   `json:"is_error"`
@@ -72,5 +78,11 @@ func (c claudeRunner) RunTurn(ctx context.Context, r codexTurnRequest) (codexTur
 	if err != nil || readErr != nil || len(b) > maxCodexOutputBytes || json.Unmarshal(b, &reply) != nil || reply.Failed || !validRequestID(reply.ID) || r.Thread != "" && reply.ID != r.Thread {
 		return zero, errors.New("Claude Code 执行失败，请检查登录与模型配置")
 	}
-	return codexTurnResult{ThreadID: reply.ID, Text: reply.Result, Model: r.Model}, nil
+	u := reply.Usage
+	if min(u.Input, u.Read, u.Create) < 0 || max(u.Input, u.Read, u.Create) > 1<<53 {
+		return codexTurnResult{ThreadID: reply.ID, Text: reply.Result, Model: r.Model}, nil
+	}
+	input := u.Input + u.Read + u.Create
+	counts := tokenUsage{InputTokens: input, OutputTokens: u.Output, CachedReadTokens: u.Read, TotalTokens: input + u.Output}
+	return codexTurnResult{Tokens: counts.counts(), ThreadID: reply.ID, Text: reply.Result, Model: r.Model}, nil
 }

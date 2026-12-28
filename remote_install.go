@@ -29,7 +29,7 @@ import (
 var remoteRuntime embed.FS
 
 type accountRequest struct {
-	AutoHTTPS, STUN, Linger                   bool
+	AutoHTTPS, STUN, Linger, AccountFull      bool
 	Tailscale                                 bool
 	Join                                      bool
 	Action, Origin, User, Password, Name, SSH string
@@ -82,6 +82,9 @@ func (q accountRequest) archive(ctx context.Context, arch string) (*bytes.Buffer
 		unit = "orvix-worker.service"
 	}
 	files := map[string][]byte{"settings.env": []byte("ORVIX_ORIGIN=" + origin + "\nORVIX_PORT=17837\n")}
+	if q.AccountFull && (q.Join || q.Tailscale) {
+		files["settings.env"] = append(files["settings.env"], "ORVIX_ACCOUNT_FULL=true\nORVIX_SUBPROJECTS=true\n"...)
+	}
 	for dst, src := range map[string]string{"orvix.gz": arch + ".gz", unit: unit} {
 		data, err := remoteRuntime.ReadFile("cmd/orvix/deploy/runtime/" + src)
 		if err != nil {

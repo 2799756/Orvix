@@ -18,14 +18,16 @@ func TestAgyProtocol(t *testing.T) {
 		`{"id":2,"result":{"sessionId":"original","configOptions":[{"id":"model","currentValue":"gemini"},{"id":"mode","currentValue":"default"}]}}`,
 		`{"id":3,"result":{"configOptions":[{"id":"model","currentValue":"gemini"},{"id":"thought_level","currentValue":"high"},{"id":"mode","currentValue":"default"}]}}`,
 		`{"method":"session/request_permission","id":66,"params":{}}`,
+		`{"method":"session/update","params":{"sessionId":"original","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"先检查。"}}}}`,
+		`{"method":"session/update","params":{"sessionId":"original","update":{"sessionUpdate":"tool_call","toolCallId":"check"}}}`,
 		`{"method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"wrong"}}}}`,
-		`{"method":"session/update","params":{"sessionId":"original","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}`,
+		`{"method":"session/update","params":{"sessionId":"original","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"},"_meta":{"antigravity":{"turnUsage":{"inputTokens":20,"outputTokens":9,"totalTokens":29}}}}}}`,
 		`{"id":4,"result":{"stopReason":"end_turn"}}`,
 	}, "\n")
 	var sent bytes.Buffer
 	req := codexTurnRequest{Thread: "original", Model: "gemini", Effort: "high", Prompt: "question"}
 	got, err := agySession(newCodexConn(strings.NewReader(replies), &sent), req, "default")
-	if err != nil || got.Text != "ok" || got.ThreadID != "original" || !strings.Contains(sent.String(), "session/resume") || !strings.Contains(sent.String(), "cancelled") {
+	if err != nil || got.Text != "先检查。\n\nok" || got.Tokens == nil || got.Tokens.Total != 29 || got.ThreadID != "original" || !strings.Contains(sent.String(), "session/resume") || !strings.Contains(sent.String(), "cancelled") {
 		t.Fatal(got, err, sent.String())
 	}
 	sent.Reset()

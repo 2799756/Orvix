@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"orvix/internal/mobileusage"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,9 +41,11 @@ type codexTurnRequest struct {
 }
 
 type codexTurnResult struct {
-	Text     string
-	ThreadID string
-	Model    string
+	Tokens            *mobileusage.Tokens
+	Cumulative, Fresh bool
+	Text              string
+	ThreadID          string
+	Model             string
 }
 
 type turnRunner interface {
@@ -297,6 +300,10 @@ func canonicalDirMatch(reported, expected string) bool {
 }
 
 func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (codexTurnResult, error) {
+	return r.run(ctx, req, nil)
+}
+
+func (r *codexExecRunner) run(ctx context.Context, req codexTurnRequest, quota *codexQuota) (codexTurnResult, error) {
 	if err := req.Project.verifyIntact(); err != nil {
 		return codexTurnResult{}, err
 	}
@@ -433,6 +440,9 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 		return codexTurnResult{}, wrapCodexErr(ctx, err, stderrBuf)
 	}
 
+	if quota != nil {
+		return codexTurnResult{}, conn.request(2, "account/rateLimits/read", nil, quota)
+	}
 	// Only an authorized selection can override the host sandbox for this turn.
 	approval := "never"
 	if req.Mode == "full" && sandbox == "workspace-write" {
@@ -546,7 +556,10 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 	stateMu.Unlock()
 
 	// 5. Stream frames until turn/completed; route supported interactions to the paired phone.
+	var counts *mobileusage.Tokens
 	var partialBuf, answerBuf bytes.Buffer
+	var commentary bool
+	var itemID string
 	var lastEmit time.Time
 
 	for {
@@ -566,11 +579,13 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 		}
 
 		var p struct {
-			ThreadID  string `json:"threadId"`
-			TurnID    string `json:"turnId"`
-			Delta     string `json:"delta"`
-			WillRetry *bool  `json:"willRetry"`
-			Error     *struct {
+			TokenUsage struct{ Total tokenUsage }
+			ThreadID   string `json:"threadId"`
+			TurnID     string `json:"turnId"`
+			Delta      string `json:"delta"`
+			ItemID     string `json:"itemId"`
+			WillRetry  *bool  `json:"willRetry"`
+			Error      *struct {
 				Message        string `json:"message"`
 				CodexErrorInfo string `json:"codexErrorInfo"`
 			} `json:"error"`
@@ -603,8 +618,12 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 			continue
 		}
 
+		if f.Method == "thread/tokenUsage/updated" && p.TurnID == turnID {
+			counts = p.TokenUsage.Total.counts()
+			continue
+		}
 		if req.Step != nil && (f.Method == "item/started" || f.Method == "item/completed") && p.Item.ID != "" {
-			title := map[string]string{"commandExecution": "执行命令", "fileChange": "修改文件", "webSearch": "搜索网页", "mcpToolCall": "调用工具", "imageView": "查看图片", "reasoning": "分析任务"}[p.Item.Type]
+			title := map[string]string{"commandExecution": "执行命令", "fileChange": "修改文件", "webSearch": "搜索网页", "mcpToolCall": "调用工具", "imageView": "查看图片"}[p.Item.Type]
 			if title != "" {
 				status := "running"
 				if f.Method == "item/completed" {
@@ -626,15 +645,21 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 				return codexTurnResult{}, fmt.Errorf("Codex：%s", truncateRunes(remoteText(msg), 512))
 			}
 
+		case "item/started":
+			if p.Item.Type == "agentMessage" {
+				partialBuf.Reset()
+				itemID, commentary = p.Item.ID, p.Item.Phase == "commentary"
+				lastEmit = time.Time{}
+			}
 		case "item/agentMessage/delta":
-			if p.Delta == "" {
+			if p.Delta == "" || itemID != "" && p.ItemID != "" && p.ItemID != itemID {
 				continue
 			}
 			if partialBuf.Len()+len(p.Delta) > maxCodexOutputBytes {
 				return codexTurnResult{}, errors.New("Codex 回复超出容量限制")
 			}
 			partialBuf.WriteString(p.Delta)
-			if req.OnDelta != nil && (lastEmit.IsZero() || time.Since(lastEmit) >= 80*time.Millisecond) {
+			if !commentary && req.OnDelta != nil && (lastEmit.IsZero() || time.Since(lastEmit) >= 80*time.Millisecond) {
 				lastEmit = time.Now()
 				req.OnDelta(partialBuf.String())
 			}
@@ -643,7 +668,20 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 			if p.TurnID != turnID {
 				continue
 			}
-			if p.Item.Type == "agentMessage" && p.Item.Phase != "commentary" {
+			if p.Item.Type == "agentMessage" && (p.Item.Phase == "commentary" || commentary && p.Item.Phase == "") {
+				// 进展只展示完成帧，避免将半句拼入下一条回复。
+				if req.Step != nil && strings.TrimSpace(p.Item.Text) != "" {
+					req.Step(p.Item.ID, p.Item.Text, "done")
+				}
+				if !commentary && req.OnDelta != nil {
+					req.OnDelta("")
+				}
+				partialBuf.Reset()
+				itemID, commentary = "", false
+				continue
+			}
+			if p.Item.Type == "agentMessage" {
+				itemID = ""
 				if p.Item.Phase == "final_answer" {
 					answerBuf.Reset()
 				}
@@ -654,6 +692,9 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 					return codexTurnResult{}, errors.New("Codex 回复超出容量限制")
 				}
 				answerBuf.WriteString(p.Item.Text)
+				if req.OnDelta != nil && p.Item.Text != "" {
+					req.OnDelta(answerBuf.String())
+				}
 			}
 
 		case "turn/completed":
@@ -673,15 +714,15 @@ func (r *codexExecRunner) RunTurn(ctx context.Context, req codexTurnRequest) (co
 						if len(item.Text) > maxCodexOutputBytes {
 							return codexTurnResult{}, errors.New("Codex 回复超出容量限制")
 						}
-						return codexTurnResult{Text: item.Text, ThreadID: threadID, Model: started.Model}, nil
+						return codexTurnResult{Text: item.Text, ThreadID: threadID, Model: started.Model, Tokens: counts, Cumulative: true, Fresh: req.Thread == ""}, nil
 					}
 				}
 				finalText := strings.TrimSpace(answerBuf.String())
-				if finalText == "" {
+				if finalText == "" && !commentary {
 					finalText = strings.TrimSpace(partialBuf.String())
 				}
 				if finalText != "" {
-					return codexTurnResult{Text: finalText, ThreadID: threadID, Model: started.Model}, nil
+					return codexTurnResult{Text: finalText, ThreadID: threadID, Model: started.Model, Tokens: counts, Cumulative: true, Fresh: req.Thread == ""}, nil
 				}
 			}
 			return codexTurnResult{}, fmt.Errorf("Codex 未返回完整回答（%s）", truncateRunes(remoteText(p.Turn.Status), 64))

@@ -30,6 +30,13 @@ func activityText(s string, limit int) string {
 	return s
 }
 
+// 进展按段保留。超长时明确标出省略位置，并保留结尾。
+const maxCommentaryBytes = 8 << 10
+
+func commentaryText(text string) string {
+	return truncateHeadTailBytes(redactExcerpt(text), maxCommentaryBytes)
+}
+
 // beginActivity 创建协议或调度阶段对应的活动。
 func beginActivity(key, kind, title string) agentActivity {
 	return agentActivity{ID: key, Kind: kind, Title: activityText(title, 256), Status: "running", StartedAt: time.Now().UnixMilli()}

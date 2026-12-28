@@ -98,7 +98,7 @@ func (t *acpTurn) commentary() {
 	body, _ := splitChatTitle(t.answer.String())
 	if body = strings.TrimSpace(body); body != "" {
 		a := beginActivity(id(), "commentary", "进展")
-		a.StartedAt, a.Detail = t.messageStart, activityText(body, 2048)
+		a.StartedAt, a.Detail = t.messageStart, commentaryText(body)
 		t.emit(agentEvent{ID: t.q.ID, Agent: "Antigravity", ActivityItem: a.finish(nil)})
 	}
 	t.answer.Reset()

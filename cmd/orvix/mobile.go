@@ -9,7 +9,6 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io/fs"
-	"maps"
 	"net/http"
 	"orvix/internal/projectfile"
 	"os"
@@ -21,9 +20,13 @@ import (
 	"unicode/utf8"
 )
 
-// Only an explicitly designated, currently writable pairing can opt into advanced modes.
+func (c serverConfig) fullAccount() bool {
+	return (c.Linked || c.Tailscale) && c.AccountFull && c.CanWrite && c.CodexSandbox == "workspace-write"
+}
+
+// 账号和独立配对都需要主机明确授权。
 func (e *workspaceEngine) full(d authenticatedDevice) bool {
-	return e.cfg.CanWrite && e.cfg.CodexSandbox == "workspace-write" && d.CanWrite && d.ID != "" && d.ID != "account" && d.ID == e.fullDevice
+	return e.cfg.CanWrite && e.cfg.CodexSandbox == "workspace-write" && d.CanWrite && d.ID != "" && d.ID == e.fullDevice && (d.ID != "account" || e.cfg.fullAccount())
 }
 func validPhotos(images []string) bool {
 	if len(images) > 6 {
@@ -154,15 +157,25 @@ func compareFiles(a, b map[string]string) []mobileChange {
 	if a == nil || b == nil {
 		return nil
 	}
-	keys := maps.Clone(a)
-	maps.Copy(keys, b)
+	var keys []string
+	for k, x := range a {
+		if y, ok := b[k]; !ok || x != y {
+			keys = append(keys, k)
+		}
+	}
+	for k := range b {
+		if _, ok := a[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
 	var out []mobileChange
-	for _, k := range slices.Sorted(maps.Keys(keys)) {
-		x, old := a[k]
-		y, newFile := b[k]
-		if old == newFile && x == y || redactExcerpt(k) != k {
+	for _, k := range keys {
+		if redactExcerpt(k) != k {
 			continue
 		}
+		x, old := a[k]
+		y, newFile := b[k]
 		patch := "二进制或大文件"
 		if x != "\x00" && y != "\x00" {
 			l, r := strings.Split(x, "\n"), strings.Split(y, "\n")

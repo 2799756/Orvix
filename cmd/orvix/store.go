@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"orvix/internal/mobilemodel"
+	"orvix/internal/mobileusage"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,6 +33,8 @@ type storedMessage struct {
 }
 
 type sessionRecord struct {
+	LastTokens    *mobileusage.Tokens    `json:"lastTokens,omitempty"`
+	Usage         []mobileusage.Day      `json:"usage,omitempty"`
 	Subproject    string                 `json:"subproject,omitempty"`
 	Workspace     string                 `json:"workspace,omitempty"`
 	WorkspaceName string                 `json:"workspaceName,omitempty"`

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"orvix/internal/mobilemodel"
 	"orvix/internal/mobiletext"
+	"orvix/internal/mobileusage"
 	"os"
 	"path/filepath"
 	"slices"
@@ -98,16 +99,21 @@ type engineStats struct {
 }
 
 type workspaceEngine struct {
-	fullDevice string
-	changes    map[string][]mobileChange
+	quotaMu     sync.Mutex
+	quotaAt     time.Time
+	limits      []mobileusage.Limit
+	fullDevice  string
+	changes     map[string][]mobileChange
+	messageText map[string]string
 
-	cfg     serverConfig
-	project verifiedProject
-	store   *stateStore
-	auth    *authManager
-	audit   *auditLogger
-	runner  turnRunner
-	now     func() time.Time
+	defaultSubproject string
+	cfg               serverConfig
+	project           verifiedProject
+	store             *stateStore
+	auth              *authManager
+	audit             *auditLogger
+	runner            turnRunner
+	now               func() time.Time
 
 	mu          sync.Mutex
 	closing     bool
@@ -118,7 +124,9 @@ type workspaceEngine struct {
 
 func newWorkspaceEngine(cfg serverConfig, project verifiedProject, store *stateStore, auth *authManager, audit *auditLogger, runner turnRunner) *workspaceEngine {
 	var device []byte
-	if filepath.IsAbs(cfg.DataDir) {
+	if cfg.fullAccount() {
+		device = []byte("account")
+	} else if filepath.IsAbs(cfg.DataDir) {
 		path := filepath.Join(cfg.DataDir, "full-device")
 		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Size() <= 128 && checkPrivateFilePermissions(path) == nil {
 			device, _ = os.ReadFile(path)
@@ -177,7 +185,7 @@ func (e *workspaceEngine) Stats() engineStats {
 }
 
 func (e *workspaceEngine) SessionViews(selected string) []remoteSession {
-	return e.projectViews(selected, "")
+	return e.projectViews(selected, e.defaultSubproject)
 }
 func (e *workspaceEngine) projectViews(selected, sub string) []remoteSession {
 	e.mu.Lock()
@@ -261,7 +269,7 @@ func (e *workspaceEngine) projectViews(selected, sub string) []remoteSession {
 					v.Questions = p.questions
 				}
 			}
-			v.Messages, v.Before = buildRemoteMessages(s.Messages, partial, s.ProjectDir)
+			v.Messages, v.Before = e.buildRemoteMessages(s.Messages, partial)
 			if run != nil && len(run.steps) > 0 {
 				if partial == "" || len(v.Messages) == 0 || v.Messages[len(v.Messages)-1].Role != "assistant" {
 					v.Messages = append(v.Messages, remoteMessage{Role: "assistant"})
@@ -280,34 +288,47 @@ func (e *workspaceEngine) projectViews(selected, sub string) []remoteSession {
 	return out
 }
 
-func buildRemoteMessages(msgs []storedMessage, partial, root string) ([]remoteMessage, int) {
-	out := []remoteMessage{}
+// Called under e.mu after matching ProjectDir. Keep only the last page of
+// redacted text. Live deltas and the byte budget change on each refresh.
+func (e *workspaceEngine) buildRemoteMessages(msgs []storedMessage, partial string) ([]remoteMessage, int) {
+	n := min(len(msgs), remoteHistoryLimit)
+	page := make(map[string]string, n+1)
+	out := make([]remoteMessage, 0, n+1)
 	remaining := remoteMessagesMaxBytes
-	appendText := func(role, body string, at int64) {
-		text := truncateHeadTailBytes(mobiletext.Paths(redactExcerpt(body), root), remaining)
-		if text != "" {
-			out = append(out, remoteMessage{Role: role, Text: text, Time: remoteTime(at)})
+	cacheBytes := 2 * remoteMessagesMaxBytes
+	appendText := func(m storedMessage) bool {
+		text, ok := e.messageText[m.Text]
+		if !ok {
+			text = mobiletext.Paths(redactExcerpt(m.Text), e.project.Dir)
+		}
+		if size := len(m.Text) + len(text); size <= cacheBytes {
+			page[m.Text] = text
+			cacheBytes -= size
+		}
+		if len(text) > remaining && len(out) > 0 {
+			return false
+		}
+		if text = truncateHeadTailBytes(text, remaining); text != "" {
+			role := "assistant"
+			if m.Role == "user" {
+				role = "user"
+			}
+			out = append(out, remoteMessage{Role: role, Text: text, Time: remoteTime(m.At), Process: m.Process})
 			remaining -= len(text)
 		}
+		return true
 	}
 	if partial != "" {
-		appendText("assistant", partial, 0)
+		appendText(storedMessage{Text: partial})
 	}
-	start := max(0, len(msgs)-remoteHistoryLimit)
 	before := len(msgs)
-	for i := len(msgs) - 1; i >= start && remaining > 0; i-- {
-		before = i
-		m := msgs[i]
-		role := "assistant"
-		if m.Role == "user" {
-			role = "user"
+	for before > len(msgs)-n && remaining > 0 {
+		if !appendText(msgs[before-1]) {
+			break
 		}
-		n := len(out)
-		appendText(role, m.Text, m.At)
-		if len(out) > n {
-			out[n].Process = m.Process
-		}
+		before--
 	}
+	e.messageText = page
 	slices.Reverse(out)
 	return out, before
 }
@@ -319,7 +340,7 @@ func (e *workspaceEngine) history(id, key string, before int, sub string) (map[s
 	if s == nil || s.Subproject != sub || s.ProjectID != e.project.ID || s.ProjectDir != e.project.Dir || s.Archived || key != strconv.FormatInt(s.Version, 10) || before < 1 || before > len(s.Messages) {
 		return nil, false
 	}
-	messages, next := buildRemoteMessages(s.Messages[:before], "", s.ProjectDir)
+	messages, next := e.buildRemoteMessages(s.Messages[:before], "")
 	return map[string]any{"messages": messages, "before": next}, true
 }
 
@@ -352,31 +373,21 @@ func validateCommandRequest(req *commandRequest) string {
 		if req.ID != "" || req.Version != "" {
 			return "新建任务不能指定会话 id 或 version"
 		}
-		if req.Text == "" || len(req.Text) > maxCommandTextBytes || strings.ContainsRune(req.Text, 0) {
-			return "消息内容为空或超过长度限制"
-		}
-	case "send":
+	case "send", "stop":
 		if !isPositiveIntID(req.ID) {
 			return "无效的会话 id"
 		}
 		if req.Version == "" {
 			return "缺少会话 version"
 		}
-		if req.Text == "" || len(req.Text) > maxCommandTextBytes || strings.ContainsRune(req.Text, 0) {
-			return "消息内容为空或超过长度限制"
-		}
-	case "stop":
-		if !isPositiveIntID(req.ID) {
-			return "无效的会话 id"
-		}
-		if req.Version == "" {
-			return "缺少会话 version"
-		}
-		if req.Text != "" {
+		if req.Action == "stop" && req.Text != "" {
 			return "停止命令不能包含正文"
 		}
 	default:
 		return "不支持的操作类型"
+	}
+	if req.Action != "stop" && (req.Text == "" || len(req.Text) > maxCommandTextBytes || strings.ContainsRune(req.Text, 0)) {
+		return "消息内容为空或超过长度限制"
 	}
 	return ""
 }
@@ -499,151 +510,30 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 		}
 		req.Selection = &pick
 	}
-	switch req.Action {
-	case "new":
-		if len(e.runs) >= e.cfg.MaxConcurrentRuns {
-			e.mu.Unlock()
-			return "", http.StatusTooManyRequests, "当前运行任务已达上限，请稍后再试"
-		}
-		project, ok := e.subproject(req.Subproject)
-		if !ok {
-			e.mu.Unlock()
-			return "", 409, "项目已变更，请刷新后重试"
-		}
-		sid := e.store.nextSessionID()
-		nowMs := now.UnixMilli()
-		rec := &sessionRecord{
-			Selection: req.Selection,
-			ID:        sid,
-			ProjectID: e.project.ID, ProjectDir: e.project.Dir,
-			Title:     sessionTitleFromPrompt(req.Text),
-			Status:    "进行中",
-			Version:   1,
-			CreatedAt: nowMs,
-			UpdatedAt: nowMs,
-		}
-		if req.Subproject != "" {
-			rec.Subproject = req.Subproject
-			rec.WorkspaceName = project.Name
-		}
-		e.store.appendMessage(rec, "user", req.Text, nowMs)
-		op := &operationRecord{
-			DeviceID:  dev.ID,
-			RequestID: req.RequestID,
-			Action:    "new",
-			Digest:    digest,
-			SessionID: sid,
-			Version:   "1",
-			Status:    "running",
-			CreatedAt: now.UTC(),
-			UpdatedAt: now.UTC(),
-		}
-		e.store.sessions[sid] = rec
-		e.store.ops[key] = op
-		if err := e.store.saveSessions(); err != nil {
-			delete(e.store.sessions, sid)
-			delete(e.store.ops, key)
-			e.mu.Unlock()
-			return "", http.StatusInternalServerError, "保存会话失败"
-		}
-		if err := e.store.saveOperations(); err != nil {
-			delete(e.store.sessions, sid)
-			delete(e.store.ops, key)
-			_ = e.store.saveSessions()
-			e.mu.Unlock()
-			return "", http.StatusInternalServerError, "记录操作失败"
-		}
-		e.startRunLocked(rec, project, dev.ID, req.Images, key, req.Text, "", model)
-		e.notifyLocked()
-		e.mu.Unlock()
-		e.audit.Log(dev.ID, e.project.Name, "new", sid, "accepted", req.RequestID)
-		return sid, http.StatusOK, ""
-
-	case "send":
-		rec, ok := e.store.sessions[req.ID]
-		if !ok || rec.Subproject != req.Subproject || rec.ProjectID != e.project.ID || rec.ProjectDir != e.project.Dir || rec.Archived {
+	rec := e.store.sessions[req.ID]
+	if req.Action != "new" {
+		if rec == nil || rec.Subproject != req.Subproject || rec.ProjectID != e.project.ID || rec.ProjectDir != e.project.Dir || rec.Archived {
 			e.mu.Unlock()
 			return "", http.StatusNotFound, "会话不存在"
 		}
-		if e.runs[rec.ID] != nil || rec.Status == "进行中" || rec.Status == "等待中" {
+		if req.Action == "send" && (e.runs[rec.ID] != nil || rec.Status == "进行中" || rec.Status == "等待中") {
 			e.mu.Unlock()
 			return "", http.StatusConflict, "会话正在运行，请等待完成或先停止"
 		}
 		if strconv.FormatInt(rec.Version, 10) != req.Version {
 			e.mu.Unlock()
+			if req.Action == "stop" {
+				return "", http.StatusConflict, "会话轮次已变化，请刷新"
+			}
 			return "", http.StatusConflict, "会话状态已更新，请刷新后重试"
 		}
-		if len(e.runs) >= e.cfg.MaxConcurrentRuns {
-			e.mu.Unlock()
-			return "", http.StatusTooManyRequests, "当前运行任务已达上限，请稍后再试"
-		}
-
-		project, err := e.sessionProject(rec)
-		if err != nil || (rec.Workspace != "" && project.verifyIntact() != nil) {
-			e.mu.Unlock()
-			return "", http.StatusConflict, "迁移项目目录已变更，请核对后重试"
-		}
-		prev := *rec
-		if !e.cfg.sameRunner(rec.Selection, *req.Selection) {
-			rec.CodexThread = ""
-		}
-		rec.Selection = req.Selection
-		prevMsgs := append([]storedMessage(nil), rec.Messages...)
-		nowMs := now.UnixMilli()
-		rec.Version++
-		rec.Status = "进行中"
-		rec.Summary = ""
-		rec.UpdatedAt = nowMs
-		e.store.appendMessage(rec, "user", req.Text, nowMs)
-		newVer := strconv.FormatInt(rec.Version, 10)
-		op := &operationRecord{
-			DeviceID:  dev.ID,
-			RequestID: req.RequestID,
-			Action:    "send",
-			Digest:    digest,
-			SessionID: rec.ID,
-			Version:   newVer,
-			Status:    "running",
-			CreatedAt: now.UTC(),
-			UpdatedAt: now.UTC(),
-		}
-		e.store.ops[key] = op
-		if err := e.store.saveSessions(); err != nil {
-			*rec = prev
-			rec.Messages = prevMsgs
-			delete(e.store.ops, key)
-			e.mu.Unlock()
-			return "", http.StatusInternalServerError, "保存会话失败"
-		}
-		if err := e.store.saveOperations(); err != nil {
-			*rec = prev
-			rec.Messages = prevMsgs
-			delete(e.store.ops, key)
-			_ = e.store.saveSessions()
-			e.mu.Unlock()
-			return "", http.StatusInternalServerError, "记录操作失败"
-		}
-		threadID := rec.CodexThread
-		prompt := req.Text
-		if threadID == "" && len(prevMsgs) > 0 {
-			prompt = continuation(prevMsgs, prompt)
-		}
-		e.startRunLocked(rec, project, dev.ID, req.Images, key, prompt, threadID, model)
-		e.notifyLocked()
-		e.mu.Unlock()
-		e.audit.Log(dev.ID, e.project.Name, "send", rec.ID, "accepted", req.RequestID)
-		return rec.ID, http.StatusOK, ""
-
-	case "stop":
-		rec, ok := e.store.sessions[req.ID]
-		if !ok || rec.Subproject != req.Subproject || rec.ProjectID != e.project.ID || rec.ProjectDir != e.project.Dir || rec.Archived {
-			e.mu.Unlock()
-			return "", http.StatusNotFound, "会话不存在"
-		}
-		if strconv.FormatInt(rec.Version, 10) != req.Version {
-			e.mu.Unlock()
-			return "", http.StatusConflict, "会话轮次已变化，请刷新"
-		}
+	}
+	op := &operationRecord{
+		DeviceID: dev.ID, RequestID: req.RequestID, Action: req.Action, Digest: digest,
+		SessionID: req.ID, Version: req.Version, Status: "stopping",
+		CreatedAt: now.UTC(), UpdatedAt: now.UTC(),
+	}
+	if req.Action == "stop" {
 		run := e.runs[rec.ID]
 		if run == nil || run.version != rec.Version {
 			e.mu.Unlock()
@@ -653,43 +543,104 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			e.mu.Unlock()
 			return "", 403, "此会话需要原设备授权"
 		}
-		run.stopping = true
-		rec.Summary = "正在停止"
-		op := &operationRecord{
-			DeviceID:  dev.ID,
-			RequestID: req.RequestID,
-			Action:    "stop",
-			Digest:    digest,
-			SessionID: rec.ID,
-			Version:   req.Version,
-			Status:    "stopping",
-			CreatedAt: now.UTC(),
-			UpdatedAt: now.UTC(),
-		}
 		e.store.ops[key] = op
-		run.stopOpKeys = append(run.stopOpKeys, key)
 		if err := e.store.saveOperations(); err != nil {
 			delete(e.store.ops, key)
-			run.stopOpKeys = run.stopOpKeys[:len(run.stopOpKeys)-1]
 			e.mu.Unlock()
 			return "", http.StatusInternalServerError, "记录停止操作失败"
 		}
+		run.stopping = true
+		rec.Summary = "正在停止"
+		run.stopOpKeys = append(run.stopOpKeys, key)
 		cancel := run.cancel
 		e.notifyLocked()
 		e.mu.Unlock()
 
 		cancel()
-		e.audit.Log(dev.ID, e.project.Name, "stop", rec.ID, "accepted", req.RequestID)
-		return rec.ID, http.StatusOK, ""
+	} else {
+		if len(e.runs) >= e.cfg.MaxConcurrentRuns {
+			e.mu.Unlock()
+			return "", http.StatusTooManyRequests, "当前运行任务已达上限，请稍后再试"
+		}
+		var project verifiedProject
+		var prev sessionRecord
+		nowMs := now.UnixMilli()
+		if req.Action == "new" {
+			var ok bool
+			project, ok = e.subproject(req.Subproject)
+			if !ok {
+				e.mu.Unlock()
+				return "", 409, "项目已变更，请刷新后重试"
+			}
+			rec = &sessionRecord{
+				ID: e.store.nextSessionID(), ProjectID: e.project.ID, ProjectDir: e.project.Dir,
+				Title: sessionTitleFromPrompt(req.Text), CreatedAt: nowMs, Subproject: req.Subproject,
+			}
+			if req.Subproject != "" {
+				rec.WorkspaceName = project.Name
+			}
+			e.store.sessions[rec.ID] = rec
+		} else {
+			var err error
+			project, err = e.sessionProject(rec)
+			if err != nil || (rec.Workspace != "" && project.verifyIntact() != nil) {
+				e.mu.Unlock()
+				return "", http.StatusConflict, "迁移项目目录已变更，请核对后重试"
+			}
+			prev = *rec
+			if !e.cfg.sameRunner(rec.Selection, *req.Selection) {
+				rec.CodexThread = ""
+				rec.LastTokens = nil
+			}
+		}
+		rec.Selection = req.Selection
+		rec.Version++
+		rec.Status = "进行中"
+		rec.Summary = ""
+		rec.UpdatedAt = nowMs
+		e.store.appendMessage(rec, "user", req.Text, nowMs)
+		op.SessionID, op.Version, op.Status = rec.ID, strconv.FormatInt(rec.Version, 10), "running"
+		e.store.ops[key] = op
+		rollback := func() {
+			delete(e.store.ops, key)
+			if req.Action == "new" {
+				delete(e.store.sessions, rec.ID)
+			} else {
+				*rec = prev
+			}
+		}
+		if err := e.store.saveSessions(); err != nil {
+			rollback()
+			e.mu.Unlock()
+			return "", http.StatusInternalServerError, "保存会话失败"
+		}
+		if err := e.store.saveOperations(); err != nil {
+			rollback()
+			_ = e.store.saveSessions()
+			e.mu.Unlock()
+			return "", http.StatusInternalServerError, "记录操作失败"
+		}
+		prompt := req.Text
+		if rec.CodexThread == "" && len(prev.Messages) > 0 {
+			prompt = continuation(prev.Messages, prompt)
+		}
+		e.startRunLocked(rec, project, dev.ID, req.Images, key, prompt, rec.CodexThread, model)
+		e.notifyLocked()
+		e.mu.Unlock()
 	}
-
-	e.mu.Unlock()
-	return "", http.StatusBadRequest, "不支持的操作类型"
+	e.audit.Log(dev.ID, e.project.Name, req.Action, op.SessionID, "accepted", req.RequestID)
+	return op.SessionID, http.StatusOK, ""
 }
 
 func (e *workspaceEngine) startRunLocked(rec *sessionRecord, project verifiedProject, device string, images []string, opKey, prompt, threadID, model string) {
 	e.nextRunID++
-	runCtx, cancel := context.WithTimeout(context.Background(), e.cfg.TurnTimeout)
+	var runCtx context.Context
+	var cancel context.CancelFunc
+	if e.cfg.TurnTimeout > 0 {
+		runCtx, cancel = context.WithTimeout(context.Background(), e.cfg.TurnTimeout)
+	} else {
+		runCtx, cancel = context.WithCancel(context.Background())
+	}
 	delete(e.changes, rec.ID)
 	run := &activeRun{
 		device: device, images: images,
@@ -736,7 +687,7 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 				return
 			}
 			for i := range run.steps {
-				if run.steps[i].id == id {
+				if id != "" && run.steps[i].id == id {
 					run.steps[i].Status = status
 					e.notifyLocked()
 					return
@@ -748,7 +699,7 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 			if title == "" {
 				title = "调用工具"
 			}
-			run.steps = append(run.steps, mobileStep{id, truncateRunes(mobiletext.Paths(redactExcerpt(title), run.project.Dir), 120), status})
+			run.steps = append(run.steps, mobileStep{id, truncateHeadTailBytes(mobiletext.Paths(redactExcerpt(title), run.project.Dir), 2048), status})
 			e.notifyLocked()
 		},
 		Mode: run.selection.Mode, Images: run.images, Ask: func(title string, q []string) mobileReply { return e.ask(ctx, run, title, q) },
@@ -779,6 +730,7 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 			e.mu.Unlock()
 		},
 	})
+	turnTimedOut := ctx.Err() == context.DeadlineExceeded
 
 	var changes []mobileChange
 	if before != nil {
@@ -814,6 +766,7 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 
 	var opStatus, opErr, auditResult string
 	if rec != nil {
+		rec.recordUsage(now, res)
 		if err == nil {
 			if res.ThreadID != "" {
 				rec.CodexThread = res.ThreadID
@@ -825,7 +778,7 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 			rec.UpdatedAt = nowMs
 			opStatus = "completed"
 			auditResult = "completed"
-		} else if run.stopping || errors.Is(err, context.Canceled) {
+		} else if run.stopping || (!turnTimedOut && errors.Is(err, context.Canceled)) {
 			if strings.TrimSpace(run.partial) != "" {
 				e.store.appendMessage(rec, "assistant", run.partial, nowMs)
 			}
@@ -835,7 +788,7 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 			rec.UpdatedAt = nowMs
 			opStatus = "stopped"
 			auditResult = "stopped"
-		} else if errors.Is(err, context.DeadlineExceeded) {
+		} else if turnTimedOut || errors.Is(err, context.DeadlineExceeded) {
 			if strings.TrimSpace(run.partial) != "" {
 				e.store.appendMessage(rec, "assistant", run.partial, nowMs)
 			}
@@ -845,6 +798,10 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 			rec.UpdatedAt = nowMs
 			opStatus = "failed"
 			opErr = "执行超时"
+			if turnTimedOut {
+				rec.Summary = "已达单轮超时上限"
+				opErr = rec.Summary
+			}
 			auditResult = "timeout"
 		} else {
 			if strings.TrimSpace(run.partial) != "" {

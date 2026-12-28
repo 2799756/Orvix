@@ -18,7 +18,7 @@ const (
 	defaultPort              = 17836
 	defaultMaxStreams        = 3
 	defaultMaxConcurrentRuns = 2
-	defaultTurnTimeout       = 15 * time.Minute
+	defaultTurnTimeout       = time.Duration(0)
 	defaultShutdownTimeout   = 15 * time.Second
 	defaultSandboxMode       = "read-only"
 )
@@ -55,6 +55,7 @@ type serverConfig struct {
 	ConfigDir               string
 	SocketPath              string
 	CanWrite                bool
+	AccountFull             bool
 	CodexBin                string
 	CodexSandbox            string
 	CodexModel              string
@@ -67,6 +68,7 @@ type serverConfig struct {
 	AgyLabel                string
 	AgySecondLabel          string
 	Subprojects             bool
+	DefaultSubproject       string
 	CodexEffort             string
 	TurnTimeout             time.Duration
 	ShutdownTimeout         time.Duration
@@ -515,8 +517,8 @@ func (c *serverConfig) normalize() (verifiedProject, error) {
 	if c.CodexBin == "" {
 		c.CodexBin = "codex"
 	}
-	if c.TurnTimeout <= 0 {
-		c.TurnTimeout = defaultTurnTimeout
+	if c.TurnTimeout < 0 {
+		return verifiedProject{}, errors.New("单轮执行超时不能为负数")
 	}
 	if c.ShutdownTimeout <= 0 {
 		c.ShutdownTimeout = defaultShutdownTimeout
