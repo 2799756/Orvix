@@ -86,6 +86,7 @@ type CodexProviderDraft = {
   Effort: string
 }
 type EditingProviderDraft = {
+  EnvBinding?: string
   Profile: string
   preset: CodexProviderPresetID
   BaseURL: string
@@ -422,7 +423,7 @@ export function createAgentHub(
     if (mode === 'custom') {
       return {
         kind: 'custom',
-        text: host ? '自定义 · ' + host : '自定义提供方',
+        text: status?.EnvBinding ? '自定义' : host ? '自定义 · ' + host : '自定义提供方',
         title: [prov, base || host].filter(Boolean).join(' · '),
       }
     }
@@ -948,13 +949,13 @@ export function createAgentHub(
     await state.command('refreshUsage', 0, { Lead: 'Antigravity' })
   }
 
-  // 按当前选中账号装载托管 Codex API / 中转站接口草稿；普通非托管账号不渲染配置表单。
+  // 导入账号只允许填密钥，托管账号可同时编辑接口。
   function hydrateEditingProvider(p: Profile) {
     editingProviderKey.value = ''
     pendingCommittedProvider = null
 
     const h = instances.health[p.Name]
-    if (!p.Claude && h?.AuthMode === 'apikey' && h.Managed) {
+    if (!p.Claude && h && (h.EnvBinding || (h.AuthMode === 'apikey' && h.Managed))) {
       const detected = detectCodexPreset(h.BaseURL || '')
       const providerDraft: EditingProviderDraft = {
         Profile: p.Name,
@@ -972,6 +973,7 @@ export function createAgentHub(
       editingProviderOriginal.value = ''
     }
   }
+        ...(h.EnvBinding ? { EnvBinding: h.EnvBinding } : {}),
 
   // 放弃托管 Codex 接口配置卡的未保存改动并清空临时密钥，还原为已登录。
   function discardProfileEdits() {
@@ -1388,8 +1390,12 @@ export function createAgentHub(
             applyHubView({ kind: 'profile', provider: 'Codex', id: created })
           }
         } else {
-          syncCommittedEditingProvider(committed)
-          api?.showToast('接口配置已保存')
+          if (editingProvider.value?.EnvBinding) {
+            api?.showToast('密钥已加密保存')
+          } else {
+            syncCommittedEditingProvider(committed)
+            api?.showToast('接口配置已保存')
+          }
         }
       }
     } else if (codexProviderForm.value && instances.codexProviderModels.length) {
@@ -1424,6 +1430,7 @@ export function createAgentHub(
     const v = hubView.value
     if (instances.config(v.id)) return
     const remaining = instances.configs.filter(c => !!c.Claude === (v.provider === 'Claude Code'))
+      envBinding: h?.EnvBinding,
     if (remaining.length) applyHubView({ kind: 'profile', provider: v.provider, id: remaining[0].Name })
     else applyHubView({ kind: 'add', provider: v.provider, mode: 'choose' })
   }, { flush: 'sync' })
@@ -1635,6 +1642,15 @@ export function createAgentHub(
     const committedBase = ep.preset === 'openai' ? 'https://api.openai.com/v1' : base
     const nextModel = baseChanged ? '' : (current.Model || '')
     const nextEffort = nextModel ? (current.Effort || '') : ''
+    if (ep.EnvBinding) {
+      const key = editingProviderKey.value.trim()
+      if (!key) return
+      editingProviderKey.value = ''
+      pendingCloseCodexProvider = 'save'
+      const sent = await instances.submitCodexProvider('saveCodexProvider', { Profile: current.Name, EnvBinding: ep.EnvBinding, Key: key })
+      if (!sent) pendingCloseCodexProvider = ''
+      return
+    }
     const payload: CodexProviderInput = {
       Profile: current.Name,
       Label: current.Label || '',

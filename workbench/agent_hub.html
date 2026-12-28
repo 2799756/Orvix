@@ -85,29 +85,20 @@
         </template>
 
         <template v-else-if="hubView.kind === 'agy' && hubCard?.installed !== false">
-          <template v-if="agySelectedIsCurrent && agyCurrent">
-            <button class="ghostBtn sm refreshAccounts" type="button"
-                    :aria-label="agyChecking ? '刷新中' : '刷新状态'" :aria-busy="agyChecking"
-                    :disabled="hubLocked || agyChecking || !!cliBusy"
-                    :title="agyChecking ? '刷新中…' : '刷新登录、模型和额度'"
+          <button v-if="selectedAgyAccount || agySelectedIsCurrent" class="ghostBtn sm refreshAccounts" type="button"
+                    aria-label="刷新状态" :aria-busy="agySelectedIsCurrent ? agyChecking : !!selectedAgyAccount?.Checking"
+                    :disabled="hubLocked || (agySelectedIsCurrent ? agyChecking : selectedAgyAccount?.Checking) || !!cliBusy"
+                    :title="agySelectedIsCurrent ? '刷新登录、模型和额度' : '刷新此账号的登录状态'"
                     @click="refreshAgy()">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" aria-hidden="true"><path d="M13.6 7a5.7 5.7 0 1 0-1 4.4M13.6 3v4H9.7"/></svg>
-              {{ agyChecking ? '刷新中…' : '刷新' }}
+              {{ (agySelectedIsCurrent ? agyChecking : selectedAgyAccount?.Checking) ? '刷新中…' : '刷新' }}
             </button>
-            <button v-if="selectedAgyAccount" type="button" class="removeAccount"
-                    :aria-label="'移除账号 · ' + (selectedAgyAccount.Label || agyDefaultLabel(selectedAgyAccount.ID))"
-                    :disabled="hubLocked || !!cliBusy || !!agyProfileError"
-                    title="移除独立登录，保留历史会话"
-                    @click="removeSavedAgyAccount(selectedAgyAccount)">
-              移除
-            </button>
-          </template>
-          <template v-else-if="selectedAgyAccount">
-            <button v-if="selectedAgyAccount.SignedIn" type="button" class="primaryBtn sm"
+          <template v-if="selectedAgyAccount">
+            <button v-if="!agySelectedIsCurrent && selectedAgyAccount.SignedIn" type="button" class="primaryBtn sm"
                     :disabled="agySwitchDisabled(selectedAgyAccount)"
                     :title="agySwitchTitle(selectedAgyAccount)"
                     @click="switchToAgyAccount(selectedAgyAccount.ID)">
-              {{ cliBusy === 'switchAgyAccount' && agySwitchingId === selectedAgyAccount.ID ? '切换中…' : '切换为此账号' }}
+              {{ cliBusy === 'switchAgyAccount' && agySwitchingId === selectedAgyAccount.ID ? '切换中…' : '设为默认' }}
             </button>
             <button type="button" class="removeAccount"
                     :aria-label="'移除账号 · ' + (selectedAgyAccount.Label || agyDefaultLabel(selectedAgyAccount.ID))"

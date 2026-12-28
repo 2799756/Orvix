@@ -91,6 +91,17 @@ func TestCodexSharedLoginHome(t *testing.T) {
 		}
 	}
 	check(shared, "auth.json", "main")
+	relay := "model_provider='cpa'\nmodel='gpt-5'\n[model_providers.cpa]\nenv_key='CPA_API_KEY'\n[profiles.demo]\nmodel_provider='cpa'\n[mcp_servers.demo]\ncommand='demo'\n"
+	write(shared, "config.toml", relay)
+	if err := prepareCodexLoginHome(a, shared); err != nil {
+		t.Fatal(err)
+	}
+	check(shared, "config.toml", relay)
+	raw, err := os.ReadFile(filepath.Join(a, "config.toml"))
+	if err != nil || strings.Contains(string(raw), "cpa") || !strings.Contains(string(raw), "mcp_servers") || readCodexConfigPublic(a).Provider != "openai" || readCodexEnvTarget(a).issue(nil) != "" {
+		t.Fatal("登录账号错误继承了中转站配置", err)
+	}
+
 }
 
 // TestCodexShareBoundaries 验证外部目录和 API 账号不被接管，冲突目录不被覆盖。

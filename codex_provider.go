@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 const (
@@ -27,6 +30,7 @@ const (
 
 // codexProviderInput 承载单次 Codex API 密钥或中转站配置与测通请求，密钥仅在原生进程内存使用，绝不进入快照或日志。
 type codexProviderInput struct {
+	EnvBinding   string
 	Independent  bool
 	ResourceHome string
 	Profile      string
@@ -414,6 +418,12 @@ func readCodexConfigPublic(home string) codexConfigSummary {
 	if err != nil {
 		return codexConfigSummary{}
 	}
+	if codexResourceHome(home) != home {
+		raw, err = loginCodexConfig(raw)
+		if err != nil {
+			return codexConfigSummary{}
+		}
+	}
 	parsed := parseCodexConfigTOML(string(raw))
 	defaultModel := strings.TrimSpace(parsed.top["model"])
 	if !validCodexModel(defaultModel) {
@@ -454,6 +464,100 @@ func readCodexConfigPublic(home string) codexConfigSummary {
 	}
 }
 
+type codexEnvTarget struct {
+	Name, Base, Binding string
+}
+
+// 只绑定导入目录当前启用的提供方，换站点或换变量后必须重新填密钥。
+func readCodexEnvTarget(home string) codexEnvTarget {
+	if home == "" || codexResourceHome(home) != home {
+		return codexEnvTarget{}
+	}
+	f, err := os.Open(filepath.Join(codexResourceHome(home), "config.toml"))
+	if err != nil {
+		return codexEnvTarget{}
+	}
+	defer f.Close()
+	var cfg struct {
+		Provider  string `toml:"model_provider"`
+		Providers map[string]struct {
+			Key string `toml:"env_key"`
+			URL string `toml:"base_url"`
+		} `toml:"model_providers"`
+	}
+	if toml.NewDecoder(io.LimitReader(f, 1<<20)).Decode(&cfg) != nil {
+		return codexEnvTarget{}
+	}
+	sec := cfg.Providers[cfg.Provider]
+	key := sec.Key
+	if key == "" || !validEnvKey(key) || len(key) > 128 || redactExcerpt(key) != key {
+		return codexEnvTarget{}
+	}
+	_, base := sanitizeCodexPublicURL(sec.URL)
+	t := codexEnvTarget{Name: key, Base: base}
+	u, err := url.Parse(sec.URL)
+	if err == nil && base != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && !strings.ContainsAny(sec.URL, "\\ \r\n\t") {
+		t.Binding = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ToLower(filepath.Clean(home))+"\x00"+cfg.Provider+"\x00"+key+"\x00"+sec.URL)))
+	}
+	return t
+}
+
+func codexEnvKeyPath(home string) string {
+	dir, err := os.UserConfigDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(dir, "Orvix", "codex-key-"+(agentProfile{Home: filepath.Clean(home)}).binding()+".dpapi")
+}
+
+// 仅在对应 Codex 子进程的环境副本内替换变量，不改 Windows 环境或外部目录。
+func applyCodexEnvKey(home string, target codexEnvTarget, env []string) ([]string, bool, error) {
+	path := codexEnvKeyPath(home)
+	if target.Binding == "" || path == "" {
+		return env, false, nil
+	}
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return env, false, nil
+	}
+	if err != nil {
+		return env, false, fmt.Errorf("无法读取账号密钥，请重新填写")
+	}
+	plain, err := projectCipher(data, false)
+	if err != nil {
+		return env, false, fmt.Errorf("无法解密账号密钥，请重新填写")
+	}
+	binding, key, ok := strings.Cut(string(plain), "\x00")
+	if !ok || binding != target.Binding || validateCodexKey(key) != nil {
+		return env, false, fmt.Errorf("账号接口或配置已变更，请重新填写密钥")
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		if !strings.EqualFold(name, target.Name) {
+			out = append(out, entry)
+		}
+	}
+	return append(out, target.Name+"="+key), true, nil
+}
+
+func (target codexEnvTarget) issue(env []string) string {
+	key := target.Name
+	if key == "" {
+		return ""
+	}
+	for _, entry := range env {
+		k, v, _ := strings.Cut(entry, "=")
+		if strings.EqualFold(k, key) && strings.TrimSpace(v) != "" {
+			return ""
+		}
+	}
+	if target.Binding != "" {
+		return "未配置 API 密钥"
+	}
+	return "缺少环境变量 " + key + "，请检查导入目录中的接口地址。"
+}
+
 // inspectCodexConfigIssues 在 app-server 异常时检查 config.toml 中已知的不兼容或废弃字段，不暴露文件原文。
 func inspectCodexConfigIssues(home string) string {
 	if home == "" {
@@ -467,6 +571,12 @@ func inspectCodexConfigIssues(home string) string {
 	raw, err := io.ReadAll(io.LimitReader(f, 64<<10))
 	if err != nil {
 		return ""
+	}
+	if codexResourceHome(home) != home {
+		raw, err = loginCodexConfig(raw)
+		if err != nil {
+			return "无法解析公共 config.toml"
+		}
 	}
 	parsed := parseCodexConfigTOML(string(raw))
 	for _, sec := range parsed.providers {
@@ -737,15 +847,37 @@ func (s *chatStore) saveCodexProvider(input codexProviderInput) (agentProfile, e
 		return agentProfile{}, fmt.Errorf("Codex 账号不存在")
 	}
 	existing := s.profiles[idx]
-	if !isManagedCodexHome(filepath.Dir(s.file), existing.Home) {
-		return agentProfile{}, fmt.Errorf("仅允许修改 Orvix 托管的 Codex 账号，手动挂载的目录不可覆盖")
-	}
 	if s.running(name) > 0 || slices.ContainsFunc(s.queue, func(q agentRequest) bool { return q.codex.Name == name }) {
 		return agentProfile{}, fmt.Errorf("请先结束该账号运行或排队中的任务")
 	}
 	info, err := os.Stat(existing.Home)
 	if err != nil || !info.IsDir() {
 		return agentProfile{}, fmt.Errorf("实例 %s 的配置目录不可用", name)
+	}
+	if input.EnvBinding != "" {
+		target := readCodexEnvTarget(existing.Home)
+		if target.Binding != input.EnvBinding || isManagedCodexHome(filepath.Dir(s.file), existing.Home) {
+			return agentProfile{}, fmt.Errorf("账号配置已变化，请重新检测后再保存")
+		}
+		key := strings.TrimSpace(input.Key)
+		if err := validateCodexKey(key); err != nil {
+			return agentProfile{}, err
+		}
+		path := codexEnvKeyPath(existing.Home)
+		if path == "" {
+			return agentProfile{}, fmt.Errorf("无法定位账号密钥目录")
+		}
+		data, err := projectCipher([]byte(target.Binding+"\x00"+key), true)
+		if err != nil {
+			return agentProfile{}, err
+		}
+		if err := atomicWrite(path, data); err != nil {
+			return agentProfile{}, fmt.Errorf("保存账号密钥失败：%w", err)
+		}
+		return existing, nil
+	}
+	if !isManagedCodexHome(filepath.Dir(s.file), existing.Home) {
+		return agentProfile{}, fmt.Errorf("仅允许修改 Orvix 托管的 Codex 账号，手动挂载的目录不可覆盖")
 	}
 	baseURL, official, label, providerName, model, effort, color, err := validateCodexProviderFields(input)
 	if err != nil {

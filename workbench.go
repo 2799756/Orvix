@@ -504,6 +504,8 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		}
 		health[name] = profileStatus{
 			agentHealth: agentHealth{
+				EnvBinding:    prev.EnvBinding,
+				EnvKeySaved:   prev.EnvKeySaved,
 				AuthMode:      prev.AuthMode,
 				Provider:      prev.Provider,
 				ServiceHost:   prev.ServiceHost,
@@ -1525,6 +1527,10 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					packet.ChangeError = packet.ClaudeError
 				}
 				if packet.ChangeError == "" {
+					if cmd.CodexProvider.EnvBinding != "" {
+						target := readCodexEnvTarget(saved.Home)
+						seed = agentHealth{AuthMode: "custom", EnvBinding: target.Binding, EnvKeySaved: true}
+					}
 					if health[cmd.Config.Name].Checking {
 						packet.ChangeError = "正在检测，请稍后重试"
 					} else if e := store.profileChange(cmd.Action, cmd.Config); e != nil {

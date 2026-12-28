@@ -75,7 +75,7 @@ func liveKey(dir string, q agentRequest, args []string) ([32]byte, error) {
 			return [32]byte{}, err
 		}
 		_ = enc.Encode(shared)
-		files = []string{filepath.Join(q.codex.Home, "auth.json"), filepath.Join(shared, "config.toml"), filepath.Join(shared, "AGENTS.md")}
+		files = []string{codexEnvKeyPath(q.codex.Home), filepath.Join(q.codex.Home, "auth.json"), filepath.Join(shared, "config.toml"), filepath.Join(shared, "AGENTS.md")}
 		if shared != codexResourceHome(q.codex.Home) {
 			files = append(files, filepath.Join(q.codex.Home, "config.toml"))
 		}

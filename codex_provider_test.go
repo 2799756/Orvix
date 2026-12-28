@@ -695,3 +695,117 @@ func TestSaveCodexProviderSymmetricRollback(t *testing.T) {
 		t.Fatalf("第二次失败后 config.toml 未回滚：%v", err)
 	}
 }
+
+func TestCodexEnvIssue(t *testing.T) {
+	home := t.TempDir()
+	for _, tc := range []struct{ provider, env, want string }{
+		{"cpa", "", "CPA_API_KEY"}, {"cpa", "CPA_API_KEY=  ", "CPA_API_KEY"}, {"cpa", "cpa_api_key=private123", ""}, {"openai", "", ""}, {"custom", "", ""}, {"filtered", "OPENAI_API_KEY=private123", "OPENAI_API_KEY"},
+	} {
+		data := `model_provider = "` + tc.provider + `"
+[model_providers.cpa]
+env_key = "CPA_API_KEY"
+[model_providers.filtered]
+env_key = "OPENAI_API_KEY"
+[model_providers.custom]
+requires_openai_auth = true
+`
+		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got := readCodexEnvTarget(home).issue(profileEnv([]string{tc.env}, home))
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) || strings.Contains(got, "private123") {
+			t.Errorf("%s: %s", tc.provider, got)
+		}
+	}
+}
+
+func TestImportedCodexKey(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("APPDATA", root)
+	dir := filepath.Join(root, "Orvix")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	cfg := `model_provider="cpa"
+[model_providers.cpa]
+base_url="http://relay.example/v1"
+env_key="CPA_API_KEY"
+`
+	path := filepath.Join(home, "config.toml")
+	if err := os.WriteFile(path, []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := agentProfile{Name: "CPA", Home: home}
+	store := chatStore{file: filepath.Join(dir, "history.json"), profiles: agentProfiles{p}}
+	target := readCodexEnvTarget(home)
+	if target.Binding == "" || target.Name != "CPA_API_KEY" {
+		t.Fatal("未识别导入账号")
+	}
+	in := codexProviderInput{Profile: p.Name, EnvBinding: target.Binding, Key: "private-test-key"}
+	if _, err := store.saveCodexProvider(in); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(codexEnvKeyPath(home))
+	if err != nil || strings.Contains(string(data), in.Key) {
+		t.Fatal("密钥未加密")
+	}
+	got, _ := os.ReadFile(path)
+	if string(got) != cfg {
+		t.Fatal("覆盖外部配置")
+	}
+	if _, err := os.Stat(filepath.Join(home, "auth.json")); !os.IsNotExist(err) {
+		t.Fatal("写入外部凭证")
+	}
+	original := []string{"cpa_api_key=old", "USER=test"}
+	for _, key := range []string{in.Key, "replacement"} {
+		in.Key = key
+		if _, err := store.saveCodexProvider(in); err != nil {
+			t.Fatal(err)
+		}
+		env, ok, err := applyCodexEnvKey(home, readCodexEnvTarget(home), original)
+		if err != nil || !ok || !slices.Equal(env, []string{"USER=test", "CPA_API_KEY=" + key}) || original[0] != "cpa_api_key=old" {
+			t.Fatal("密钥注入失败")
+		}
+	}
+	// 另起模拟 CLI，从磁盘恢复密钥并检查实际 Windows 子进程环境。
+	exe := filepath.Join(root, "codex.exe")
+	binary, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, binary, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(withInstances(t.Context(), home, ""), 10*time.Second)
+	defer cancel()
+	t.Setenv("CPA_API_KEY", "parent-test")
+	_, err = agentTransport(ctx, []string{exe, "-test.run=^TestImportedCodexKeyChild$", "--", "verify-cpa"}, root, false, func(r, w *os.File) (string, error) { return "", nil })
+	if err != nil || os.Getenv("CPA_API_KEY") != "parent-test" {
+		t.Fatal("子进程密钥隔离异常", err)
+	}
+	if _, ok, _ := applyCodexEnvKey(t.TempDir(), target, nil); ok {
+		t.Fatal("账号串用")
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(cfg, "relay.example", "other.example", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.saveCodexProvider(in); err == nil {
+		t.Fatal("未阻止过期表单")
+	}
+	if _, ok, err := applyCodexEnvKey(home, readCodexEnvTarget(home), nil); ok || err == nil {
+		t.Fatal("旧密钥用于新站点")
+	}
+	if err := store.profileChange("removeProfile", p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(codexEnvKeyPath(home)); !os.IsNotExist(err) {
+		t.Fatal("未清理账号密钥")
+	}
+}
+
+func TestImportedCodexKeyChild(t *testing.T) {
+	if slices.Contains(os.Args, "verify-cpa") && os.Getenv("CPA_API_KEY") != "replacement" {
+		os.Exit(7)
+	}
+}

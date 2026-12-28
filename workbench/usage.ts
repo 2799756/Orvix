@@ -539,7 +539,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
         const authMode = h?.AuthMode || ''
         const authenticating = !!h?.Authenticating
         const needsLogin = !h?.Checking && h?.Login === '未登录'
-        const isReadyHealth = !!(h && (h.Login?.startsWith('已登录') || h.Login?.startsWith('已配置') || authMode === 'custom'))
+        const isReadyHealth = !!(h && (h.Login?.startsWith('已登录') || h.Login?.startsWith('已配置')))
         const healthProblem = !h?.Checking && !authenticating && !needsLogin && !!h?.Login && !isReadyHealth
         const authProblem = (healthProblem && !/超时/.test(h?.Login || '') && /身份验证失败|密钥无效|授权已过期|授权失效|登录已失效|重新登录|401/.test(h?.Login || '')) ||
           (isDefault && !/超时/.test(pStatus?.Error || '') && /未登录|授权已过期|授权失效|登录已失效|身份验证失败|重新登录/.test(pStatus?.Error || ''))
@@ -576,6 +576,8 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
         if (!windows.length) {
           if (authenticating) {
             empty = { tone: 'info', title: h?.Login || '正在完成授权…', detail: '', actions: [] }
+          } else if (healthProblem && (authMode === 'apikey' || authMode === 'custom')) {
+            empty = { tone: 'err', title: h?.Login || '配置异常', detail: '', actions: [{ label: '检查配置', kind: 'hub', agent: 'Codex', profile: p.Name }] }
           } else if (authMode === 'apikey' || authMode === 'custom') {
             empty = {
               tone: 'muted',

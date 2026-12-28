@@ -592,6 +592,14 @@
 .detailSectionHead strong { font-size: var(--fs-base); font-weight: 600; color: var(--ink); }
 .detailSectionHead :is(small, span) { font-size: var(--fs-xs); color: var(--muted); }
 
+.importedKeyCard { display: grid; gap: 10px; min-width: 0; container-type: inline-size; }
+.importedKeyRow { display: grid; grid-template-columns: 4em minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: var(--fs-xs); }
+.importedKeyRow input { width: 100%; min-width: 0; }
+.importedKeyRow button { white-space: nowrap; }
+@container (max-width: 320px) {
+  .importedKeyRow { grid-template-columns: minmax(0, 1fr) auto; }
+  .importedKeyRow label { grid-column: 1 / -1; }
+}
 .accountConfigCard > form { display: flex; flex-direction: column; gap: 14px; }
 .configProviderSection { display: flex; flex-direction: column; gap: 12px; }
 

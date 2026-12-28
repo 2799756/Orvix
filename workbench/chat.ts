@@ -4124,7 +4124,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         const h = accId ? instances.health[accId] : undefined
         // 用户已重新登录或切至健康账号后，不再保留旧的认证失败红条。
         if (accId && instances.isReadyHealth(h) && !h?.Checking && !h?.Authenticating) return null
-        const isApiKey = prov === 'Codex' && !!(h?.AuthMode === 'apikey' || h?.Managed)
+        const isApiKey = prov === 'Codex' && !!(h?.AuthMode === 'apikey' || h?.AuthMode === 'custom' || h?.Managed)
         const message = isApiKey
           ? '身份验证失败。当前账号 API 密钥无效或认证失败，请更新配置后重试。'
           : '身份验证失败。当前账号登录已失效或被撤销，请重新登录或切换账号后重试。'

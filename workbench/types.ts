@@ -357,10 +357,13 @@ export type Health = {
   Managed?: boolean
 }
 // Codex API Key / 第三方 Responses 中转站提交参数（仅临时进内存，绝不落盘到快照）。
+  EnvBinding?: string
+  EnvKeySaved?: boolean
 export type CodexProviderInput = {
   Independent?: boolean
   ResourceHome?: string
   Profile?: string
+  EnvBinding?: string
   Label?: string
   Color?: string
   BaseURL?: string
@@ -547,10 +550,10 @@ export type BrowserTab = {
   id: string
   url: string
   title: string
+  public?: boolean
   loading: boolean
   canGoBack: boolean
   canGoForward: boolean
-  public?: boolean
 }
 
 export type BrowserConsoleEntry = {
@@ -578,10 +581,10 @@ export type BrowserPickedElement = {
   url: string
   tag: string
   selector: string
+  chatId?: number
   role?: string
   text?: string
   html?: string
-  chatId?: number
   x: number
   y: number
   width: number
@@ -593,10 +596,10 @@ export type BrowserState = {
   open: boolean
   tabs: BrowserTab[]
   activeTabId: string
+  chatId?: number
   agentBusy: boolean
   agentLabel?: string
   pickerActive: boolean
-  chatId?: number
   consoleErrors: number
   networkErrors: number
 }

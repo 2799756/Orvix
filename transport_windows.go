@@ -75,6 +75,10 @@ func managedAgentTransport(ctx context.Context, args []string, dir string, serve
 				args = append([]string{exe, "-c", `cli_auth_credentials_store="file"`}, args[1:]...)
 			}
 			env = profileEnv(env, pair.codex)
+			env, _, err = applyCodexEnvKey(pair.codex, readCodexEnvTarget(pair.codex), env)
+			if err != nil {
+				return "", err
+			}
 		case "claude.exe":
 			if pair.claude == "" {
 				return "", fmt.Errorf("未启用 Claude Code 实例")

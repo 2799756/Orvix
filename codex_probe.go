@@ -12,6 +12,8 @@ import (
 )
 
 type agentHealth struct {
+	EnvBinding    string `json:",omitempty"`
+	EnvKeySaved   bool   `json:",omitempty"`
 	Login         string
 	Quota         string
 	Plan          string
@@ -72,6 +74,12 @@ func probeCodex(ctx context.Context, dir, home string) (agentHealth, error) {
 		return "", err
 	})
 	health.Managed = managed
+	if managed && health.AuthMode == "" {
+		health.AuthMode = "apikey"
+		if health.Login == "未登录" {
+			health.Login = "未读取到 API 密钥，请更新配置"
+		}
+	}
 	if health.Provider == "" && health.ServiceHost == "" && health.BaseURL == "" {
 		applyCodexConfigSummary(&health, readCodexConfigPublic(home))
 	} else if health.DefaultModel == "" || health.DefaultEffort == "" || !health.DefaultFast {
@@ -84,6 +92,26 @@ func probeCodex(ctx context.Context, dir, home string) (agentHealth, error) {
 		}
 		if !health.DefaultFast && pub.DefaultFast {
 			health.DefaultFast = true
+		}
+	}
+	if !managed {
+		target := readCodexEnvTarget(home)
+		health.EnvBinding = target.Binding
+		if target.Binding != "" {
+			health.BaseURL = target.Base
+		}
+		env, saved, keyErr := applyCodexEnvKey(home, target, profileEnv(os.Environ(), home))
+		health.EnvKeySaved = saved
+		issue := target.issue(env)
+		if keyErr != nil {
+			issue = keyErr.Error()
+		}
+		if issue != "" && ctx.Err() == nil {
+			health.Login = issue
+			health.AuthMode = "custom"
+			health.Windows = nil
+			health.Quota = ""
+			return health, errors.New(issue)
 		}
 	}
 	if err != nil {

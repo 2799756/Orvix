@@ -10064,6 +10064,26 @@ test('对话内账号认证失效时展示清晰重登或改配置提示，不�
 
   // 4. 探测超时文案（含「重新登录」字样）不应误判为认证失效，既保留额度也不阻断发送；重新登录恢复健康后旧认证失败条自动消失。
   window.receiveWorkspace({
+  window.receiveWorkspace({
+    ...basePacket, Chats: [{ ...failedChat, Profile: 'CodexAPI' }],
+    Health: { CodexAPI: { Login: '未读取到 API 密钥，请更新配置', AuthMode: 'apikey', Managed: true } },
+  })
+  await vue.nextTick()
+  assert.equal(vm.accountIssue?.manageId, 'CodexAPI')
+  assert.equal(vm.accountIssue?.login, undefined)
+  const missingEnv = '缺少环境变量 CPA_API_KEY，请检查导入目录中的接口地址。'
+  window.receiveWorkspace({ ...basePacket, Health: { Codex3: { Login: missingEnv, AuthMode: 'custom' } } })
+  await vue.nextTick()
+  assert.equal(vm.accountIssue?.message, missingEnv)
+  assert.equal(vm.accountIssue?.relogin, undefined)
+  assert.equal(vm.accountIssue?.probeId, 'Codex3')
+  assert.match(await renderPanel(vm), /缺少环境变量 CPA_API_KEY[\s\S]*重试检测/)
+  const fallback = '调用未完成。请查看上方报错信息，或检查当前账号连接后重试。'
+  window.receiveWorkspace({ ...basePacket, Chats: [{ ...failedChat, Diagnosis: fallback, Messages: [{ User: false, Body: fallback }] }], Health: {} })
+  await vue.nextTick()
+  assert.match(vm.diagnosisNotice.message, /未保留错误详情/)
+  assert.equal(vm.diagnosisNotice.action, undefined)
+
     ...basePacket,
     Chats: [failedChat],
     Limits: [{ Agent: 'Codex', Name: '5 小时', Remaining: 80, Reset: reset }],
@@ -10784,4 +10804,27 @@ test('手机控制支持从设置的远程控制进入、自动识别网络、�
   assert.equal(vm.globalTab, 'remote')
   assert.equal(vm.remoteVisible, true)
   assert.equal(vm.globalSettingsOpen, true)
+})
+
+test('导入 CPA 目录可直接填写密钥，保存不提交接口或修改外部配置', async () => {
+  const {vm,window,actions}=panel()
+  const health={Login:'未配置 API 密钥',AuthMode:'custom',ServiceHost:'relay.example',EnvBinding:'binding',BaseURL:'http://relay.example/v1'}
+  const packet={State:{Projects:[]},Chats:[],InstanceReady:true,Profiles:['Codex'],Configs:[{Name:'Codex',Label:'CPA',Home:'D:/cpa'}],Health:{Codex:health}}
+  window.receiveWorkspace(packet)
+  vm.openHubAccount('Codex','Codex')
+  await vue.nextTick()
+  assert.equal(vm.editingProvider.EnvBinding,'binding')
+  const html=await renderPanel(vm)
+  assert.ok(html.includes('>自定义</span>'))
+  assert.ok(/配置目录[\s\S]*导入账号密钥[\s\S]*接口地址[\s\S]*http:\/\/relay.example\/v1[\s\S]*复制[\s\S]*[\s\S]*保存密钥/.test(html))
+  assert.ok(!html.includes('传输未加密'))
+  vm.editingProviderKey='private-test-key'
+  await vm.saveProfileConfig()
+  const sent=actions.find(a=>a.Action==='saveCodexProvider')
+  assert.deepEqual({...sent.CodexProvider},{Profile:'Codex',EnvBinding:'binding',Key:'private-test-key'})
+  assert.equal(vm.editingProviderKey,'')
+  window.receiveWorkspace({...packet,CodexProviderSeq:sent.SendID,Health:{Codex:{...health,Login:'已配置',EnvKeySaved:true}}})
+  await vue.nextTick()
+  assert.match(await renderPanel(vm),/已加密保存/)
+  assert.equal(vm.editingProfileDirty,false)
 })

@@ -185,7 +185,7 @@
       </div>
 
       <!-- 未登录 / 连接超时 / 连接失败直接提供「重试」与「登录/重新登录」双入口 -->
-      <div v-if="!selectedAccount.disabled && !selectedAccount.missing && (selectedAccount.problem || selectedAccount.needsLogin)"
+      <div v-if="!selectedAccount.disabled && !selectedAccount.missing && (selectedAccount.problem || selectedAccount.needsLogin) && !(editingProvider?.EnvBinding && instances.health[selectedAccount.id]?.Login === '未配置 API 密钥')"
            class="detailAlertBanner" :class="selectedAccount.needsLogin ? 'info' : 'err'" role="status">
         <div class="detailAlertText">
           <strong>{{ selectedAccount.needsLogin ? '此账号尚未登录' : '账号连接异常' }}</strong>
@@ -237,6 +237,20 @@
         <span v-if="!selectedAccount.p.Claude && selectedAccount.managed === false" class="unmanagedTag">外部目录 · 只读</span>
         <button type="button" class="textBtn detailHomeCopy" @click="copyPlainText(selectedAccount.p.Home, '已复制目录路径')">复制</button>
       </div>
+      <section v-if="editingProvider?.EnvBinding && editingProvider.Profile === selectedAccount.id" class="importedKeyCard" aria-label="导入账号密钥">
+        <div class="detailHomeLine">
+          <span class="detailHomeLabel">接口地址</span>
+          <code class="detailHomePath" :title="editingProvider.BaseURL">{{ editingProvider.BaseURL }}</code>
+          <button type="button" class="textBtn detailHomeCopy" @click="copyPlainText(editingProvider.BaseURL, '已复制接口地址')">复制</button>
+        </div>
+        <form class="importedKeyRow" @submit.prevent="saveProfileConfig()">
+          <label class="detailHomeLabel" for="importedApiKey">API 密钥</label>
+          <input id="importedApiKey" type="password" autocomplete="new-password" aria-label="API 密钥" v-model="editingProviderKey" :disabled="hubBusy"
+                 :placeholder="instances.health[selectedAccount.id]?.EnvKeySaved ? '已加密保存，输入新密钥以替换' : '粘贴 API 密钥'">
+          <button type="submit" class="primary" :disabled="hubBusy || !editingProviderKey.trim()">保存密钥</button>
+        </form>
+        <span v-if="instances.codexProviderNotice" class="codexProbeStatus err" role="status">{{ instances.codexProviderNotice }}</span>
+      </section>
     </section>
 
     <!-- Codex 多账号自动换号：仅多个可用 Codex 账号时直出 1 行清爽开关 -->
@@ -248,7 +262,7 @@
     </div>
 
     <!-- 2. 托管 Codex API / 中转站接口与密钥配置卡（普通非托管账号不渲染空壳配置卡） -->
-    <section v-if="editingProvider && editingProvider.Profile === selectedAccount.id" class="detailSectionCard accountConfigCard" :aria-label="selectedAccount.name + ' 接口与密钥配置'">
+    <section v-if="editingProvider && !editingProvider.EnvBinding && editingProvider.Profile === selectedAccount.id" class="detailSectionCard accountConfigCard" :aria-label="selectedAccount.name + ' 接口与密钥配置'">
       <form @submit.prevent="saveProfileConfig()">
         <div class="configProviderSection">
           <div class="detailSectionHead">

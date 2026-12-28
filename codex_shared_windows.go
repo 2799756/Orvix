@@ -142,6 +142,33 @@ func prepareCodexLoginHome(home, shared string) error {
 	return nil
 }
 
+// 登录账号共享插件和偏好，但不能把 ChatGPT 凭据发往默认目录中的中转站。
+func loginCodexConfig(data []byte) ([]byte, error) {
+	var cfg map[string]any
+	if toml.Unmarshal(data, &cfg) != nil {
+		return nil, fmt.Errorf("无法解析公共 config.toml")
+	}
+	changed := false
+	strip := func(m map[string]any) {
+		for _, k := range []string{"model_provider", "model_providers", "openai_base_url", "chatgpt_base_url", "forced_login_method", "cli_auth_credentials_store"} {
+			if _, ok := m[k]; ok {
+				delete(m, k)
+				changed = true
+			}
+		}
+	}
+	strip(cfg)
+	profiles, _ := cfg["profiles"].(map[string]any)
+	for _, v := range profiles {
+		p, _ := v.(map[string]any)
+		strip(p)
+	}
+	if !changed {
+		return data, nil
+	}
+	return toml.Marshal(cfg)
+}
+
 // syncCodexFile 以默认目录为唯一来源，启动时按需更新副本，防止子进程写回默认账号。
 func syncCodexFile(src, dst string) error {
 	data, err := os.ReadFile(src)
@@ -149,6 +176,12 @@ func syncCodexFile(src, dst string) error {
 		return err
 	}
 	missing := os.IsNotExist(err)
+	if !missing && filepath.Base(src) == "config.toml" {
+		data, err = loginCodexConfig(data)
+		if err != nil {
+			return err
+		}
+	}
 	info, err := os.Lstat(dst)
 	if os.IsNotExist(err) {
 		if missing {

@@ -5,17 +5,12 @@
                 <button class="primaryBtn sm" :disabled="secretSending" @click="openSecrets(true)">查看并授权</button>
               </div>
               <div v-if="unavailable.length" class="composerNote info">{{unavailable[0]}} 尚未连接 <button type="button" class="textBtn" @click="connectFromChat(unavailable[0])">开始使用</button></div>
-              <div v-else-if="accountIssue" class="composerNote" :class="[accountIssue.tone || 'info', { accountIssueNote: !!(accountIssue.adoptAgyId || accountIssue.relogin || accountIssue.manageId) }]" role="status"><span>{{accountIssue.message}}</span>
-                <template v-if="accountIssue.relogin && accountIssue.login!==undefined">
+              <div v-else-if="accountIssue" class="composerNote" :class="[accountIssue.tone || 'info', { accountIssueNote: !!(accountIssue.adoptAgyId || accountIssue.relogin || accountIssue.manageId || accountIssue.probeId) }]" role="status"><span>{{accountIssue.message}}</span>
+                <template v-if="accountIssue.probeId || accountIssue.manageId || (accountIssue.relogin && accountIssue.login!==undefined)">
                   <div class="accountIssueActions">
                     <button v-if="accountIssue.probeId" type="button" class="textBtn" :disabled="!!instances.health[accountIssue.probeId]?.Checking" @click="instances.probe(accountIssue.probeId)">{{ instances.health[accountIssue.probeId]?.Checking ? '检测中…' : '重试检测' }}</button>
-                    <button type="button" class="composerQuickSwitchBtn err" @click="connectFromChat(accountIssue.provider,accountIssue.login)">重新登录</button>
-                  </div>
-                </template>
-                <template v-else-if="accountIssue.manageId">
-                  <div class="accountIssueActions">
-                    <button v-if="accountIssue.probeId" type="button" class="textBtn" :disabled="!!instances.health[accountIssue.probeId]?.Checking" @click="instances.probe(accountIssue.probeId)">{{ instances.health[accountIssue.probeId]?.Checking ? '检测中…' : '重试检测' }}</button>
-                    <button type="button" class="composerQuickSwitchBtn err" @click="openHubAccount(accountIssue.provider,accountIssue.manageId)">修改配置</button>
+                    <button v-if="accountIssue.relogin && accountIssue.login!==undefined" type="button" class="composerQuickSwitchBtn err" @click="connectFromChat(accountIssue.provider,accountIssue.login)">重新登录</button>
+                    <button v-else-if="accountIssue.manageId" type="button" class="composerQuickSwitchBtn err" @click="openHubAccount(accountIssue.provider,accountIssue.manageId)">{{ instances.health[accountIssue.manageId]?.EnvBinding ? '填写密钥' : '修改配置' }}</button>
                   </div>
                 </template>
                 <button v-else-if="accountIssue.login!==undefined" type="button" class="textBtn" @click="connectFromChat(accountIssue.provider,accountIssue.login)">登录</button>

@@ -42,7 +42,7 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
   // 判断账号健康态是否可直接使用（兼容 ChatGPT、API 密钥和无需 OpenAI 登录的自定义提供方）。
   function isReadyHealth(status?: Health) {
     if (!status) return false
-    return !!(status.Login?.startsWith('已登录') || status.Login?.startsWith('已配置') || status.AuthMode === 'custom')
+    return !!(status.Login?.startsWith('已登录') || status.Login?.startsWith('已配置'))
   }
 
   // 判断实例健康态是否已明确指向未登录或认证失效，排除探测超时文案，避免误清额度或误阻断发送。
@@ -331,10 +331,15 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
       if(!p||p.Disabled||!!p.Claude!==claude)return {provider,message:provider+' 账号不可用'}
       const status=health.value[name]
       if(status?.Authenticating)return {provider,message:provider+' · '+status.Login,waiting:true}
+      if(!claude && status?.EnvBinding && !status.Checking && !isReadyHealth(status) && status.Login?.includes('密钥')){
+        return {provider,message:(p.Label?.trim() || name)+' · '+status.Login,manageId:name,tone:'err'}
+      }
+      if(!claude && status?.Login?.startsWith('缺少环境变量'))return {provider,message:status.Login,probeId:name,tone:'err'}
+      if(!claude && status?.Managed && (status.Login==='未登录' || status.Login?.startsWith('未读取到 API 密钥')))return {provider,message:'未读取到 API 密钥，请更新配置',manageId:name,probeId:name,tone:'err'}
       if(status?.Login==='未登录')return {provider,message:provider+' 账号未登录',login:name}
       if(isAuthInvalidHealth(status)){
         const label=p.Label?.trim()||name
-        if(!claude && (status?.AuthMode==='apikey' || status?.Managed)){
+        if(!claude && (status?.AuthMode==='apikey' || status?.AuthMode==='custom' || status?.Managed)){
           return {provider,message:`${label} 认证失败或密钥无效，请更新配置`,manageId:name,probeId:name,tone:'err'}
         }
         return {provider,message:`${label} 登录已失效或被撤销，请重新登录`,login:name,relogin:true,probeId:name,tone:'err'}

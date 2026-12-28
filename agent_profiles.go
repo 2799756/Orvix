@@ -228,6 +228,14 @@ func (s *chatStore) profileChange(action string, p agentProfile) error {
 	if err := writeProfileJSON(file, group); err != nil {
 		return err
 	}
+	if action == "removeProfile" && !p.Claude {
+		if path := codexEnvKeyPath(s.profiles[i].Home); path != "" {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				s.profiles = next
+				return fmt.Errorf("账号已移除，但未能清理本地密钥：%w", err)
+			}
+		}
+	}
 	s.profiles = next
 	return nil
 }
