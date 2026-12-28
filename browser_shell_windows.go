@@ -22,7 +22,8 @@ import (
 
 const (
 	shellBrowserMsg   = 0x802b
-	maxBrowserTabs    = 8
+	maxOwnerTabs      = 8
+	maxBrowserTabs    = 32
 	maxBrowserLogs    = 200
 	defaultBrowserW   = 1280
 	defaultBrowserH   = 800
@@ -33,6 +34,7 @@ const (
 
 // browserTabState 描述单个内置浏览器标签页的公开状态。
 type browserTabState struct {
+	Public       bool   `json:"public,omitempty"`
 	ID           string `json:"id"`
 	URL          string `json:"url"`
 	Title        string `json:"title"`
@@ -66,6 +68,7 @@ type browserNetworkEntry struct {
 
 // browserPickedElement 描述用户在内置浏览器中点选的页面元素上下文。
 type browserPickedElement struct {
+	ChatID    int     `json:"chatId"`
 	URL       string  `json:"url"`
 	Tag       string  `json:"tag"`
 	Selector  string  `json:"selector"`
@@ -81,6 +84,7 @@ type browserPickedElement struct {
 
 // browserSnapshotState 汇总推送给主进程与前端的内置浏览器状态。
 type browserSnapshotState struct {
+	ChatID        int               `json:"chatId"`
 	Open          bool              `json:"open"`
 	Tabs          []browserTabState `json:"tabs"`
 	ActiveTabID   string            `json:"activeTabId"`
@@ -102,6 +106,8 @@ type shellOutbound struct {
 
 // browserShellReq 承载主进程发往 --ui-shell 的浏览器操作参数。
 type browserShellReq struct {
+	ChatID      int     `json:"chatId,omitempty"`
+	Agent       bool    `json:"agent,omitempty"`
 	Op          string  `json:"op"`
 	TabID       string  `json:"tabId,omitempty"`
 	URL         string  `json:"url,omitempty"`
@@ -138,16 +144,17 @@ type browserShellReq struct {
 var (
 	shellStdoutMu sync.Mutex
 	// previewEnvVtbl 等 COM 回调表在子进程内仅初始化一次，避免重复分配回调槽位。
-	browserVtblOnce   sync.Once
-	browserEnvVtbl    [4]uintptr
-	browserCtrlVtbl   [4]uintptr
-	browserNavBegVtbl [4]uintptr
-	browserNavEndVtbl [4]uintptr
-	browserSrcVtbl    [4]uintptr
-	browserTitleVtbl  [4]uintptr
-	browserNewWinVtbl [4]uintptr
-	browserCDPCallTbl [4]uintptr
-	browserCDPEvtTbl  [4]uintptr
+	browserVtblOnce    sync.Once
+	browserEnvVtbl     [4]uintptr
+	browserSuspendVtbl [4]uintptr
+	browserCtrlVtbl    [4]uintptr
+	browserNavBegVtbl  [4]uintptr
+	browserNavEndVtbl  [4]uintptr
+	browserSrcVtbl     [4]uintptr
+	browserTitleVtbl   [4]uintptr
+	browserNewWinVtbl  [4]uintptr
+	browserCDPCallTbl  [4]uintptr
+	browserCDPEvtTbl   [4]uintptr
 )
 
 // writeShellOutbound 以单行 JSON 向主进程写入响应或状态事件。
@@ -231,6 +238,11 @@ type browserPendingCDP struct {
 }
 
 type browserTab struct {
+	owner        int
+	idle         *time.Timer
+	frozen       bool
+	lowMemory    bool
+	suspending   bool
 	id           string
 	shell        *browserShell
 	controller   *shellComObj
@@ -257,29 +269,32 @@ type browserTab struct {
 
 // browserShell 管理 --ui-shell 内嵌的独立 WebView2 多标签浏览器与 CDP 调试引擎。
 type browserShell struct {
-	ui            *uiShell
-	hostHWND      w.HWND
-	env           *shellComObj
-	envLoading    bool
-	envHandler    *browserComHandler
-	envWaiters    []func(error)
-	savedEnvArgs  string
-	hasSavedEnv   bool
-	tabs          []*browserTab
-	activeTabID   string
-	nextTabSeq    int
-	nextCallSeq   uint64
-	cdpCalls      map[uint64]*browserPendingCDP
-	paneOpen      bool
+	currentChat  int
+	views        map[int]*browserView
+	ui           *uiShell
+	hostHWND     w.HWND
+	env          *shellComObj
+	envLoading   bool
+	envHandler   *browserComHandler
+	envWaiters   []func(error)
+	savedEnvArgs string
+	hasSavedEnv  bool
+	tabs         []*browserTab
+
+	nextTabSeq  int
+	nextCallSeq uint64
+	cdpCalls    map[uint64]*browserPendingCDP
+	suspends    map[*browserComHandler]struct{}
+	creating    map[*browserComHandler]struct{}
+
 	layoutVisible bool
 	layoutRect    w.RECT
 	hostHidden    bool
 	offscreen     bool
-	agentBusy     bool
-	agentLabel    string
-	pickerActive  bool
-	queueMu       sync.Mutex
-	queue         []browserPendingOp
+
+	pickerActive bool
+	queueMu      sync.Mutex
+	queue        []browserPendingOp
 }
 
 // newBrowserShell 在无边框壳窗口上创建独立子容器，用于承载右侧内嵌 WebView2 浏览器。
@@ -288,6 +303,8 @@ func newBrowserShell(ui *uiShell) *browserShell {
 	b := &browserShell{
 		ui:       ui,
 		cdpCalls: make(map[uint64]*browserPendingCDP),
+		suspends: make(map[*browserComHandler]struct{}),
+		creating: make(map[*browserComHandler]struct{}),
 	}
 	inst := w.GetModuleHandle(nil)
 	clsName := u("Orvix.BrowserHost.01")
@@ -335,6 +352,7 @@ func initBrowserVtbls() {
 			return 0
 		})
 		ref := syscall.NewCallback(func(this *browserComHandler) uintptr { return 1 })
+		browserSuspendVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onBrowserSuspend)}
 		browserEnvVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onBrowserEnvCompleted)}
 		browserCtrlVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onBrowserCtrlCompleted)}
 		browserNavBegVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onBrowserNavStarting)}
@@ -411,16 +429,22 @@ func (b *browserShell) respond(id uint64, res any, err error) {
 
 // snapshot 构造当前内置浏览器的完整公开状态快照。
 func (b *browserShell) snapshot() browserSnapshotState {
-	st := browserSnapshotState{
-		Open:         b.paneOpen,
-		Tabs:         make([]browserTabState, 0, len(b.tabs)),
-		ActiveTabID:  b.activeTabID,
-		AgentBusy:    b.agentBusy,
-		AgentLabel:   b.agentLabel,
-		PickerActive: b.pickerActive,
+	return b.chatSnapshot(b.currentChat, false)
+}
+
+func (b *browserShell) chatSnapshot(chat int, agent bool) browserSnapshotState {
+	v := b.view(chat)
+	active := v.activeTabID
+	if agent {
+		active = v.agentTab
 	}
+	st := browserSnapshotState{ChatID: chat, Open: v.paneOpen, Tabs: make([]browserTabState, 0, len(b.tabs)), ActiveTabID: active, AgentBusy: v.agentBusy, AgentLabel: v.agentLabel, PickerActive: !agent && b.pickerActive}
 	for _, tab := range b.tabs {
+		if !tab.accessible(chat, agent) {
+			continue
+		}
 		st.Tabs = append(st.Tabs, browserTabState{
+			Public:       tab.owner == 0,
 			ID:           tab.id,
 			URL:          tab.url,
 			Title:        tab.title,
@@ -428,7 +452,7 @@ func (b *browserShell) snapshot() browserSnapshotState {
 			CanGoBack:    tab.canGoBack,
 			CanGoForward: tab.canGoForward,
 		})
-		if tab.id == b.activeTabID {
+		if tab.id == active {
 			for _, c := range tab.consoleLogs {
 				if c.Level == "error" {
 					st.ConsoleErrors++
@@ -521,7 +545,7 @@ func onBrowserEnvCompleted(this *browserComHandler, hr uintptr, env *shellComObj
 // findTab 按编号查找标签页，未指定时返回当前活动标签页。
 func (b *browserShell) findTab(id string) *browserTab {
 	if id == "" {
-		id = b.activeTabID
+		id = b.view(b.currentChat).activeTabID
 	}
 	for _, tab := range b.tabs {
 		if tab.id == id {
@@ -532,18 +556,30 @@ func (b *browserShell) findTab(id string) *browserTab {
 }
 
 // createTab 创建新的 WebView2 浏览器标签页，并在控制器就绪后回调。
-func (b *browserShell) createTab(initialURL string, done func(*browserTab, error)) {
-	if len(b.tabs) >= maxBrowserTabs {
-		done(nil, fmt.Errorf("最多同时打开 %d 个内置浏览器标签页", maxBrowserTabs))
+func (b *browserShell) createTab(chat int, agent bool, initialURL string, done func(*browserTab, error)) {
+	owner := 0
+	if agent {
+		owner = chat
+	}
+	if err := b.tabLimit(owner); err != nil {
+		done(nil, err)
 		return
 	}
+	view := b.view(chat)
 	b.ensureEnv(func(err error) {
+		if err == nil && b.views[chat] != view {
+			err = fmt.Errorf("会话已关闭")
+		}
+		if err == nil {
+			err = b.tabLimit(owner)
+		}
 		if err != nil {
 			done(nil, err)
 			return
 		}
 		b.nextTabSeq++
 		tab := &browserTab{
+			owner:      owner,
 			id:         fmt.Sprintf("tab-%d", b.nextTabSeq),
 			shell:      b,
 			title:      "新标签页",
@@ -555,13 +591,17 @@ func (b *browserShell) createTab(initialURL string, done func(*browserTab, error
 			done(tab, e)
 		})
 		b.tabs = append(b.tabs, tab)
-		b.activeTabID = tab.id
+		view.selectTab(tab, agent)
 		h := (&browserComHandler{vtbl: &browserCtrlVtbl, shell: b, tab: tab}).pin()
-		tab.handlers = append(tab.handlers, h)
+		// 对话可能先于控制器创建完成被删除，回调由宿主持有到 COM 返回。
+		b.creating[h] = struct{}{}
 		r, _, _ := syscall.SyscallN(b.env.vtbl[3], uintptr(unsafe.Pointer(b.env)), uintptr(b.hostHWND), uintptr(unsafe.Pointer(h)))
 		if int32(r) < 0 {
+			delete(b.creating, h)
+			h.unpin()
 			b.removeTabRef(tab.id)
 			tab.finishReady(fmt.Errorf("创建浏览器标签页失败: 0x%x", uint32(r)))
+			b.emitState()
 			return
 		}
 		b.emitState()
@@ -589,6 +629,8 @@ func (tab *browserTab) finishNav(err error) {
 
 func onBrowserCtrlCompleted(this *browserComHandler, hr uintptr, ctrl *shellComObj) uintptr {
 	b := this.shell
+	delete(b.creating, this)
+	defer this.unpin()
 	tab := this.tab
 	if tab == nil || tab.closing {
 		if ctrl != nil {
@@ -811,7 +853,7 @@ func (tab *browserTab) handleCDPEvent(event, raw string) {
 			entry.Line = p.StackTrace.CallFrames[0].LineNumber + 1
 		}
 		tab.appendConsole(entry)
-		if level == "error" && tab.id == tab.shell.activeTabID {
+		if level == "error" && tab.id == tab.shell.view(tab.shell.currentChat).activeTabID {
 			tab.shell.emitState()
 		}
 	case "Runtime.exceptionThrown":
@@ -839,7 +881,7 @@ func (tab *browserTab) handleCDPEvent(event, raw string) {
 			Line:  p.ExceptionDetails.LineNumber + 1,
 			At:    now,
 		})
-		if tab.id == tab.shell.activeTabID {
+		if tab.id == tab.shell.view(tab.shell.currentChat).activeTabID {
 			tab.shell.emitState()
 		}
 	case "Log.entryAdded":
@@ -865,7 +907,7 @@ func (tab *browserTab) handleCDPEvent(event, raw string) {
 			Line:  p.Entry.LineNumber,
 			At:    now,
 		})
-		if level == "error" && tab.id == tab.shell.activeTabID {
+		if level == "error" && tab.id == tab.shell.view(tab.shell.currentChat).activeTabID {
 			tab.shell.emitState()
 		}
 	case "Network.requestWillBeSent":
@@ -919,7 +961,7 @@ func (tab *browserTab) handleCDPEvent(event, raw string) {
 		entry.MimeType = p.Response.MimeType
 		entry.Failed = p.Response.Status >= 400
 		tab.appendNetwork(entry)
-		if entry.Failed && tab.id == tab.shell.activeTabID {
+		if entry.Failed && tab.id == tab.shell.view(tab.shell.currentChat).activeTabID {
 			tab.shell.emitState()
 		}
 	case "Network.loadingFailed":
@@ -940,7 +982,7 @@ func (tab *browserTab) handleCDPEvent(event, raw string) {
 		entry.ErrorText = activityText(p.ErrorText, 256)
 		entry.Failed = true
 		tab.appendNetwork(entry)
-		if tab.id == tab.shell.activeTabID {
+		if tab.id == tab.shell.view(tab.shell.currentChat).activeTabID {
 			tab.shell.emitState()
 		}
 	case "Runtime.bindingCalled":
@@ -948,13 +990,14 @@ func (tab *browserTab) handleCDPEvent(event, raw string) {
 			Name    string `json:"name"`
 			Payload string `json:"payload"`
 		}
-		if json.Unmarshal([]byte(raw), &p) != nil || p.Name != "__orvixPick" || !tab.shell.pickerActive {
+		if json.Unmarshal([]byte(raw), &p) != nil || p.Name != "__orvixPick" || !tab.shell.pickerActive || tab.id != tab.shell.view(tab.shell.currentChat).activeTabID {
 			return
 		}
 		var el browserPickedElement
 		if json.Unmarshal([]byte(p.Payload), &el) != nil {
 			return
 		}
+		el.ChatID = tab.shell.currentChat
 		tab.shell.pickerActive = false
 		if el.URL == "" {
 			el.URL = tab.url
@@ -1057,9 +1100,6 @@ func onBrowserNavCompleted(this *browserComHandler, sender uintptr, args *shellC
 	} else {
 		tab.finishNav(nil)
 	}
-	if tab.shell.agentBusy && tab.id == tab.shell.activeTabID {
-		tab.applyAgentOverlay(true, tab.shell.agentLabel, nil)
-	}
 	tab.shell.emitState()
 	return 0
 }
@@ -1097,9 +1137,17 @@ func onBrowserNewWindow(this *browserComHandler, sender uintptr, args *shellComO
 	if err != nil || clean == "about:blank" {
 		return 0
 	}
-	if len(b.tabs) < maxBrowserTabs {
-		b.createTab(clean, func(*browserTab, error) {})
-	} else if tab := b.findTab(""); tab != nil && tab.webview != nil {
+	tab := this.tab
+	if tab == nil || tab.closing {
+		return 0
+	}
+	if b.tabLimit(tab.owner) == nil {
+		chat := tab.owner
+		if chat == 0 {
+			chat = b.currentChat
+		}
+		b.createTab(chat, tab.owner != 0, clean, func(*browserTab, error) {})
+	} else if tab.webview != nil {
 		syscall.SyscallN(tab.webview.vtbl[5], uintptr(unsafe.Pointer(tab.webview)), uintptr(unsafe.Pointer(u(clean))))
 	}
 	return 0
@@ -1154,9 +1202,15 @@ func (b *browserShell) syncLayout() {
 	var client w.RECT
 	w.GetClientRect(b.ui.hwnd, &client)
 
-	showVisible := b.paneOpen && b.layoutVisible && !b.hostHidden && b.ui.splash == 0 &&
+	showVisible := b.view(b.currentChat).paneOpen && b.layoutVisible && !b.hostHidden && b.ui.splash == 0 &&
 		b.layoutRect.Right-b.layoutRect.Left >= 80 && b.layoutRect.Bottom-b.layoutRect.Top >= 80 &&
-		len(b.tabs) > 0
+		b.view(b.currentChat).activeTabID != ""
+	busy := false
+	for _, tab := range b.tabs {
+		working := b.view(tab.owner).agentBusy
+		busy = busy || working
+		tab.updateIdle(working || (showVisible && tab.id == b.view(b.currentChat).activeTabID))
+	}
 
 	if showVisible {
 		b.offscreen = false
@@ -1181,8 +1235,12 @@ func (b *browserShell) syncLayout() {
 			if tab.controller == nil {
 				continue
 			}
-			active := tab.id == b.activeTabID
-			if active {
+			active := tab.id == b.view(b.currentChat).activeTabID
+			if !active && b.view(tab.owner).agentBusy {
+				off := w.RECT{Left: -4000, Top: -4000, Right: -4000 + defaultBrowserW, Bottom: -4000 + defaultBrowserH}
+				syscall.SyscallN(tab.controller.vtbl[6], uintptr(unsafe.Pointer(tab.controller)), uintptr(unsafe.Pointer(&off)))
+				syscall.SyscallN(tab.controller.vtbl[4], uintptr(unsafe.Pointer(tab.controller)), 1)
+			} else if active {
 				syscall.SyscallN(tab.controller.vtbl[6], uintptr(unsafe.Pointer(tab.controller)), uintptr(unsafe.Pointer(&inner)))
 				syscall.SyscallN(tab.controller.vtbl[4], uintptr(unsafe.Pointer(tab.controller)), 1)
 			} else {
@@ -1193,7 +1251,7 @@ func (b *browserShell) syncLayout() {
 	}
 
 	// Agent 正在执行且需要截图/快照时，保留离屏合成尺寸；平时彻底隐藏以节省资源。
-	if b.agentBusy && len(b.tabs) > 0 {
+	if busy {
 		b.offscreen = true
 		width, height := int32(defaultBrowserW), int32(defaultBrowserH)
 		if b.layoutRect.Right-b.layoutRect.Left >= 320 && b.layoutRect.Bottom-b.layoutRect.Top >= 240 {
@@ -1206,7 +1264,7 @@ func (b *browserShell) syncLayout() {
 			if tab.controller == nil {
 				continue
 			}
-			if tab.id == b.activeTabID {
+			if b.view(tab.owner).agentBusy {
 				syscall.SyscallN(tab.controller.vtbl[6], uintptr(unsafe.Pointer(tab.controller)), uintptr(unsafe.Pointer(&inner)))
 				syscall.SyscallN(tab.controller.vtbl[4], uintptr(unsafe.Pointer(tab.controller)), 1)
 			} else {
@@ -1226,6 +1284,10 @@ func (b *browserShell) syncLayout() {
 }
 
 func (tab *browserTab) closeCOM() {
+	if tab.idle != nil {
+		tab.idle.Stop()
+		tab.idle = nil
+	}
 	tab.closing = true
 	tab.finishReady(fmt.Errorf("标签页已关闭"))
 	tab.finishNav(fmt.Errorf("标签页已关闭"))
@@ -1262,11 +1324,19 @@ func (b *browserShell) removeTabRef(id string) {
 		}
 	}
 	b.tabs = next
-	if b.activeTabID == id {
-		if len(b.tabs) > 0 {
-			b.activeTabID = b.tabs[len(b.tabs)-1].id
-		} else {
-			b.activeTabID = ""
+	for chat, v := range b.views {
+		if v.agentTab == id {
+			v.agentTab = b.lastTab(chat, true)
+		}
+		if v.activeTabID == id {
+			v.activeTabID = b.lastTab(chat, false)
+			if v.activeTabID == "" {
+				v.paneOpen = false
+				if chat == b.currentChat {
+					b.layoutVisible = false
+					b.pickerActive = false
+				}
+			}
 		}
 	}
 }
@@ -1276,6 +1346,14 @@ func (b *browserShell) release() {
 	if b == nil {
 		return
 	}
+	for h := range b.suspends {
+		delete(b.suspends, h)
+		h.unpin()
+	}
+	for h := range b.creating {
+		delete(b.creating, h)
+		h.unpin()
+	}
 	for id, pending := range b.cdpCalls {
 		delete(b.cdpCalls, id)
 		pending.handler.unpin()
@@ -1284,7 +1362,7 @@ func (b *browserShell) release() {
 		tab.closeCOM()
 	}
 	b.tabs = nil
-	b.activeTabID = ""
+	b.views = nil
 	if b.env != nil {
 		syscall.SyscallN(b.env.vtbl[2], uintptr(unsafe.Pointer(b.env)))
 		b.env = nil
@@ -1302,36 +1380,70 @@ func (b *browserShell) release() {
 // handleOp 分发单个内置浏览器控制指令。
 func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 	switch req.Op {
+	case "focusChat":
+		b.focusChat(req.ChatID)
+		return
+	case "deleteChat":
+		b.deleteChat(req.ChatID)
+		b.respond(id, object{"ok": true}, nil)
+		return
+	}
+	if !req.Agent && req.ChatID != b.currentChat {
+		b.respond(id, nil, fmt.Errorf("当前对话已切换"))
+		return
+	}
+	if req.Op == "setAgentState" && !req.Active && b.views[req.ChatID] == nil {
+		b.respond(id, object{"ok": true}, nil)
+		return
+	}
+	v := b.view(req.ChatID)
+	target, err := b.requestTab(req)
+	if err != nil {
+		b.respond(id, nil, err)
+		return
+	}
+	if target != nil && req.Op != "layout" && req.Op != "status" && req.Op != "closeTab" && req.Op != "closePane" && req.Op != "setAgentState" {
+		target.wake()
+		if target.webview == nil && req.Op != "selectTab" && req.Op != "openPane" && !req.NewTab {
+			b.respond(id, nil, fmt.Errorf("标签页正在初始化"))
+			return
+		}
+	}
+	switch req.Op {
 	case "layout":
 		b.layoutVisible = req.Visible
 		b.layoutRect = w.RECT{Left: req.Left, Top: req.Top, Right: req.Right, Bottom: req.Bottom}
-		b.paneOpen = req.PaneOpen || (b.paneOpen && req.Visible)
+
 		b.syncLayout()
-		b.respond(id, b.snapshot(), nil)
+		b.respond(id, b.chatSnapshot(req.ChatID, req.Agent), nil)
 	case "status":
-		b.respond(id, b.snapshot(), nil)
+		b.respond(id, b.chatSnapshot(req.ChatID, req.Agent), nil)
 	case "closePane":
-		b.paneOpen = false
+		v.collapsed = true
+		v.paneOpen = false
 		b.layoutVisible = false
 		b.pickerActive = false
 		b.syncLayout()
 		b.emitState()
-		b.respond(id, b.snapshot(), nil)
+		b.respond(id, b.chatSnapshot(req.ChatID, req.Agent), nil)
 	case "openPane":
-		b.paneOpen = true
+		v.collapsed = false
+		if v.activeTabID == "" {
+			v.activeTabID = b.lastTab(req.ChatID, false)
+		}
+		v.paneOpen = true
 		b.syncLayout()
 		b.emitState()
-		b.respond(id, b.snapshot(), nil)
+		b.respond(id, b.chatSnapshot(req.ChatID, req.Agent), nil)
 	case "open", "navigate":
 		clean, err := validateBrowserURL(req.URL, b.ui.origin)
 		if err != nil {
 			b.respond(id, nil, err)
 			return
 		}
-		b.paneOpen = true
-		tab := b.findTab(req.TabID)
-		if req.NewTab || tab == nil {
-			b.createTab(clean, func(created *browserTab, createErr error) {
+		tab := target
+		if req.NewTab || tab == nil || (!req.Agent && req.Op == "open" && tab.owner != 0) {
+			b.createTab(req.ChatID, req.Agent, clean, func(created *browserTab, createErr error) {
 				if createErr != nil {
 					b.respond(id, nil, createErr)
 					return
@@ -1340,7 +1452,7 @@ func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 			})
 			return
 		}
-		b.activeTabID = tab.id
+		v.selectTab(tab, req.Agent)
 		b.syncLayout()
 		tab.loading = true
 		tab.url = clean
@@ -1357,39 +1469,43 @@ func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 			}
 			target = clean
 		}
-		b.paneOpen = true
-		b.createTab(target, func(created *browserTab, err error) {
+		v.paneOpen = true
+		b.createTab(req.ChatID, false, target, func(created *browserTab, err error) {
 			if err != nil {
 				b.respond(id, nil, err)
 				return
 			}
-			b.respond(id, b.snapshot(), nil)
+			b.respond(id, b.chatSnapshot(req.ChatID, req.Agent), nil)
 		})
 	case "selectTab":
-		tab := b.findTab(req.TabID)
+		tab := target
 		if tab == nil {
 			b.respond(id, nil, fmt.Errorf("标签页不存在"))
 			return
 		}
-		b.activeTabID = tab.id
-		b.pickerActive = false
+		v.selectTab(tab, req.Agent)
+		if req.ChatID == b.currentChat {
+			b.pickerActive = false
+		}
 		b.syncLayout()
 		b.emitState()
-		b.respond(id, b.snapshot(), nil)
+		b.respond(id, b.chatSnapshot(req.ChatID, req.Agent), nil)
 	case "closeTab":
-		tab := b.findTab(req.TabID)
+		tab := target
 		if tab == nil {
-			b.respond(id, b.snapshot(), nil)
+			b.respond(id, b.chatSnapshot(req.ChatID, req.Agent), nil)
 			return
 		}
 		tab.closeCOM()
 		b.removeTabRef(tab.id)
-		b.pickerActive = false
+		if req.ChatID == b.currentChat {
+			b.pickerActive = false
+		}
 		b.syncLayout()
 		b.emitState()
-		b.respond(id, b.snapshot(), nil)
+		b.respond(id, b.chatSnapshot(req.ChatID, req.Agent), nil)
 	case "back", "forward", "reload", "stop", "devtools":
-		tab := b.findTab(req.TabID)
+		tab := target
 		if tab == nil || tab.webview == nil {
 			b.respond(id, nil, fmt.Errorf("当前没有活动标签页"))
 			return
@@ -1411,21 +1527,25 @@ func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 		}
 		tab.refreshMeta()
 		b.emitState()
-		b.respond(id, b.snapshot(), nil)
+		b.respond(id, b.chatSnapshot(req.ChatID, req.Agent), nil)
 	case "setAgentState":
-		b.agentBusy = req.Active
-		b.agentLabel = strings.TrimSpace(req.Label)
-		if b.agentBusy && b.agentLabel == "" {
-			b.agentLabel = "Thinking..."
+		if !req.Active && !v.agentBusy {
+			b.respond(id, object{"ok": true}, nil)
+			return
+		}
+		v.agentBusy = req.Active
+		v.agentLabel = strings.TrimSpace(req.Label)
+		if v.agentBusy && v.agentLabel == "" {
+			v.agentLabel = "Thinking..."
 		}
 		b.syncLayout()
-		if tab := b.findTab(req.TabID); tab != nil && tab.webview != nil {
-			tab.applyAgentOverlay(b.agentBusy, b.agentLabel, nil)
+		if tab := target; tab != nil && tab.webview != nil && !tab.frozen {
+			tab.applyAgentOverlay(nil)
 		}
 		b.emitState()
-		b.respond(id, b.snapshot(), nil)
+		b.respond(id, b.chatSnapshot(req.ChatID, req.Agent), nil)
 	case "startPicker":
-		tab := b.findTab(req.TabID)
+		tab := target
 		if tab == nil || tab.webview == nil {
 			b.respond(id, nil, fmt.Errorf("请先打开一个网页再点选元素"))
 			return
@@ -1437,17 +1557,17 @@ func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 				b.pickerActive = false
 				b.emitState()
 			}
-			b.respond(id, b.snapshot(), err)
+			b.respond(id, b.chatSnapshot(req.ChatID, req.Agent), err)
 		})
 	case "stopPicker":
 		b.pickerActive = false
-		if tab := b.findTab(req.TabID); tab != nil && tab.webview != nil {
+		if tab := target; tab != nil && tab.webview != nil {
 			tab.evalJS(browserPickerStopScript, nil)
 		}
 		b.emitState()
-		b.respond(id, b.snapshot(), nil)
+		b.respond(id, b.chatSnapshot(req.ChatID, req.Agent), nil)
 	case "logs":
-		tab := b.findTab(req.TabID)
+		tab := target
 		if tab == nil {
 			b.respond(id, map[string]any{"console": []any{}, "network": []any{}}, nil)
 			return
@@ -1476,14 +1596,14 @@ func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 			"network": netOut,
 		}, nil)
 	case "clearLogs":
-		if tab := b.findTab(req.TabID); tab != nil {
+		if tab := target; tab != nil {
 			tab.consoleLogs = nil
 			tab.networkLogs = nil
 			b.emitState()
 		}
-		b.respond(id, b.snapshot(), nil)
+		b.respond(id, b.chatSnapshot(req.ChatID, req.Agent), nil)
 	case "snapshot":
-		tab := b.findTab(req.TabID)
+		tab := target
 		if tab == nil || tab.webview == nil {
 			b.respond(id, nil, fmt.Errorf("当前没有已打开的网页，请先调用 browser_open"))
 			return
@@ -1492,7 +1612,7 @@ func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 			b.respond(id, val, err)
 		})
 	case "eval":
-		tab := b.findTab(req.TabID)
+		tab := target
 		if tab == nil || tab.webview == nil {
 			b.respond(id, nil, fmt.Errorf("当前没有已打开的网页，请先调用 browser_open"))
 			return
@@ -1501,7 +1621,7 @@ func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 			b.respond(id, map[string]any{"value": val}, err)
 		})
 	case "screenshot":
-		tab := b.findTab(req.TabID)
+		tab := target
 		if tab == nil || tab.webview == nil {
 			b.respond(id, nil, fmt.Errorf("当前没有已打开的网页"))
 			return
@@ -1525,21 +1645,21 @@ func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 			b.respond(id, map[string]any{"data": out.Data, "url": tab.url, "title": tab.title}, nil)
 		})
 	case "click":
-		tab := b.findTab(req.TabID)
+		tab := target
 		if tab == nil || tab.webview == nil {
 			b.respond(id, nil, fmt.Errorf("当前没有已打开的网页，请先调用 browser_open"))
 			return
 		}
 		b.execClick(tab, id, req)
 	case "type":
-		tab := b.findTab(req.TabID)
+		tab := target
 		if tab == nil || tab.webview == nil {
 			b.respond(id, nil, fmt.Errorf("当前没有已打开的网页，请先调用 browser_open"))
 			return
 		}
 		b.execType(tab, id, req)
 	case "key":
-		tab := b.findTab(req.TabID)
+		tab := target
 		if tab == nil || tab.webview == nil {
 			b.respond(id, nil, fmt.Errorf("当前没有已打开的网页，请先调用 browser_open"))
 			return
@@ -1549,14 +1669,14 @@ func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 			b.respond(id, map[string]any{"ok": err == nil, "url": tab.url, "title": tab.title}, err)
 		})
 	case "scroll":
-		tab := b.findTab(req.TabID)
+		tab := target
 		if tab == nil || tab.webview == nil {
 			b.respond(id, nil, fmt.Errorf("当前没有已打开的网页，请先调用 browser_open"))
 			return
 		}
 		b.execScroll(tab, id, req)
 	case "cdp":
-		tab := b.findTab(req.TabID)
+		tab := target
 		if tab == nil || tab.webview == nil {
 			b.respond(id, nil, fmt.Errorf("当前没有已打开的网页"))
 			return
@@ -1672,24 +1792,20 @@ func (tab *browserTab) evalJS(expr string, done func(any, error)) {
 	})
 }
 
-// applyAgentOverlay 在预览页内绘制不影响点击的浮动 Thinking 状态条与目标高亮框。
-func (tab *browserTab) applyAgentOverlay(active bool, label string, rect map[string]any) {
+// applyAgentOverlay 仅高亮点击或输入的目标，传入 nil 清除高亮。
+func (tab *browserTab) applyAgentOverlay(rect map[string]any) {
 	if tab == nil || tab.webview == nil || tab.closing {
 		return
 	}
-	payload, _ := json.Marshal(map[string]any{
-		"active": active,
-		"label":  label,
-		"rect":   rect,
-	})
+	payload, _ := json.Marshal(rect)
 	expr := "(" + browserAgentOverlayScript + ")(" + string(payload) + ")"
 	tab.evalJS(expr, nil)
 }
 
 func (b *browserShell) execClick(tab *browserTab, id uint64, req browserShellReq) {
 	doClickAt := func(x, y float64, rect map[string]any, desc string) {
-		if b.agentBusy {
-			tab.applyAgentOverlay(true, "Clicking...", rect)
+		if b.view(tab.owner).agentBusy {
+			tab.applyAgentOverlay(rect)
 		}
 		button := "left"
 		buttons := 1
@@ -1780,8 +1896,8 @@ func (b *browserShell) execType(tab *browserTab, id uint64, req browserShellReq)
 			b.respond(id, nil, err)
 			return
 		}
-		if b.agentBusy {
-			tab.applyAgentOverlay(true, "Typing...", rect)
+		if b.view(tab.owner).agentBusy {
+			tab.applyAgentOverlay(rect)
 		}
 		downParams, _ := json.Marshal(map[string]any{"type": "mousePressed", "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1})
 		upParams, _ := json.Marshal(map[string]any{"type": "mouseReleased", "x": x, "y": y, "button": "left", "buttons": 0, "clickCount": 1})
@@ -2102,53 +2218,22 @@ const browserScrollScript = `(opts) => {
   return { ok: true, scrollX: Math.round(window.scrollX), scrollY: Math.round(window.scrollY), scrollHeight: Math.round(document.documentElement.scrollHeight) };
 }`
 
-const browserAgentOverlayScript = `(state) => {
-  const attr = 'data-orvix-overlay';
-  let host = document.querySelector('div[' + attr + '="agent"]');
-  if (!state || !state.active) {
-    if (host) host.remove();
+const browserAgentOverlayScript = `(r) => {
+  let box = document.querySelector('div[data-orvix-overlay="agent"]');
+  if (!r || !(r.w > 0 && r.h > 0)) {
+    if (box) box.remove();
     return true;
   }
-  if (!host) {
-    host = document.createElement('div');
-    host.setAttribute(attr, 'agent');
-    host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
-    const shadow = host.attachShadow({ mode: 'closed' });
-    shadow.innerHTML = '<style>' +
-      '@keyframes ddPulse{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1.05)}}' +
-      '.box{position:fixed;border:2px solid #2563eb;border-radius:6px;background:rgba(37,99,235,.08);box-shadow:0 0 0 2px rgba(37,99,235,.18);transition:all .14s ease;display:none;}' +
-      '.pillWrap{position:fixed;display:flex;align-items:center;gap:8px;transition:all .16s ease;}' +
-      '.pill{background:rgba(15,17,21,.9);color:#f8fafc;border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:4px 12px;font:500 12px/18px "Segoe UI Variable Text","Segoe UI","Noto Sans SC","Microsoft YaHei UI",system-ui,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.28);backdrop-filter:blur(8px);white-space:nowrap;}' +
-      '.dots{display:grid;grid-template-columns:repeat(2,5px);gap:3px;}' +
-      '.dots i{width:5px;height:5px;border-radius:50%;background:#1e293b;box-shadow:0 0 0 1px rgba(255,255,255,.55);animation:ddPulse 1.1s infinite ease-in-out;}' +
-      '.dots i:nth-child(2){animation-delay:.18s}.dots i:nth-child(3){animation-delay:.36s}.dots i:nth-child(4){animation-delay:.54s}' +
-      '</style><div class="box"></div><div class="pillWrap"><span class="pill"></span><span class="dots"><i></i><i></i><i></i><i></i></span></div>';
-    host.__ddShadow = shadow;
-    (document.documentElement || document.body).appendChild(host);
+  if (!box) {
+    box = document.createElement('div');
+    box.setAttribute('data-orvix-overlay', 'agent');
+    box.style.cssText = 'all:initial;position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #2563eb;border-radius:6px;background:rgba(37,99,235,.08);box-shadow:0 0 0 2px rgba(37,99,235,.18);transition:all .14s ease;';
+    (document.documentElement || document.body).appendChild(box);
   }
-  const shadow = host.__ddShadow;
-  const pill = shadow.querySelector('.pill');
-  const wrap = shadow.querySelector('.pillWrap');
-  const box = shadow.querySelector('.box');
-  pill.textContent = state.label || 'Thinking...';
-  const r = state.rect;
-  if (r && r.w > 0 && r.h > 0) {
-    box.style.display = 'block';
-    box.style.left = Math.max(0, r.x - 2) + 'px';
-    box.style.top = Math.max(0, r.y - 2) + 'px';
-    box.style.width = (r.w + 4) + 'px';
-    box.style.height = (r.h + 4) + 'px';
-    const px = Math.min(Math.max(12, r.x + r.w - 110), Math.max(12, window.innerWidth - 150));
-    const py = Math.min(Math.max(12, r.y + r.h + 8), Math.max(12, window.innerHeight - 40));
-    wrap.style.left = px + 'px';
-    wrap.style.top = py + 'px';
-    wrap.style.right = 'auto';
-  } else {
-    box.style.display = 'none';
-    wrap.style.left = 'auto';
-    wrap.style.right = '18px';
-    wrap.style.top = '14px';
-  }
+  box.style.left = Math.max(0, r.x - 2) + 'px';
+  box.style.top = Math.max(0, r.y - 2) + 'px';
+  box.style.width = r.w + 'px';
+  box.style.height = r.h + 'px';
   return true;
 }`
 

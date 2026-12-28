@@ -53,7 +53,7 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   const browserConsoleLogs = ref<BrowserConsoleEntry[]>([])
   const browserNetworkLogs = ref<BrowserNetworkEntry[]>([])
 
-  const browserState = ref<BrowserState>({
+  const emptyBrowser = (): BrowserState => ({
     open: false,
     tabs: [],
     activeTabId: '',
@@ -63,6 +63,7 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
     consoleErrors: 0,
     networkErrors: 0,
   })
+  const browserState = ref(emptyBrowser())
 
   try {
     const savedW = Number(localStorage.getItem('orvix.browserWidth'))
@@ -144,7 +145,7 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
     const key = `${visible ? 1 : 0}:${browserOpen.value ? 1 : 0}:${left}:${top}:${right}:${bottom}`
     if (!force && key === lastLayoutKey) return
     lastLayoutKey = key
-    frameAction('browserLayout', { visible, paneOpen: browserOpen.value, left, top, right, bottom })
+    frameAction('browserLayout', { chatId: state.current.value, visible, paneOpen: browserOpen.value, left, top, right, bottom })
   }
 
   let ro: ResizeObserver | null = null
@@ -175,6 +176,23 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
 
   let paneRevision = 0
   let closingRevision = 0
+  watch(state.current, chatId => {
+    if (!framed.value || !frameAction) return
+    ++paneRevision
+    closingRevision = 0
+    browserOpen.value = false
+    browserBusy.value = false
+    browserLogsOpen.value = false
+    browserConsoleLogs.value = []
+    browserNetworkLogs.value = []
+    browserError.value = ''
+    browserUrlFocused.value = false
+    browserUrlInput.value = ''
+    browserState.value = emptyBrowser()
+    lastLayoutKey = ''
+    frameAction('browserFocus', { chatId })
+  }, { immediate: true, flush: 'sync' })
+
   // 统一调用主进程内置浏览器控制接口，在纯前端预览模式下自动降级为本地模拟状态。
   async function browserAction<T = any>(payload: Record<string, unknown>): Promise<T | null> {
     browserError.value = ''
@@ -184,11 +202,11 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
     }
     const revision = paneRevision
     try {
-      const result = await apiRequest<T>('/api/browser/action', 'POST', payload)
-      if (revision !== paneRevision && result && typeof result === 'object' && 'tabs' in result) return null
+      const result = await apiRequest<T>('/api/browser/action', 'POST', { ...payload, chatId: state.current.value })
+      if (revision !== paneRevision) return null
       return result
     } catch (e: any) {
-      browserError.value = String(e?.message || e)
+      if (revision === paneRevision) browserError.value = String(e?.message || e)
       return null
     }
   }
@@ -202,7 +220,7 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
       const url = rawUrl ? (/^https?:\/\//i.test(rawUrl) ? rawUrl : `http://${rawUrl}`) : 'about:blank'
       if (op === 'newTab' || payload.newTab || !st.tabs.length) {
         const id = `tab-${st.tabs.length + 1}`
-        st.tabs = [...st.tabs, { id, url, title: url === 'about:blank' ? '新标签页' : url.replace(/^https?:\/\//, ''), loading: false, canGoBack: false, canGoForward: false }]
+        st.tabs = [...st.tabs, { id, url, public: true, title: url === 'about:blank' ? '新标签页' : url.replace(/^https?:\/\//, ''), loading: false, canGoBack: false, canGoForward: false }]
         st.activeTabId = id
       } else {
         st.tabs = st.tabs.map(t => t.id === st.activeTabId ? { ...t, url, title: url.replace(/^https?:\/\//, '') } : t)
@@ -214,6 +232,12 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
     } else if (op === 'closeTab') {
       const id = String(payload.tabId || st.activeTabId)
       st.tabs = st.tabs.filter(t => t.id !== id)
+      if (!st.tabs.length) {
+        st.open = false
+        browserOpen.value = false
+        browserLogsOpen.value = false
+        st.pickerActive = false
+      }
       if (st.activeTabId === id) st.activeTabId = st.tabs[st.tabs.length - 1]?.id || ''
     } else if (op === 'closePane') {
       st.open = false
@@ -234,7 +258,11 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   }
 
   function applyState(next?: Partial<BrowserState> | null) {
-    if (!next || typeof next !== 'object') return
+    if (!next || typeof next !== 'object' || (next.chatId != null && next.chatId !== state.current.value)) return
+    if (next.open === false && next.tabs?.length === 0 && browserState.value.tabs.length && browserOpen.value) {
+      ++paneRevision
+      browserOpen.value = false
+    }
     browserState.value = {
       open: !!next.open,
       tabs: Array.isArray(next.tabs) ? next.tabs : [],
@@ -256,6 +284,7 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
 
   // 接收 SSE 推送的浏览器最新状态。
   function receiveBrowserState(next: BrowserState) {
+    if (next?.chatId != null && next.chatId !== state.current.value) return
     // 只有宿主主动推送的打开事件能自动展开，普通操作的返回值只更新标签。
     if (next?.open && !closingRevision && !browserState.value.open && !browserOpen.value) {
       browserOpen.value = true
@@ -265,7 +294,7 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
 
   // 接收用户在内置浏览器中点选的元素上下文，直接插入当前会话输入框便于追问 Agent。
   function receiveBrowserPicked(el: BrowserPickedElement) {
-    if (!el || el.cancelled) return
+    if (!el || el.cancelled || (el.chatId != null && el.chatId !== state.current.value)) return
     const d = draft.value
     const lines = [
       `[页面元素] ${el.url || browserActiveTab.value?.url || ''}`,

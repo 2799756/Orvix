@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const browserMCPGuidance = "预览或调试网页时，优先使用与用户共享的内置浏览器 orvix_browser。"
+const browserMCPGuidance = "预览或调试网页时，优先使用与用户共享的内置浏览器 orvix_browser。浏览器标签按对话隔离，优先复用本对话页面。验证结束后保留页面，除非用户要求关闭。"
 
 type mcpRPCRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -65,7 +65,7 @@ func browserMCPTools() []mcpToolDef {
 	return []mcpToolDef{
 		{
 			Name:        "browser_open",
-			Description: "Open a URL in Orvix's built-in interactive browser pane (visible to both the agent and the user). Automatically opens the browser pane.",
+			Description: "Open a URL in this conversation's browser. Background conversations do not take focus. Keep the page available after verification.",
 			InputSchema: obj(map[string]any{
 				"url":     str("Target http:// or https:// URL (e.g. http://localhost:5173)"),
 				"new_tab": boolean("Open in a new tab instead of reusing the active tab"),
@@ -74,7 +74,7 @@ func browserMCPTools() []mcpToolDef {
 		},
 		{
 			Name:        "browser_tabs",
-			Description: "List open browser tabs, switch to a tab, or close a tab.",
+			Description: "List, select or close this conversation's own tabs. Public tabs and tabs from other conversations are excluded.",
 			InputSchema: obj(map[string]any{
 				"action": map[string]any{"type": "string", "enum": []string{"list", "select", "close"}, "description": "Tab action (defaults to list)"},
 				"tab_id": str("Tab ID for select or close"),

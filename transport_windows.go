@@ -474,7 +474,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 							defer bindSecretScope(turn.browserMCP, q.ID, scope)()
 						}
 						if turn.Write {
-							defer setBrowserAgentOverlay(false, "")
+							defer finishBrowserTurn(q.ID)
 						}
 					}
 				}

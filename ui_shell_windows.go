@@ -361,7 +361,7 @@ type uiShell struct {
 	controller    *shellComObj
 	controller2   *shellComObj
 	webview       *shellComObj
-	webview19     *shellComObj
+
 	envHandler    *shellHandler
 	ctrlHandler   *shellHandler
 	scriptHandler *shellHandler
@@ -473,13 +473,7 @@ func onControllerCompleted(this *shellHandler, hr uintptr, ctrl *shellComObj) ui
 		syscall.SyscallN(st.vtbl[2], stPtr)     // Release
 	}
 
-	// QueryInterface -> ICoreWebView2_19 启用低内存目标等级（COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW = 1）。
-	var wv19 *shellComObj
-	r, _, _ = syscall.SyscallN(wv.vtbl[0], wvPtr, uintptr(unsafe.Pointer(&iidWebView19)), uintptr(unsafe.Pointer(&wv19)))
-	if int32(r) >= 0 && wv19 != nil {
-		s.webview19 = wv19
-		syscall.SyscallN(wv19.vtbl[120], uintptr(unsafe.Pointer(wv19)), 1)
-	}
+	setWebViewLowMemory(wv, true)
 
 	var token uint64
 	syscall.SyscallN(wv.vtbl[23], wvPtr, uintptr(unsafe.Pointer(s.permHandler)), uintptr(unsafe.Pointer(&token))) // add_PermissionRequested
@@ -565,6 +559,27 @@ func onNewWindowRequested(this *shellHandler, sender uintptr, args *shellComObj)
 	return 0
 }
 
+// 旧版运行时缺少对应接口时保留默认策略。
+func webViewInterface(wv *shellComObj, iid *windows.GUID) *shellComObj {
+	var obj *shellComObj
+	hr, _, _ := syscall.SyscallN(wv.vtbl[0], uintptr(unsafe.Pointer(wv)), uintptr(unsafe.Pointer(iid)), uintptr(unsafe.Pointer(&obj)))
+	if int32(hr) < 0 {
+		return nil
+	}
+	return obj
+}
+
+func setWebViewLowMemory(wv *shellComObj, low bool) {
+	if obj := webViewInterface(wv, &iidWebView19); obj != nil {
+		level := uintptr(0)
+		if low {
+			level = 1
+		}
+		syscall.SyscallN(obj.vtbl[120], uintptr(unsafe.Pointer(obj)), level) // put_MemoryUsageTargetLevel
+		syscall.SyscallN(obj.vtbl[2], uintptr(unsafe.Pointer(obj)))
+	}
+}
+
 // setViewHidden 通知 WebView2 暂停不可见页面的合成和前台刷新，保留后台任务连接。
 func (s *uiShell) setViewHidden(hidden bool) {
 	if s.controller == nil {
@@ -613,6 +628,7 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 		Op       string `json:"op"`
 		Dark     *bool  `json:"dark"`
 		Visible  bool   `json:"visible"`
+		ChatID   int    `json:"chatId"`
 		PaneOpen bool   `json:"paneOpen"`
 		Left     int32  `json:"left"`
 		Top      int32  `json:"top"`
@@ -624,10 +640,14 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 	}
 	// 所有窗口操作异步投递到宿主消息循环，避免在 COM 回调内触发模态拖拽或重入。
 	switch q.Op {
+	case "browserFocus":
+		if s.browser != nil {
+			s.browser.enqueue(0, browserShellReq{Op: "focusChat", ChatID: q.ChatID})
+		}
 	case "browserLayout":
 		if s.browser != nil {
 			s.browser.enqueue(0, browserShellReq{
-				Op:       "layout",
+				Op: "layout", ChatID: q.ChatID,
 				Visible:  q.Visible,
 				PaneOpen: q.PaneOpen,
 				Left:     q.Left,
@@ -805,10 +825,6 @@ func (s *uiShell) releaseCOM() {
 	if s.controller2 != nil {
 		syscall.SyscallN(s.controller2.vtbl[2], uintptr(unsafe.Pointer(s.controller2)))
 		s.controller2 = nil
-	}
-	if s.webview19 != nil {
-		syscall.SyscallN(s.webview19.vtbl[2], uintptr(unsafe.Pointer(s.webview19)))
-		s.webview19 = nil
 	}
 	if s.webview != nil {
 		syscall.SyscallN(s.webview.vtbl[2], uintptr(unsafe.Pointer(s.webview)))

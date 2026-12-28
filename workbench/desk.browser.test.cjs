@@ -236,6 +236,25 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     }
     window.receiveWorkspace({Chats,InstanceReady:location.hash.startsWith('#hub'),AgyCatalog:{Models:['gemini-helium','gemini-4-hydrogen'],DefaultModel:'gemini-helium'},State:{Projects:[{ID:'p',Name:'Orvix'}]},Models:[{Model:'gpt-5',InputModalities:['text','image']}],Selected:1})
     await wait();document.querySelectorAll('.brandLogo img').forEach(i=>i.src=logo)
+    if(location.hash.startsWith('#browserChats')){
+      const show=id=>window.receiveBrowserState({chatId:id,open:true,activeTabId:'own',tabs:[
+        {id:'public',public:true,title:'公共文档',url:'http://localhost:8080'},
+        {id:'own',title:Chats[id-1].Title,url:'about:blank'}
+      ]})
+      const select=async id=>{
+        const row=[...document.querySelectorAll('.sessionRow')].find(r=>r.innerText.includes(Chats[id-1].Title))
+        row.click();await wait()
+        if($('.browserPane'))throw Error('切换时残留旧页面')
+        show(id);show(3-id);await wait()
+        if(!$('.browserTab.active')?.innerText.includes(Chats[id-1].Title)||!$('.browserTab[title^="公共标签"]'))throw Error('后台状态覆盖前台或公共页缺失')
+      }
+      show(1);await wait()
+      await select(2);await select(1)
+      window.receiveBrowserState({chatId:1,open:false,tabs:[]});await wait()
+      if($('.browserPane'))throw Error('关闭最后一个标签后面板仍展开')
+      show(1);await wait()
+      return
+    }
     if(location.hash==='#linkMenu'){
       const link=$('.msgItem a[href]'),rect=link.getBoundingClientRect()
       let copied
@@ -1113,6 +1132,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     const child=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--disable-sync','--remote-debugging-pipe',...(['markup','servicesFind','automationSmall','hubSmall','settingsSmall','remoteSettingsInstall','remoteSettingsDark','handoffConfirm'].includes(name)?['--force-dark-mode']:[]),'--user-data-dir='+path.join(dir,'profile-'+name),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']})
     let seq=0,buffer='',sessionId
     const calls=new Map()
+    ['browserChats','1400,820'],['browserChatsSmall','850,720'],
     child.stdio[4].setEncoding('utf8').on('data',data=>{
       const parts=(buffer+data).split('\0');buffer=parts.pop()
       for(const line of parts){const msg=JSON.parse(line);calls.get(msg.id)?.(msg);calls.delete(msg.id)}

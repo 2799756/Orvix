@@ -9839,6 +9839,39 @@ test('右侧内置浏览器收起后忽略迟到的新标签响应，仍允许 A
   assert.equal(browser.browserOpen.value, false)
   await closing
   finish(live)
+test('右侧内置浏览器按对话恢复，忽略后台状态、拾取和迟到响应', async () => {
+  const sandbox = {module:{exports:{}}, require:()=>vue, window:{addEventListener(){}}}
+  moduleScript('./browser.ts').runInNewContext(sandbox)
+  const current = vue.ref(1), draft = vue.ref({text:''}), focus = []
+  let finish
+  const browser = sandbox.module.exports.createBrowser(
+    {isBrowser:true, current, draft, projects:vue.ref([]), project:vue.ref()},
+    {apiRequest:(_, __, payload) => {
+      assert.equal(payload.chatId, 1)
+      return new Promise(resolve => { finish = resolve })
+    }},
+    {framed:vue.ref(true), obscured:vue.ref(false), frameAction(op, data) {
+      if (op === 'browserFocus') focus.push(data.chatId)
+    }},
+  )
+  const a = {chatId:1, open:true, tabs:[{id:'a',url:'http://localhost:5173'}], activeTabId:'a'}
+  browser.receiveBrowserState(a)
+  const pending = browser.browserNewTab()
+  current.value = 2
+  browser.receiveBrowserState(a)
+  browser.receiveBrowserPicked({chatId:1,tag:'button'})
+  finish(a)
+  await pending
+  assert.equal(draft.value.text, '')
+  assert.equal(browser.browserOpen.value, false)
+  assert.equal(browser.browserState.value.tabs.length, 0)
+  current.value = 1
+  browser.receiveBrowserState(a)
+  assert.deepEqual(focus,[1,2,1])
+  assert.equal(browser.browserOpen.value,true)
+  assert.equal(browser.browserState.value.activeTabId,'a')
+})
+
   await opening
   assert.equal(browser.browserOpen.value, false)
   browser.receiveBrowserState(live)
@@ -9862,7 +9895,15 @@ test('右侧内置浏览器面板支持顶栏切换、Agent 状态自动展开�
   })
   vm.create('p1')
   await vue.nextTick()
-
+  browser.receiveBrowserState({...live, tabs: [...live.tabs, {id:'2'}]})
+  browser.receiveBrowserState(live)
+  assert.equal(browser.browserOpen.value, true)
+  browser.receiveBrowserState({open:false, tabs:[]})
+  assert.equal(browser.browserOpen.value, false)
+  browser.receiveBrowserState(live)
+  assert.equal(browser.browserOpen.value, true)
+  await browser.browserCloseTab('1')
+  assert.equal(browser.browserOpen.value, false)
   // 1. 顶栏点击打开后展示空态与运行中本地服务快捷入口。
   vm.toggleBrowser()
   await vue.nextTick()
@@ -9905,6 +9946,7 @@ test('右侧内置浏览器面板支持顶栏切换、Agent 状态自动展开�
   assert.match(vm.draft.text, /#submit-btn[\s\S]*提交订单/)
 
   vm.browserConsoleLogs = [{ level: 'error', text: 'TypeError: boom', url: 'app.js', line: 12, at: Date.now() }]
+  assert.doesNotMatch(liveHtml, /browserFallbackFloat|browserFallbackPill/)
   vm.browserNetworkLogs = [{ method: 'POST', url: 'http://localhost:5173/api/save', status: 500, failed: true, at: Date.now() }]
   vm.sendBrowserErrorsToChat()
   assert.match(vm.draft.text, /TypeError: boom[\s\S]*POST http:\/\/localhost:5173\/api\/save → 500/)

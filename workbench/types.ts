@@ -550,6 +550,7 @@ export type BrowserTab = {
   loading: boolean
   canGoBack: boolean
   canGoForward: boolean
+  public?: boolean
 }
 
 export type BrowserConsoleEntry = {
@@ -580,6 +581,7 @@ export type BrowserPickedElement = {
   role?: string
   text?: string
   html?: string
+  chatId?: number
   x: number
   y: number
   width: number
@@ -594,6 +596,7 @@ export type BrowserState = {
   agentBusy: boolean
   agentLabel?: string
   pickerActive: boolean
+  chatId?: number
   consoleErrors: number
   networkErrors: number
 }

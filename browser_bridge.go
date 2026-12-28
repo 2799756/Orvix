@@ -146,8 +146,14 @@ func currentBrowserMCP(projectID string) *browserMCPConfig {
 	return cfg
 }
 
-// setBrowserAgentOverlay 更新预览浏览器中的 Agent 调试浮动状态条，轮次结束时负责清理。
-func setBrowserAgentOverlay(active bool, label string) {
+func finishBrowserTurn(chatID int) {
+	sendBrowserLifecycle("setAgentState", chatID)
+}
+
+func sendBrowserLifecycle(op string, chatID int) {
+	if chatID <= 0 {
+		return
+	}
 	browserRuntimeMu.RLock()
 	b := browserRuntime
 	browserRuntimeMu.RUnlock()
@@ -156,7 +162,7 @@ func setBrowserAgentOverlay(active bool, label string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, _ = b.call(ctx, browserShellReq{Op: "setAgentState", Active: active, Label: label})
+	_, _ = b.call(ctx, browserShellReq{Op: op, ChatID: chatID, Agent: true})
 }
 
 func (b *browserBridge) forbiddenOrigin() string {
@@ -173,6 +179,13 @@ func (b *browserBridge) state() browserSnapshotState {
 
 // call 向 --ui-shell 发送单次浏览器操作并等待结果或上下文超时。
 func (b *browserBridge) call(ctx context.Context, req browserShellReq) (json.RawMessage, error) {
+	if scope, ok := ctx.Value(secretScopeKey{}).(*secretScope); ok {
+		if scope.browserChatID <= 0 || scope.ctx.Err() != nil {
+			return nil, fmt.Errorf("浏览器会话已结束")
+		}
+		req.ChatID = scope.browserChatID
+		req.Agent = true
+	}
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
@@ -334,6 +347,7 @@ func (d *dashboard) handleBrowserAction(r *http.Request) (any, error) {
 		return nil, fmt.Errorf("内置浏览器未就绪")
 	}
 	var q struct {
+		ChatID     int    `json:"chatId"`
 		Op         string `json:"op"`
 		TabID      string `json:"tabId"`
 		URL        string `json:"url"`
@@ -353,7 +367,7 @@ func (d *dashboard) handleBrowserAction(r *http.Request) (any, error) {
 		}
 		return object{"ok": true}, openURL(clean)
 	case "screenshot":
-		raw, err := d.browser.call(r.Context(), browserShellReq{Op: "screenshot", TabID: q.TabID, FullPage: q.FullPage})
+		raw, err := d.browser.call(r.Context(), browserShellReq{Op: "screenshot", ChatID: q.ChatID, TabID: q.TabID, FullPage: q.FullPage})
 		if err != nil {
 			return nil, err
 		}
@@ -378,7 +392,7 @@ func (d *dashboard) handleBrowserAction(r *http.Request) (any, error) {
 	case "openPane", "closePane", "open", "navigate", "newTab", "selectTab", "closeTab",
 		"back", "forward", "reload", "stop", "devtools", "startPicker", "stopPicker", "logs", "clearLogs", "status":
 		req := browserShellReq{
-			Op:         q.Op,
+			Op: q.Op, ChatID: q.ChatID,
 			TabID:      q.TabID,
 			URL:        q.URL,
 			NewTab:     q.NewTab,

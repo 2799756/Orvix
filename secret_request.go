@@ -25,13 +25,14 @@ type secretGrant struct {
 	response bool
 }
 type secretScope struct {
-	history     *handoffHistory
-	historyOnly bool
-	api         bool
-	readOnly    bool
-	ctx         context.Context
-	ask         func(*secretRequest)
-	mask        *secretMask
+	browserChatID int
+	history       *handoffHistory
+	historyOnly   bool
+	api           bool
+	readOnly      bool
+	ctx           context.Context
+	ask           func(*secretRequest)
+	mask          *secretMask
 }
 type secretScopeKey struct{}
 
@@ -74,6 +75,7 @@ func (m *secretMask) active() bool {
 
 // bindSecretScope 复用同一会话的 CLI 连接，令牌仅在实际执行期间有效。
 func bindSecretScope(cfg *browserMCPConfig, id int, scope *secretScope) func() {
+	scope.browserChatID = id
 	cfg.SecretOnly = scope.readOnly
 	token := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/secret/%d/%t/%t", secretScopeSeed+cfg.Token, id, scope.readOnly, scope.historyOnly))))
 	cfg.Token = token

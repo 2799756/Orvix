@@ -400,9 +400,11 @@ func (store *chatStore) sessionExists(id int) bool {
 // deleteSession 通过外键级联删除正文，保留独立的每日统计。
 func (store *chatStore) deleteSession(id int) error {
 	forgetAgent(id)
-	if store.db == nil {
-		return nil
+	if store.db != nil {
+		if _, err := store.db.Exec("DELETE FROM sessions WHERE id=?", id); err != nil {
+			return err
+		}
 	}
-	_, err := store.db.Exec("DELETE FROM sessions WHERE id=?", id)
-	return err
+	go sendBrowserLifecycle("deleteChat", id)
+	return nil
 }
