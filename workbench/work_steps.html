@@ -29,11 +29,11 @@
   </template>
   <div v-else-if="group.tree" class="workTree">
     <div v-for="a in group.steps" :key="a.ID" class="workStep">
-      <svg v-if="a.Kind==='search' || a.Kind==='read' || a.Kind==='command'" class="workIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path :d="workIcons[a.Kind]"/>
-      </svg>
-      <details v-if="a.Detail && !(a.Kind==='search' && a.Title==='搜索资料')"><summary :title="a.Kind==='search' ? a.Title : undefined">{{workStepTitle(a)}}</summary><pre class="activityDetail">{{ a.Detail }}</pre></details>
-      <span v-else :title="a.Kind==='search' ? (a.Title==='搜索资料' ? a.Detail : a.Title) : undefined">{{workStepTitle(a)}}</span>
+      <details v-if="a.Detail && !(a.Kind==='search' && a.Title==='搜索资料')"><summary :title="a.Kind==='search' ? a.Title : undefined"><!-- include:work_step_icon.html -->{{workStepTitle(a)}}</summary><pre class="activityDetail">{{ a.Detail }}</pre></details>
+      <template v-else>
+        <!-- include:work_step_icon.html -->
+        <span :title="a.Kind==='search' ? (a.Title==='搜索资料' ? a.Detail : a.Title) : undefined">{{workStepTitle(a)}}</span>
+      </template>
       <small v-if="a.Status==='failed'" class="workStepStatus" data-status="failed">失败</small>
       <small v-else-if="a.Status==='running'" class="workStepStatus" data-status="running">执行中</small>
       <small v-else-if="a.Status==='waiting'" class="workStepStatus" data-status="waiting">待确认</small>

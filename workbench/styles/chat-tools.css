@@ -449,11 +449,20 @@
 .workSteps[open] > .treeHeading > small { display: none; }
 /* 同时显示状态与耗时时向右排布，避免多出一行将后续记录顶下去。 */
 .workStep { grid-auto-flow: column; }
-.workStep details { min-width: 0; }
-.workStep details > summary { cursor: pointer; border-radius: var(--radius-xs); color: var(--ink-body); }
+.workStep details { grid-column: 1 / 3; min-width: 0; }
+.workStep details > summary {
+  display: flex;
+  gap: 9px;
+  list-style: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+  color: var(--ink-body);
+}
+.workStep summary .workIcon { flex: none; }
 .workStep details > summary:hover { color: var(--ink); }
 .workStep details[open] > summary { color: var(--ink); font-weight: 500; }
-.workStep details > .activityDetail { margin: 5px 0 3px; }
+.workStep details > .activityDetail { margin: 5px 0 3px 25px; }
 .workStep .workStepStatus[data-status="failed"] { color: var(--red); font-weight: var(--fw-medium); }
 .workStep .workStepStatus[data-status="running"] { color: var(--blue); font-weight: var(--fw-medium); }
 .workStep .workStepStatus[data-status="waiting"] { color: var(--amber); font-weight: var(--fw-medium); }

@@ -5308,7 +5308,7 @@ test('连续读取搜索合并，修改、命令、异常和授权独立显示',
  const events=['read','search','read','edit','command','search','approval','stage'].map((Kind,i)=>({
   ID:String(i),Kind,Title:i===7?'模型推理处理':'操作'+i,
   Status:['done','done','done','done','done','failed','waiting','running'][i],
-  Detail:i===1?'搜索详情':''
+  Detail:i===1?'搜索详情':i===4?'命令输出':''
  }))
  const groups=vm.workGroups(events)
  assert.deepEqual(Array.from(groups,g=>g.steps.length),[3,1,1,1,1,1])
@@ -5318,7 +5318,7 @@ test('连续读取搜索合并，修改、命令、异常和授权独立显示',
  const html=await renderPanel(vm)
  assert.match(html,/已搜索 1 次，已读取 2 次.*workTree.*搜索详情.*操作3.*操作4.*操作5.*失败.*操作6.*待确认/s)
  assert.equal((html.match(/class="workHeading[^"]*"[^>]*>\s*<svg class="workIcon"/g)||[]).length,5)
- assert.equal((html.match(/class="workStep">\s*<svg class="workIcon"/g)||[]).length,5)
+ assert.equal((html.match(/class="workStep">(?:<!--\[-->|<details><summary[^>]*>)?\s*<svg class="workIcon"/g)||[]).length,5)
 })
 
 test('对话锚点按提问定位，筛选后保留消息索引，回看时暂停跟随',async()=>{
@@ -5341,6 +5341,7 @@ test('对话锚点按提问定位，筛选后保留消息索引，回看时暂�
  await Promise.resolve()
  vm.jumpTurn(2)
  assert.equal(vm.history.scrollTop,318)
+ assert.match(html,/<summary[^>]*>\s*<svg class="workIcon"[^>]*><path[^>]*><\/path><\/svg>\s*操作4<\/summary>/)
  assert.equal(vm.currentTurn,2)
  assert.equal(vm.scrollLocked,true)
  vm.history.scrollTop=800;vm.trackScroll()
@@ -8478,12 +8479,12 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
   assert.equal(vm.current, origSessionId)
   assert.equal(actions.some(a => a.Action === 'switchAgyAccount'), false)
   const inactiveHtml = await renderPanel(vm)
-  assert.match(inactiveHtml, /设为默认[\s\S]*agyInactiveCard[\s\S]*已登录[\s\S]*在模型选择器显示/)
   await vm.selectRailItem(agyGroup().items.find(i => i.id === accBId))
   window.receiveWorkspace({ ...basePacket, AgyCurrent: '', AgyAccounts: [accA, accB, accNoSnap] })
   window.receiveWorkspace({ ...basePacket, AgyAccounts: [accA, accB, accNoSnap] })
   await vue.nextTick()
   assert.equal(vm.hubView.id, accBId)
+  assert.match(inactiveHtml, /设为默认[\s\S]*agyInactiveCard[\s\S]*已登录[\s\S]*在模型选择器显示/)
   assert.doesNotMatch(inactiveHtml, /modelCatalogCard|accountQuotaRow/)
   // 全局用量按钮仍展示最低余量，只检查非活跃账号详情卡内的百分比。
   assert.doesNotMatch(inactiveHtml.match(/agyInactiveCard[\s\S]*?<\/section>/)[0], /62%/)
@@ -8529,7 +8530,6 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
   window.receiveWorkspace({
     ...basePacket, AgyCurrent: '', AgyNeedsLogin: true,
     AgyAccounts: [accA, accBRenamed, accNoSnap],
-  })
   assert.match(noSnapHtml, /刷新此账号的登录状态/)
   const beforeRefresh = actions.length
   await Promise.all([vm.refreshAgy(), vm.refreshAgy()])
@@ -8537,6 +8537,7 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
   assert.equal(actions.at(-1).Action, 'refreshAgyAccount')
   assert.equal(actions.at(-1).AgyAccount.ID, accNoSnapId)
 
+  })
   await vm.chooseProvider('Antigravity')
   assert.deepEqual(Array.from(vm.agyRecoverableAccounts, a => a.ID), [curId, accBId])
   const blankHtml = await renderPanel(vm)
@@ -9838,7 +9839,6 @@ test('右侧内置浏览器收起后忽略迟到的新标签响应，仍允许 A
 })
 
 test('右侧内置浏览器面板支持顶栏切换、Agent 状态自动展开、元素拾取入稿与报错一键发给 Agent', async () => {
-  const { vm, window } = panel()
 test('右侧内置浏览器按对话恢复，忽略后台状态、拾取和迟到响应', async () => {
   const sandbox = {module:{exports:{}}, require:()=>vue, window:{addEventListener(){}}}
   moduleScript('./browser.ts').runInNewContext(sandbox)
@@ -9872,6 +9872,7 @@ test('右侧内置浏览器按对话恢复，忽略后台状态、拾取和迟�
   assert.equal(browser.browserState.value.activeTabId,'a')
 })
 
+  const { vm, window } = panel()
   window.receiveWorkspace({
     State: { Projects: [{ ID: 'p1', Name: 'Demo', Dir: 'D:/demo' }] },
     Chats: [],
@@ -9945,8 +9946,8 @@ test('右侧内置浏览器按对话恢复，忽略后台状态、拾取和迟�
 test('Codex 账号认证失效（401/令牌撤销）时隐藏过期额度条，避免同时显示连接异常与旧剩余额度', async () => {
   const { vm, window } = panel()
   const reset = Date.now() + 3 * 3600 * 1000
-  window.receiveWorkspace({
   assert.doesNotMatch(liveHtml, /browserFallbackFloat|browserFallbackPill/)
+  window.receiveWorkspace({
     State: { Projects: [{ ID: 'p1', Name: 'Demo', Dir: 'D:/demo' }] },
     Chats: [],
     InstanceReady: true,
@@ -10063,7 +10064,6 @@ test('对话内账号认证失效时展示清晰重登或改配置提示，不�
       Codex3: { Login: '连接超时，请检查网络/代理或重新登录', AuthMode: 'chatgpt' },
     },
   })
-  await vue.nextTick()
   window.receiveWorkspace({
     ...basePacket, Chats: [{ ...failedChat, Profile: 'CodexAPI' }],
     Health: { CodexAPI: { Login: '未读取到 API 密钥，请更新配置', AuthMode: 'apikey', Managed: true } },
@@ -10084,6 +10084,7 @@ test('对话内账号认证失效时展示清晰重登或改配置提示，不�
   assert.match(vm.diagnosisNotice.message, /未保留错误详情/)
   assert.equal(vm.diagnosisNotice.action, undefined)
 
+  await vue.nextTick()
   assert.equal(vm.instances.isAuthInvalidHealth(vm.instances.health.Codex3), false)
   assert.equal(vm.accountIssue, undefined)
   assert.equal(vm.composerAction.disabled, false)
