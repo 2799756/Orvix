@@ -1,33 +1,18 @@
-/* 主画布与侧栏保持纯粹哑光质感（保留 /wallpaper.jpg 资源引用与无障碍回退），玻璃与镜面高光聚焦在输入岛、卡片、按钮与悬浮弹层。 */
+/* 主画布沿用基础纯色背景，避免加载被完全遮挡的壁纸。 */
 @media not (prefers-reduced-transparency: reduce) {
   @media (forced-colors: none) {
     .appShell {
       position: relative;
       z-index: 0;
-      background:
-        linear-gradient(var(--bg), var(--bg)),
-        url("/wallpaper.jpg") center / cover no-repeat,
-        var(--bg);
     }
     .workspace, .composerFooter { background: transparent; }
     .sidebar { background: var(--side); }
     .mainTop { background: color-mix(in srgb, var(--bg) 96%, transparent); }
     .appStatusBar { background: color-mix(in srgb, var(--side) 78%, var(--bg)); }
 
-    /* 悬浮液态玻璃输入岛：磨砂层放在 ::before，确保模型选择器与权限浮层仍按视口精准定位。 */
+    /* 输入框下方是纯色，直接绘制高光，避免常驻的背景模糊合成层。 */
     .composerCard:not(.fullscreen) {
       position: relative;
-      background: transparent;
-      border-color: var(--line-strong);
-      box-shadow: var(--shadow-composer);
-    }
-    .composerCard:not(.fullscreen)::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      border-radius: inherit;
-      z-index: -1;
-      pointer-events: none;
       background: var(--composer-sheen), var(--glass-composer);
     }
     .composerCard:not(.fullscreen):focus-within {
@@ -74,12 +59,9 @@
   border-radius: var(--radius-pop);
   box-shadow: var(--shadow-pop), 0 0 0 0.5px var(--glass-edge);
 }
-/* 支持毛玻璃且未开启减少透明或高对比度时，仅输入岛、浮层菜单、选择器与轻提示启用细腻高斯模糊与色彩提亮 */
+/* 仅在菜单、选择器和提示浮层打开时启用背景模糊。 */
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-    .composerCard:not(.fullscreen)::before {
-      backdrop-filter: blur(22px) saturate(175%);
-    }
     .menuPopover, .contextMenu, .suggestMenu, .agentPopover, .gitMenuList, .shellHistory, .toastBubble, .chatSearchBar, .scrollBottomBtn {
       background: var(--popover-glass);
       background-image: var(--sheen);

@@ -12,7 +12,7 @@ const { code } = compile(template, { mode: 'module', hoistStatic: true })
 const source = fs.readFileSync('panel.ts', 'utf8')
 buildSync({
   stdin: { contents: "import './styles/index.css'\n" + code + "\nimport * as VueRuntime from 'vue'\nconst renderPane=((Vue)=>{"+pane.code+"})(VueRuntime)\n" + source, resolveDir: process.cwd(), loader: 'ts' },
-  bundle: true, minify: true, outfile: 'assets/ui.js', external: ['/wallpaper.jpg'], target: 'es2022',
+  bundle: true, minify: true, outfile: 'assets/ui.js', target: 'es2022',
   loader: { '.woff2': 'dataurl' },
   banner: { css: '/*!\n' + fs.readFileSync(require.resolve('@fontsource-variable/inter/LICENSE'), 'utf8') + '\n*/' },
   nodePaths: [require('node:path').dirname(require.resolve('vue/package.json')) + '/..'],

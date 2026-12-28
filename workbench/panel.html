@@ -146,7 +146,7 @@
             <span>对话</span>
             <svg class="sectionChevron" :class="{ open: !collapsed[standaloneChat] }" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
           </button>
-          <div v-show="!collapsed[standaloneChat]" class="sessionList">
+          <div v-if="!collapsed[standaloneChat]" class="sessionList">
             <template v-for="s in visible(standaloneChat)" :key="s.ID"><!-- include:session_list.html --></template>
           </div>
         </section>
@@ -221,7 +221,7 @@
           </div>
 
           <!-- 会话列表（极简轻盈） -->
-          <div v-show="projectExpanded(p.ID)" class="sessionList">
+          <div v-if="projectExpanded(p.ID)" class="sessionList">
             <template v-for="s in visible(p.ID)" :key="s.ID"><!-- include:session_list.html --></template>
           </div>
         </section>

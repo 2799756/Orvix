@@ -100,7 +100,7 @@ func TestShellSplash(t *testing.T) {
 	}
 }
 
-// TestShellBrowserEnv 验证主界面覆盖旧参数、保留其他环境项及默认 GPU 和 V8 策略。
+// TestShellBrowserEnv 验证仅工作台使用节省内存的 V8 策略，保留 GPU 加速与默认堆上限。
 func TestShellBrowserEnv(t *testing.T) {
 	base := []string{
 		"PATH=C:\\Windows",
@@ -114,6 +114,9 @@ func TestShellBrowserEnv(t *testing.T) {
 	for _, kv := range got {
 		if strings.HasPrefix(kv, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=") {
 			count++
+			if !strings.Contains(kv, "--js-flags=--optimize-for-size") || strings.Contains(previewBrowserArg, "--optimize-for-size") {
+				t.Fatal("V8 内存优化应仅作用于工作台")
+			}
 			if strings.Contains(kv, "--max-old-space-size") {
 				t.Fatalf("unexpected V8 heap limit: %s", kv)
 			}

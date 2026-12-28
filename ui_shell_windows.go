@@ -42,8 +42,8 @@ const (
 	flashwTray      uint32 = 0x00000002
 	flashwTimerNoFG uint32 = 0x0000000C
 
-	// 裁剪后台特性，保留 WebView2 默认的 GPU 加速、合成策略和 V8 堆上限。
-	webviewTrimArgs = "--renderer-process-limit=1 " +
+	// 流式回复期间让 V8 优先节省内存，保留默认堆上限和 GPU 加速。预览浏览器使用独立参数。
+	webviewTrimArgs = "--renderer-process-limit=1 --js-flags=--optimize-for-size " +
 		"--disable-extensions --disable-background-networking --disable-sync " +
 		"--disable-component-update --disable-default-apps --disable-translate " +
 		"--disable-features=msEdgeSmartScreen,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion"

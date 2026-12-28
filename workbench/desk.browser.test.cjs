@@ -177,6 +177,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   const input=(el,v)=>{el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}))}
   async function check(){
     const Chats=['登录页交互','检查服务启动','校验权限','整理接口文档'].map((Title,i)=>({Title,Partial:'',ID:i+1,SendID:10+i,Project:'p',Lead:'Codex',Status:['已完成','进行中','待确认','失败'][i],Model:'gpt-5',Messages:[{User:true,Body:Title},{Label:'Codex',Body:['已调整登录页表单，等待验收。','正在检查前端启动命令和后端健康检查。','需要你确认操作。','服务启动失败。'][i]}]}))
+    if(location.hash==='#collapse')Chats.push({...Chats[0],ID:5,Project:':chat',Title:'独立对话'})
     if(location.hash.startsWith('#children')){
       if(!singleChild)Chats.push({ID:7,ParentID:1,Project:'p',Title:'审查项目配置',SubTask:'审查项目配置',Lead:'Codex',Model:'gpt-5',Status:idleChildren?'已完成':'进行中',Messages:[]})
       window.openWorker=cmd=>{
@@ -412,6 +413,21 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       push('进行中',messages);await wait()
       push('已完成',[...messages,{Label:'Antigravity',Body:'请在客户端设置里查看。',Context:true}]);await wait()
       if(field().value||button().querySelector('rect')||!button().disabled)throw Error('回复完成后未复位 '+button().title+' '+document.title)
+      return
+    }
+    if(location.hash==='#collapse'){
+      const draft='折叠后继续编辑'
+      input($('.composerInput'),draft)
+      for(const [group,toggle] of [['.projGroup','.caretBtn'],['.standaloneGroup','.sideSectionHead']]){
+        const root=$(group)
+        const rows=()=>[...root.querySelectorAll('.sessionTitle')].map(el=>el.textContent).join('|')
+        const before=rows()
+        if(!before)throw Error('缺少会话列表 '+group)
+        root.querySelector(toggle).click();await wait()
+        if(root.querySelector('.sessionItem'))throw Error('折叠后仍挂载会话行 '+group)
+        root.querySelector(toggle).click();await wait()
+        if(rows()!==before || $('.composerInput').value!==draft)throw Error('展开后会话或草稿丢失 '+group)
+      }
       return
     }
     if(location.hash==='#chat'||location.hash==='#frame')return
@@ -1158,7 +1174,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     ['htmlDemo','1280,760'],['htmlDemoSmall','540,640'],
     ['linkMenu','900,650'],
     ['services','1210,790'],['servicesFind','590,690'],['servicesTable','1120,720'],['fileLine','1050,730'],['historyFind','1120,720'],
-    ['sentImages','710,710'],['sendReply','1150,810'],
+    ['sentImages','710,710'],['sendReply','1150,810'],['collapse','1150,810'],
     ['childrenSingle','1280,760'],['childrenIdle','1440,820'],['childrenList','1440,820'],['children','1440,820'],['childrenSmall','570,660'],['typography','1360,840'],['searchReply','1200,920'],
     ['fullAccess','900,690'],['fullAccessMenu','570,620'],
     ['splitPicker','640,540'],['splitPickerWide','720,540'],['shortTerminal','640,480'],['fileDrawer','640,480'],['fileDrawerTall','680,720'],['fileDrawerWide','1320,800'],

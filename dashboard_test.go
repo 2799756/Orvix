@@ -107,9 +107,12 @@ func TestDashboardAuth(t *testing.T) {
 	}
 	page := request("/", "", host, c)
 	css := request("/ui.css", "", host, c)
-	if css.Code != 200 || !strings.HasPrefix(css.Header().Get("Content-Type"), "text/css") || !strings.Contains(css.Body.String(), "/wallpaper.jpg") ||
+	if css.Code != 200 || !strings.HasPrefix(css.Header().Get("Content-Type"), "text/css") || !strings.Contains(css.Body.String(), ".appShell") ||
 		!strings.Contains(page.Body.String(), `href="/ui.css"`) || !strings.Contains(page.Body.String(), `src="/ui.js"`) {
 		t.Fatal("工作台静态资源引用异常")
+	}
+	if strings.Contains(css.Body.String(), "/wallpaper.jpg") {
+		t.Fatal("纯色工作台不应请求被遮挡的壁纸")
 	}
 	if request("/ui.js", "", host, c).Code != 200 || page.Code != 200 {
 		t.Fatal("资源不可用")
