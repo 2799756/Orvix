@@ -23,6 +23,8 @@ func TestCodexTurn(t *testing.T) {
 {"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"turn","delta":"正在分析"}}
 {"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"turn","delta":"，请确认"}}
 {"method":"item/commandExecution/requestApproval","id":7,"params":{"threadId":"thread","turnId":"turn","command":"go test ."}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"turn","delta":"继"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"turn","delta":"续"}}
 {"method":"item/completed","params":{"threadId":"other","turnId":"turn","item":{"type":"agentMessage","text":"别的会话"}}}
 {"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"agentMessage","text":"完成","phase":"final_answer"}}}
 {"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"completed"}}}
@@ -54,7 +56,7 @@ func TestCodexTurn(t *testing.T) {
 	if len(limits) != 3 || limits[2].Remaining != 88 || limits[2].Name != "5 小时" {
 		t.Fatal(limits)
 	}
-	if err != nil || body != "完成" || delta != "正在分析，请确认" || !strings.Contains(approval, "go test .") {
+	if err != nil || body != "完成" || delta != "正在分析，请确认继续" || !strings.Contains(approval, "go test .") {
 		t.Fatal(err, body, delta, approval)
 	}
 	if len(previews) != 1 || previews[0].Patch != "+ok\n" {
@@ -612,6 +614,22 @@ func TestRunningAttachments(t *testing.T) {
 		}
 		if !strings.Contains(body, "项目内容") || !strings.Contains(body, "上传内容") || s.Messages[0].Body != "检查" || !strings.Contains(s.Messages[0].Label, "a.txt") {
 			t.Fatal(mode)
+		}
+	}
+}
+
+func TestCodexTurnFailureDetail(t *testing.T) {
+	for _, info := range []string{`"other"`, `{"httpConnectionFailed":{"httpStatusCode":502}}`} {
+		frames := `{"id":1,"result":{}}
+{"id":4,"result":{"config":{}}}
+{"id":2,"result":{"thread":{"id":"thread"},"model":"model-a","sandbox":{"type":"workspaceWrite"}}}
+{"id":3,"result":{"turn":{"id":"turn"}}}
+{"method":"error","params":{"threadId":"thread","turnId":"turn","willRetry":false,"error":{"message":"Missing environment variable: CPA_API_KEY; token=private123","codexErrorInfo":` + info + `}}}
+`
+		var out strings.Builder
+		_, err := codexTurn(t.Context(), strings.NewReader(frames), &out, agentRequest{ID: 1, Lead: "Codex", Thread: "thread", Model: "model-a", Write: true}, t.TempDir(), "测试", make(chan string), func(agentEvent) {})
+		if err == nil || !strings.Contains(err.Error(), "CPA_API_KEY") || strings.Contains(err.Error(), "private123") {
+			t.Errorf("detail: %v", err)
 		}
 	}
 }

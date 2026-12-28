@@ -4148,13 +4148,13 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       }
     }
     const legacyFallback = '调用未完成。请检测实例连接，打开会话查看具体错误。'
-    const message = s.Diagnosis === legacyFallback
-      ? '调用未完成。请查看上方报错信息，或检查当前账号连接后重试。'
+    const message = s.Diagnosis === legacyFallback || s.Diagnosis === '调用未完成。请查看上方报错信息，或检查当前账号连接后重试。'
+      ? '这次调用未保留错误详情，请重试。'
       : s.Diagnosis
-    const skipLocalHistory = /找不到\s*CLI|目录不可用|调用频率或额度受限/.test(message)
+    const threadFailure = /无法恢复原生线程|原会话|切换到本地历史/.test(message)
     return {
       message,
-      action: !skipLocalHistory && canSwitchLocalHistory(s) ? { kind: 'localHistory', label: '切换到本地历史' } : undefined,
+      action: threadFailure && canSwitchLocalHistory(s) ? { kind: 'localHistory', label: '切换到本地历史' } : undefined,
     }
   })
   const palette = ref(false)

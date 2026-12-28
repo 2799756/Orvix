@@ -649,6 +649,6 @@ func agentDiagnosis(stage, body string) string {
 }
 
 const (
-	unknownAgentDiagnosis  = "调用未完成。请查看上方报错信息，或检查当前账号连接后重试。"
+	unknownAgentDiagnosis  = "调用未完成，请检查当前账号配置和服务连接。"
 	missingThreadDiagnosis = "无法恢复原生线程。检查绑定的实例，或切换到本地历史继续对话。"
 )

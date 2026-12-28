@@ -17,6 +17,39 @@ import (
 	"time"
 )
 
+type codexTurnError struct {
+	Message        string
+	CodexErrorInfo json.RawMessage
+}
+
+// 兼容字符串错误码和带 HTTP 状态的对象，只提取公开字段。
+func (e codexTurnError) detail() string {
+	msg := activityText(e.Message, 1024)
+	var code string
+	if json.Unmarshal(e.CodexErrorInfo, &code) != nil {
+		var fields map[string]struct{ HTTPStatusCode int }
+		if json.Unmarshal(e.CodexErrorInfo, &fields) == nil && len(fields) == 1 {
+			for name, v := range fields {
+				code = name
+				if v.HTTPStatusCode >= 100 && v.HTTPStatusCode <= 599 {
+					code += fmt.Sprintf(" HTTP %d", v.HTTPStatusCode)
+				}
+			}
+		}
+	}
+	code = activityText(code, 100)
+	if msg == "" && code == "" {
+		return "服务未返回错误详情。"
+	}
+	if msg == "" {
+		return code
+	}
+	if code == "" || code == "other" || strings.Contains(msg, code) {
+		return msg
+	}
+	return msg + "（" + code + "）"
+}
+
 type rpcFields map[string]any
 type codexRPC struct {
 	lastTurn string
@@ -366,7 +399,7 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 			ItemID, ThreadID, TurnID, Delta, ThreadName string
 			TokenUsage                                  *codexTokens
 			WillRetry                                   *bool
-			Error                                       *struct{ Message, CodexErrorInfo string }
+			Error                                       *codexTurnError
 			Item                                        struct {
 				ID, Type, Text, Phase, Status, Command, Cwd, AggregatedOutput, Tool, Server, Query, Path string
 				ExitCode                                                                                 *int
@@ -376,7 +409,7 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 			Turn struct {
 				ID, Status string
 				Items      []struct{ Type, Text, Phase string }
-				Error      *struct{ Message string }
+				Error      *codexTurnError
 			}
 		}
 		if err = json.Unmarshal(f.Params, &p); err != nil {
@@ -423,7 +456,7 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 				continue
 			}
 			if p.WillRetry == nil || !*p.WillRetry {
-				return "", fmt.Errorf("Codex：%s", agentDiagnosis("", p.Error.Message+" "+p.Error.CodexErrorInfo))
+				return "", fmt.Errorf("Codex：%s", p.Error.detail())
 			}
 			emit(agentEvent{ID: q.ID, Agent: "Codex", Activity: "连接异常，Codex 正在重试"})
 		case "thread/tokenUsage/updated":
@@ -600,7 +633,7 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 				continue
 			}
 			if p.Turn.Error != nil {
-				return "", fmt.Errorf("Codex：%s", activityText(p.Turn.Error.Message, 1024))
+				return "", fmt.Errorf("Codex：%s", p.Turn.Error.detail())
 			}
 			// 兼容只在终帧携带最终答案的服务端，不把进度说明当成结果。
 			if p.Turn.Status == "completed" {
@@ -647,7 +680,7 @@ func (c *codexRPC) compact(thread string, id int, emit func(agentEvent)) (string
 			}
 			if string(f.ID) == "3" {
 				if f.Error != nil {
-					return "", fmt.Errorf("Codex 压缩失败：%s", f.Error.Message)
+					return "", fmt.Errorf("Codex 压缩失败：%s", activityText(f.Error.Message, 1024))
 				}
 				accepted = true
 			}
@@ -657,14 +690,8 @@ func (c *codexRPC) compact(thread string, id int, emit func(agentEvent)) (string
 			ThreadID, TurnID string
 			Turn             struct {
 				ID, Status string
-				Error      *struct {
-					Message        string `json:"message"`
-					CodexErrorInfo string `json:"codexErrorInfo"`
-				}
-			}
-			Error *struct {
-				Message        string `json:"message"`
-				CodexErrorInfo string `json:"codexErrorInfo"`
+			Error      *codexTurnError
+				Error      *codexTurnError
 			}
 			WillRetry  bool
 			TokenUsage *codexTokens
@@ -679,7 +706,7 @@ func (c *codexRPC) compact(thread string, id int, emit func(agentEvent)) (string
 			}
 		case "error":
 			if !p.WillRetry && p.Error != nil && turn != "" && p.TurnID == turn {
-				return "", fmt.Errorf("Codex 压缩失败：%s", agentDiagnosis("", p.Error.Message+" "+p.Error.CodexErrorInfo))
+				return "", fmt.Errorf("Codex 压缩失败：%s", p.Error.detail())
 			}
 		case "thread/tokenUsage/updated":
 			if p.TokenUsage != nil && turn != "" && p.TurnID == turn {
@@ -689,7 +716,10 @@ func (c *codexRPC) compact(thread string, id int, emit func(agentEvent)) (string
 			if turn == "" || p.Turn.ID != turn {
 				continue
 			}
-			if p.Turn.Status != "completed" || p.Turn.Error != nil {
+			if p.Turn.Error != nil {
+				return "", fmt.Errorf("Codex 压缩失败：%s", p.Turn.Error.detail())
+			}
+			if p.Turn.Status != "completed" {
 				return "", fmt.Errorf("Codex 压缩未完成")
 			}
 			done = true
