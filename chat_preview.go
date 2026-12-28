@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"image"
 	_ "image/gif"
 	"io"
@@ -65,7 +66,19 @@ func (d *dashboard) serveChatPreview(w http.ResponseWriter, r *http.Request) boo
 			}
 		}
 	}
-	if filepath.IsAbs(name) && reviewable(projectLinkPath(os.TempDir(), name)) {
+	// 账号和原生会话均取自工作台快照，消息只能指定 scratch 内的图片。
+	if filepath.IsAbs(name) && d.app != nil && filepath.IsAbs(d.app.file) &&
+		reviewable(projectLinkPath(filepath.Join(filepath.Dir(d.app.file), "agy-profiles"), name)) {
+		dir = filepath.Dir(d.app.file)
+		home := agyProfileHome(dir, session.AgyProfile)
+		if demo || session.Detached || session.Lead != "Antigravity" || home == "" || !nativeUUID.MatchString(session.agySession) {
+			return false
+		}
+		scratch := filepath.Join(home, ".gemini", "antigravity-cli", "brain", session.agySession, "scratch")
+		if !reviewable(projectLinkPath(scratch, name)) || strings.EqualFold(filepath.Ext(name), ".html") || strings.EqualFold(filepath.Ext(name), ".htm") {
+			return false
+		}
+	} else if filepath.IsAbs(name) && reviewable(projectLinkPath(os.TempDir(), name)) {
 		dir = os.TempDir()
 	}
 	rel := projectLinkPath(dir, name)
@@ -91,6 +104,9 @@ func (d *dashboard) serveChatPreview(w http.ResponseWriter, r *http.Request) boo
 	}
 	defer root.Close()
 	info, err := projectEntryInfo(root, rel)
+	if q.Get("resolve") == "1" && errors.Is(err, os.ErrNotExist) {
+		w.Header().Set("X-Preview-Error", "missing")
+	}
 	const limit = 12 << 20
 	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
 		return false

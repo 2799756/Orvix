@@ -215,6 +215,11 @@ test('本地图片支持两种链接、Windows 路径和并排预览', () => {
   assert.match(html, /class="mdP mdGallery"/)
   assert.match(renderMarkdown('说明 ![图](a.png) ![图](b.png)'), /^<p class="mdP">说明 .*<\/p><p class="mdP mdGallery">/)
   assert.match(html, /session=7&amp;path=C%3A%2FTemp%2Fdemo.png/)
+  const list = renderMarkdown('- [浅色](file:///C:/Temp/a.png)\n- [深色](file:///C:/Temp/b.png)', 7)
+  for (const path of ['C:/Temp/a.png','C:/Temp/b.png']) {
+    assert.ok(list.includes('data-image-link="'+path+'"'))
+    assert.ok(list.includes('data-image-path="'+path+'"'))
+  }
   assert.doesNotMatch(html, /<br>| · /)
   assert.doesNotMatch(renderMarkdown('`![代码](a.png)` [外部](../bad.png) [网址](https://example.org/x.png)'), /<img/)
 })

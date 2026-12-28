@@ -4927,13 +4927,23 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   // 捕获懒加载失败，保留图片名称并禁用放大。
-  function onPreviewError(e: Event) {
+  async function onPreviewError(e: Event) {
     const img = e.target as HTMLImageElement
     const button = img.closest<HTMLButtonElement>('button.chatPreview')
     if (!button) return
     button.disabled = true
-    button.title = '图片已失效或不可访问'
-    img.replaceWith(document.createTextNode('图片已失效'))
+    const label = document.createTextNode('图片加载失败')
+    const url = new URL(img.src, location.href)
+    img.replaceWith(label)
+    button.title = img.alt || label.data
+    if (url.origin !== location.origin || url.pathname !== '/api/chat-preview') return
+    url.searchParams.set('resolve', '1')
+    try {
+      const response = await fetch(url)
+      if (response.headers.get('X-Preview-Error') === 'missing') label.data = '图片不存在'
+      else if ([403, 404].includes(response.status)) label.data = '图片不可访问'
+      button.title = [img.alt, label.data].filter(Boolean).join(' · ')
+    } catch { /* 网络异常时保留加载失败提示。 */ }
   }
 
   // 处理消息内的预览、文件定位、复制、代码折叠和终端执行。
@@ -4944,14 +4954,18 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const run = target?.closest?.('.codeRunBtn') as HTMLElement | null
     if (run) {
       if (!canRunCode.value || run.dataset.session !== String(current.value) || e.detail > 1) return
+    const imagePath = target?.closest?.<HTMLElement>('[data-image-link]')?.dataset.imageLink
       const code = run.closest('.codeBarActs')?.querySelector<HTMLElement>('.codeCopyBtn')?.dataset.copyCode
       if (code && run.dataset.shell) return services.runChatCommand(code, run.dataset.shell)
       return
     }
     const preview = target?.closest?.('.chatPreview')?.querySelector('img')
-    if (preview) {
-      const images = Array.from(preview.closest('.msgItem')?.querySelectorAll<HTMLImageElement>('.chatPreview img') || [preview])
-      openPreview(images.map(img => img.src),images.indexOf(preview))
+    if (preview || imagePath) {
+      const row = (preview || target)?.closest('.msgItem')
+      const images = Array.from(row?.querySelectorAll<HTMLImageElement>('.chatPreview img') || (preview ? [preview] : []))
+      const index = preview ? images.indexOf(preview) : images.findIndex(img => img.dataset.imagePath?.toLowerCase() === imagePath?.toLowerCase())
+      if (index < 0) notice.value = '图片暂时无法预览'
+      else openPreview(images.map(img => img.src), index)
       return
     }
     const file = services.chatFileActions(e,active.value)

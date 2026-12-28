@@ -777,7 +777,15 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         const link=document.createElement('button'),img=new Image()
         link.className='chatPreview';img.src=src;link.append(img);row.append(link)
       }
-      row.querySelector('.chatPreview img').click();await wait()
+      if(location.hash==='#replySmall'){
+        const caption=document.createElement('button')
+        caption.dataset.imageLink='C:/Temp/demo.png'
+        caption.textContent='浅色预览'
+        row.querySelector('.chatPreview img').dataset.imagePath=caption.dataset.imageLink
+        row.append(caption)
+        caption.click()
+      }else row.querySelector('.chatPreview img').click()
+      await wait()
       const zoom=async deltaY=>{
         const img=$('.lightboxImg'),r=img.getBoundingClientRect()
         img.dispatchEvent(new WheelEvent('wheel',{deltaY,bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2}))
@@ -1124,6 +1132,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   check().then(()=>{if(!document.title.startsWith('ERROR'))document.title='CHECK_OK'}).catch(e=>document.title='ERROR '+e.message)
   </script>`)
   for(const [name,size] of [
+    ['browserChats','1400,820'],['browserChatsSmall','850,720'],
     ['frame','1150,810'],
     ['focus','1000,760'],
     ['windowClose','1000,760'],['localUpdate','1000,760'],['handoff','1100,850'],['handoffConfirm','800,690'],
@@ -1132,7 +1141,6 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     ['automation','1110,740'],['automationSmall','540,650'],
     ['htmlDemo','1280,760'],['htmlDemoSmall','540,640'],
     ['linkMenu','900,650'],
-    ['browserChats','1400,820'],['browserChatsSmall','850,720'],
     ['services','1210,790'],['servicesFind','590,690'],['servicesTable','1120,720'],['fileLine','1050,730'],['historyFind','1120,720'],
     ['sentImages','710,710'],['sendReply','1150,810'],
     ['childrenSingle','1280,760'],['childrenIdle','1440,820'],['childrenList','1440,820'],['children','1440,820'],['childrenSmall','570,660'],['typography','1360,840'],['searchReply','1200,920'],

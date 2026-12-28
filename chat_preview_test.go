@@ -139,3 +139,45 @@ func TestChatSVGPreview(t *testing.T) {
 		t.Fatalf("resolve: %s", out.Body)
 	}
 }
+
+func TestChatPreviewAgyScratch(t *testing.T) {
+	base := t.TempDir()
+	temp := t.TempDir()
+	t.Setenv("TMP", temp)
+	t.Setenv("TEMP", temp)
+	profile := strings.Repeat("a", 64)
+	thread := "96ce0832-057c-47c3-a332-33f1772924f4"
+	scratch := func(account, id string) string {
+		return filepath.Join(agyProfileHome(base, account), ".gemini", "antigravity-cli", "brain", id, "scratch")
+	}
+	dir := scratch(profile, thread)
+	d := dashboard{app: &App{file: filepath.Join(base, "config.json")}, latest: workspacePacket{Selected: 1, Chats: []chatSession{{ID: 1, Project: standaloneChat, Lead: "Antigravity", AgyProfile: profile, agySession: thread}}}}
+	pic, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7sAAAAASUVORK5CYII=")
+	for _, tc := range []struct {
+		folder  string
+		allowed bool
+	}{
+		{dir, true}, {filepath.Dir(dir), false}, {scratch(strings.Repeat("b", 64), thread), false}, {scratch(profile, "06ce0832-057c-47c3-a332-33f1772924f4"), false},
+	} {
+		path := filepath.Join(tc.folder, "shot.png")
+		if err := os.MkdirAll(tc.folder, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, pic, 0600); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("GET", "/api/chat-preview?session=1&path="+url.QueryEscape(filepath.ToSlash(path)), nil)
+		out := httptest.NewRecorder()
+		if d.serveChatPreview(out, req) != tc.allowed || tc.allowed && !bytes.Equal(out.Body.Bytes(), pic) {
+			t.Errorf("unexpected preview for %s", tc.folder)
+		}
+		req.URL.RawQuery += "&resolve=1"
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		out = httptest.NewRecorder()
+		if d.serveChatPreview(out, req) || (out.Header().Get("X-Preview-Error") == "missing") != tc.allowed {
+			t.Errorf("incorrect missing file disclosure for %s", tc.folder)
+		}
+	}
+}

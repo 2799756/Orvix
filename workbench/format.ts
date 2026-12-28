@@ -433,13 +433,14 @@ function renderChatImages(blocks: string[], session: number): string[] {
     const previews: string[] = []
     const body = block.replace(marker, (_, link: string, path: string, caption: string) => {
       const key = path.toLowerCase()
-      if (seen.has(key)) return link
+      const imageLink = link.replace('<button ', `<button data-image-link="${path}" `)
+      if (seen.has(key)) return imageLink
       seen.add(key)
       const encoded = encodeURIComponent(path.replace(/&#39;/g, "'").replace(/&amp;/g, '&'))
       const src = `/api/chat-preview?session=${session}&amp;path=${encoded}`
-      const image = `<button type="button" class="chatPreview" title="点击放大"><img loading="lazy" decoding="async" src="${src}" alt="${caption}"></button>`
-      previews.push(onlyImages ? `<span class="chatFigure">${image}${link}</span>` : image)
-      return link
+      const image = `<button type="button" class="chatPreview" title="点击放大"><img loading="lazy" decoding="async" src="${src}" alt="${caption}" data-image-path="${path}"></button>`
+      previews.push(onlyImages ? `<span class="chatFigure">${image}${imageLink}</span>` : image)
+      return imageLink
     })
     if (!previews.length) return body
     const gallery = previews.length > 1 ? ' mdGallery' : ''
