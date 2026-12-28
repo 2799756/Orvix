@@ -311,8 +311,7 @@
                     <template v-if="!active.SendID && !active.Messages?.length && active.Project!==standaloneChat && activeLead!=='API' && !busy(active)">
                       <span class="directoryPick chipBtn">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <path v-if="developmentChoice==='smart'" d="M14 2 4 14h7l-1 8 10-12h-7z"/>
-                          <path v-else-if="developmentChoice==='local'" d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/>
+                          <path v-if="developmentChoice==='local'" d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/>
                           <g v-else><circle cx="5" cy="18" r="3"/><circle cx="18" cy="5" r="3"/><path d="M5 15V2m0 13c0-6 13 0 13-7"/></g>
                         </svg>
                         <span aria-hidden="true">{{ developmentLabel }}</span>

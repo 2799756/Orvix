@@ -4377,10 +4377,11 @@ test('并行修改提示按会话、轮次和文件独立关闭', () => {
 
 test('并行开发随首次发送选择模式，工作树绑定后续聊不再新建',async()=>{
   const {vm,actions,push}=panel()
-  assert.equal(vm.globalSettings.git.developmentMode,'smart')
+  assert.equal(vm.globalSettings.git.developmentMode,'local')
   const draft = await renderPanel(vm)
   assert.match(draft,/本次会话开发模式/)
-  assert.match(draft,/>自动<\/option>/)
+  assert.doesNotMatch(draft,/>自动<\/option>/)
+  assert.equal(vm.developmentChoice,'local')
   assert.doesNotMatch(draft,/sessionWorktree|class="sessionSubTag">(智能|本地|并行)/)
   vm.chooseDevelopment(vm.active,{target:{value:'parallel'}})
   vm.draft.text='并行处理'

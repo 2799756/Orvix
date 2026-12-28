@@ -147,7 +147,7 @@ func prepareMerge(ctx context.Context, root, path string, preview bool) (p treeA
 	wg.Go(func() { p.source, sourceErr = snapshotFiles(ctx, path) })
 	wg.Go(func() { p.target, targetErr = snapshotFiles(ctx, root) })
 	wg.Go(func() { rootErr = checkSnapshotIndex(ctx, root) })
-	wg.Go(func() { p.Retain, ignoredErr = parallelIgnoredNotice(ctx, path) })
+	wg.Go(func() { p.Retain, ignoredErr = parallelIgnoredNotice(ctx, root, path) })
 	wg.Go(func() {
 		// write-tree 遇到未合并的索引会失败，无需再单独执行 ls-files。
 		raw, e := runGit(ctx, path, "write-tree")
@@ -308,7 +308,7 @@ func clearAppliedTree(ctx context.Context, root string, t *parallelTree, p treeA
 	if err != nil || strings.TrimSpace(string(index)) != p.index {
 		return fmt.Errorf("应用期间工作树暂存区已变化")
 	}
-	notice, err := parallelIgnoredNotice(ctx, t.Path)
+	notice, err := parallelIgnoredNotice(ctx, root, t.Path)
 	if err != nil {
 		return err
 	}
@@ -349,7 +349,7 @@ func clearAppliedTree(ctx context.Context, root string, t *parallelTree, p treeA
 	if err = applyPatch(ctx, t.Path, undo); err != nil {
 		return err
 	}
-	if err = cleanTree(ctx, t.Path, true); err == nil {
+	if err = cleanTree(ctx, t.Path, root); err == nil {
 		err = removeGitWorktree(ctx, root, t.Path)
 	}
 	if err != nil && undo.files > 0 {

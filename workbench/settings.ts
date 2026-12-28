@@ -15,7 +15,7 @@ export function defaultGlobalSettings(): GlobalSettings {
     agent: { defaultLead:'Codex', defaultModels:{}, defaultEfforts:{}, defaultFast:'', sendKey:'enter', defaultWrite:false, defaultFull:false, steerByDefault:true, promptSuggestions:false, parallelLimit:3, customPrompts:[], recentModels:{} },
     context: { warn70:70, warn85:85, warn95:95, autoCompactHint:true, detectRuleFiles:true },
     usage: { defaultRange:'本月', dailyTokenWarn:0, monthlyUSDWarn:0, quotaLowPercent:20 },
-    git: { developmentMode:'smart', branchPrefix:'feat/', commitTemplate:'', worktreeDir:'' },
+    git: { developmentMode:'local', branchPrefix:'feat/', commitTemplate:'', worktreeDir:'' },
     terminal: { defaultShell:'cmd', fontSize:12, historyLimit:100, persistHistory:true, favoriteCommands:[] },
     notifications: { onApproval:true, onComplete:true, onFailure:true, flashTaskbar:true, soundEnabled:false },
     shortcuts: { enabled:true, bindings:{ palette:'Ctrl+K', dock:'Ctrl+L', settings:'Ctrl+,', newSession:'Ctrl+N', files:'Ctrl+B', snip:'Ctrl+Alt+S', snipNew:'Ctrl+Alt+A' } },
@@ -76,7 +76,7 @@ const settingsTabSpecs: TabSpec[] = [
   {
     key: 'git', label: 'Git 与终端',
     fields: [
-      { id:'developmentMode', section:'git', keywords:'默认开发模式 自动 当前目录 独立工作树 并行开发' },
+      { id:'developmentMode', section:'git', keywords:'默认开发模式 当前目录 独立工作树 并行开发' },
       { id:'branchPrefix', section:'git', keywords:'新建分支前缀 分支 feat' },
       { id:'worktreeDir', section:'git', keywords:'Worktree 父目录 工作树 目录 浏览' },
       { id:'defaultShell', section:'terminal', keywords:'默认 Shell 终端 命令行 CMD PowerShell Git Bash' },

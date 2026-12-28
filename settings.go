@@ -157,7 +157,7 @@ func defaultGlobalSettings() globalSettings {
 	s.Context.DetectRuleFiles = true
 	s.Usage.DefaultRange = "本月"
 	s.Usage.QuotaLowPercent = 20
-	s.Git.DevelopmentMode = "smart"
+	s.Git.DevelopmentMode = "local"
 	s.Git.BranchPrefix = "feat/"
 	s.Terminal.DefaultShell = "cmd"
 	s.Terminal.FontSize = 12
@@ -352,10 +352,11 @@ func normalizeSettings(s globalSettings) (globalSettings, error) {
 	if s.Usage.DailyTokenWarn < 0 || s.Usage.MonthlyUSDWarn < 0 || math.IsNaN(s.Usage.MonthlyUSDWarn) || math.IsInf(s.Usage.MonthlyUSDWarn, 0) {
 		return d, errors.New("用量阈值无效")
 	}
-	if s.Git.DevelopmentMode == "" {
+	// 旧版自动模式按当前目录迁移，已有会话仍使用绑定的工作树。
+	if s.Git.DevelopmentMode == "" || s.Git.DevelopmentMode == "smart" {
 		s.Git.DevelopmentMode = d.Git.DevelopmentMode
 	}
-	if !slices.Contains([]string{"local", "smart", "parallel"}, s.Git.DevelopmentMode) {
+	if !slices.Contains([]string{"local", "parallel"}, s.Git.DevelopmentMode) {
 		return d, fmt.Errorf("默认开发模式无效")
 	}
 	if dir := s.Git.WorktreeDir; dir != "" && (!filepath.IsAbs(dir) || strings.ContainsRune(dir, 0)) {

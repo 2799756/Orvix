@@ -188,6 +188,15 @@ func removeGitWorktree(ctx context.Context, dir, targetDir string) error {
 				return err
 			}
 			defer unlock()
+			// Git for Windows 会递归进入目录联接。只移除已核实的链接本身。
+			for _, name := range []string{".tools", "workbench/node_modules"} {
+				if !sharedToolLink(dir, w.Path, name) {
+					continue
+				}
+				if err := os.Remove(filepath.Join(w.Path, name)); err != nil {
+					return fmt.Errorf("解除工作树工具链链接失败：%w", err)
+				}
+			}
 			_, err = runGit(ctx, dir, "worktree", "remove", w.Path)
 			return err
 		}

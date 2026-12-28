@@ -204,10 +204,9 @@
             <div v-if="visibleSettings.has('developmentMode')" class="settingRow">
               <div class="settingLabel">
                 <strong>默认开发模式</strong>
-                <small>自动模式下，仅当主目录已有写入任务时，新写入会话才创建独立工作树。</small>
+                <small>当前目录由多个会话共享，同时修改同一处代码可能互相覆盖。需要隔离时可在首次发送前选择独立工作树。</small>
               </div>
               <div class="segTabs">
-                <button type="button" :aria-pressed="globalDraft.git.developmentMode === 'smart'" @click="globalDraft.git.developmentMode = 'smart'">自动</button>
                 <button type="button" :aria-pressed="globalDraft.git.developmentMode === 'local'" @click="globalDraft.git.developmentMode = 'local'">当前目录</button>
                 <button type="button" :aria-pressed="globalDraft.git.developmentMode === 'parallel'" @click="globalDraft.git.developmentMode = 'parallel'">独立工作树</button>
               </div>

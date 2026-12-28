@@ -114,7 +114,13 @@ func createSessionTree(root string, cmd chatCommand) (tree *parallelTree, err er
 // orvixBuildFile 仅识别本项目本地编译生成的普通文件。
 func orvixBuildFile(dir, name string) bool {
 	switch name {
-	case "workbench/assets/heic.js", "workbench/assets/ui.css", "workbench/assets/ui.js",
+	case "workbench/assets/mobile.js", "workbench/assets/mobile.css", "workbench/assets/mobile.html",
+		"workbench/assets/mobile-sw.js", "workbench/assets/mobile-icon.png", "workbench/assets/manifest.webmanifest",
+		"workbench/assets/ui.js.gz", "workbench/assets/ui.css.gz", "workbench/assets/heic.js.gz",
+		"build/workbench.tsbuildinfo", "build/orvix-linux-arm64", "build/components/orvix-linux-arm64.gz",
+		"build/orvix-tail-windows-amd64.exe", "build/orvix-tail-windows-arm64.exe",
+		"build/components/orvix-tail-windows-amd64.exe.gz", "build/components/orvix-tail-windows-arm64.exe.gz",
+		"workbench/assets/heic.js", "workbench/assets/ui.css", "workbench/assets/ui.js",
 		"build/Orvix.exe", "build/WebView2Loader.dll",
 		"build/run/Orvix.exe", "build/run/WebView2Loader.dll":
 		info, err := os.Lstat(filepath.Join(dir, name))
@@ -123,8 +129,29 @@ func orvixBuildFile(dir, name string) bool {
 	return false
 }
 
+// sharedToolLink 只认指向主目录工具链的链接，实际目录和其他目标仍需保留。
+func sharedToolLink(root, dir, name string) bool {
+	path := filepath.Join(dir, name)
+	if name == "workbench/node_modules" {
+		parent, err := os.Lstat(filepath.Dir(path))
+		if err != nil || !parent.IsDir() {
+			return false
+		}
+	}
+	target, err := os.Readlink(path)
+	if err != nil || !filepath.IsAbs(target) || !strings.EqualFold(filepath.Clean(target), filepath.Join(root, name)) {
+		return false
+	}
+	main, err := os.Lstat(filepath.Join(root, name))
+	if err != nil || !main.IsDir() {
+		return false
+	}
+	linked, err := os.Stat(path)
+	return err == nil && os.SameFile(main, linked)
+}
+
 // parallelIgnoredNotice 列出需保留的忽略项，跳过已确认的依赖和本项目构建产物。
-func parallelIgnoredNotice(ctx context.Context, dir string) (string, error) {
+func parallelIgnoredNotice(ctx context.Context, root, dir string) (string, error) {
 	raw, err := runGit(ctx, dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
 	if err != nil {
 		return "", err
@@ -132,18 +159,22 @@ func parallelIgnoredNotice(ctx context.Context, dir string) (string, error) {
 	var paths []string
 	count := 0
 	orvix := false
-	if strings.Contains(string(raw), "build/") || strings.Contains(string(raw), "workbench/assets/ui.") {
+	if strings.Contains(string(raw), "build/") || strings.Contains(string(raw), "workbench/") || strings.Contains(string(raw), ".tools") {
 		mod, e := os.ReadFile(filepath.Join(dir, "go.mod"))
 		line, _, _ := strings.Cut(string(mod), "\n")
 		orvix = e == nil && strings.TrimSpace(line) == "module orvix"
 	}
 	var checkIgnored func(string)
 	checkIgnored = func(name string) {
+		link := strings.TrimSuffix(name, "/")
+		if orvix && (link == ".tools" || link == "workbench/node_modules") && sharedToolLink(root, dir, link) {
+			return
+		}
 		if orvix && orvixBuildFile(dir, name) {
 			return
 		}
 		// Git 会折叠整个忽略目录，仅展开已知层级，未知内容仍阻止清理。
-		if orvix && (name == "build/" || name == "build/run/") {
+		if orvix && (name == "build/" || name == "build/run/" || name == "build/components/") {
 			path := filepath.Join(dir, name)
 			if info, e := os.Lstat(path); e == nil && info.IsDir() {
 				if entries, e := os.ReadDir(path); e == nil {
@@ -188,7 +219,8 @@ func parallelIgnoredNotice(ctx context.Context, dir string) (string, error) {
 }
 
 // cleanTree 检查暂存和未跟踪内容，移除前重新核对忽略项。
-func cleanTree(ctx context.Context, dir string, removing bool) error {
+func cleanTree(ctx context.Context, dir, removalRoot string) error {
+	removing := removalRoot != ""
 	raw, err := runGit(ctx, dir, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
 	if err != nil {
 		return err
@@ -200,7 +232,7 @@ func cleanTree(ctx context.Context, dir string, removing bool) error {
 		return fmt.Errorf("目标目录有未提交的修改，请先处理再合并")
 	}
 	if removing {
-		notice, err := parallelIgnoredNotice(ctx, dir)
+		notice, err := parallelIgnoredNotice(ctx, removalRoot, dir)
 		if err != nil {
 			return err
 		}
@@ -226,7 +258,7 @@ func (t *parallelTree) discardUnused(root string) error {
 		if w.Head != t.Start || w.Branch != t.Branch || w.IsMain || w.Locked {
 			return fmt.Errorf("工作树状态已变化")
 		}
-		if err = cleanTree(ctx, w.Path, true); err != nil {
+		if err = cleanTree(ctx, w.Path, root); err != nil {
 			return err
 		}
 		if err = removeGitWorktree(ctx, root, w.Path); err != nil {

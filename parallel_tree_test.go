@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -308,7 +309,7 @@ func TestParallelConflict(t *testing.T) {
 	if err := store.finishParallel(s, dirs, p.Stamp); err == nil || !strings.Contains(err.Error(), "冲突") {
 		t.Fatal("未能识别冲突", err)
 	}
-	if !validDir(s.Dir) || cleanTree(t.Context(), root, false) != nil || readGitQuickStatus(t.Context(), root).Merging {
+	if !validDir(s.Dir) || cleanTree(t.Context(), root, "") != nil || readGitQuickStatus(t.Context(), root).Merging {
 		t.Fatal("冲突现场异常")
 	}
 }
@@ -663,7 +664,7 @@ func TestParallelOrvixBuild(t *testing.T) {
 	t.Parallel()
 	root := worktreeFixture(t)
 	ctx := t.Context()
-	writePreviewFixture(t, root, ".gitignore", "build/\nworkbench/assets/ui.css\nworkbench/assets/ui.js\n")
+	writePreviewFixture(t, root, ".gitignore", ".tools/\nworkbench/node_modules/\nbuild/\nworkbench/assets/*.gz\nworkbench/assets/mobile.js\nworkbench/assets/ui.css\nworkbench/assets/ui.js\n")
 	writePreviewFixture(t, root, "workbench/assets/index.html", "<html>")
 	writePreviewFixture(t, root, "go.mod", "module orvix\r\n")
 	commitParallelFixture(t, root)
@@ -671,8 +672,16 @@ func TestParallelOrvixBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"workbench/assets/ui.css", "workbench/assets/ui.js", "build/Orvix.exe", "build/WebView2Loader.dll", "build/run/Orvix.exe", "build/run/WebView2Loader.dll"} {
+	for _, name := range []string{"workbench/assets/ui.css", "workbench/assets/ui.js", "build/Orvix.exe", "build/WebView2Loader.dll", "build/run/Orvix.exe", "build/run/WebView2Loader.dll", "build/components/orvix-linux-arm64.gz", "build/orvix-tail-windows-amd64.exe", "build/workbench.tsbuildinfo", "workbench/assets/mobile.js", "workbench/assets/ui.css.gz"} {
 		writePreviewFixture(t, tree.Path, name, "generated")
+	}
+
+	for _, name := range []string{".tools", "workbench/node_modules"} {
+		writePreviewFixture(t, root, name+"/keep.txt", "keep")
+		link := filepath.Join(tree.Path, name)
+		if err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", link, filepath.Join(root, name)).Run(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	writePreviewFixture(t, tree.Path, "task.txt", "task")
 	p, err := prepareApplication(ctx, root, tree.Path)
@@ -693,10 +702,16 @@ func TestParallelOrvixBuild(t *testing.T) {
 	if err = clearAppliedTree(ctx, root, tree, p); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(filepath.Join(root, "workbench/node_modules/keep.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, ".tools/keep.txt")); err != nil || string(data) != "keep" {
+		t.Fatal("主目录工具链受损", err)
+	}
 	writePreviewFixture(t, root, "go.mod", "module other\n")
 	writePreviewFixture(t, root, "build/Orvix.exe", "keep")
 	writePreviewFixture(t, root, "workbench/assets/ui.js", "keep")
-	notice, err := parallelIgnoredNotice(ctx, root)
+	notice, err := parallelIgnoredNotice(ctx, root, root)
 	if err != nil || !strings.Contains(notice, "build/") || !strings.Contains(notice, "workbench/assets/ui.js") {
 		t.Fatal("未保护其他项目同名路径", notice, err)
 	}
@@ -800,6 +815,33 @@ func TestParallelStageMatch(t *testing.T) {
 	for _, name := range []string{"task.txt", "other.txt"} {
 		if _, e := os.Stat(filepath.Join(root, name)); e != nil {
 			t.Fatal(e)
+		}
+	}
+}
+
+func TestParallelLocalDefault(t *testing.T) {
+	t.Parallel()
+	root := worktreeFixture(t)
+	store := &chatStore{jobs: agentSessions{}}
+	for i, mode := range []string{"", "smart", "local", "parallel"} {
+		cfg, err := decodeGlobalSettings([]byte(`{"git":{"developmentMode":"` + mode + `"}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode == "parallel" {
+			if cfg.Git.DevelopmentMode != mode {
+				t.Fatal("独立工作树偏好丢失")
+			}
+			continue
+		}
+		cmd := chatCommand{Action: "send", ID: i + 1, Request: agentRequest{Project: "p", Lead: "Codex", Prompt: "test", Write: true, DevelopmentMode: cfg.Git.DevelopmentMode}}
+		start := time.Now()
+		if err := store.handle(cmd, map[string]string{"p": root}); err != nil {
+			t.Fatal(err)
+		}
+		t.Log("发送入队", time.Since(start))
+		if s := store.find(i + 1); s.Dir != root || s.Parallel != nil || cfg.Git.DevelopmentMode != "local" {
+			t.Fatal("并发会话应继续使用当前目录")
 		}
 	}
 }

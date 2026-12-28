@@ -426,7 +426,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 首次发送前显示当前选择，已绑定的工作树优先。
   const developmentChoice = computed(() => active.value?.WorktreeDir ? 'existing' : active.value?.DevelopmentMode || globalSettings.value.git.developmentMode)
   const developmentModes = [
-    { value: 'smart', label: '自动' },
     { value: 'local', label: '当前目录' },
     { value: 'parallel', label: '独立工作树' },
   ]
