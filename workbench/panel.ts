@@ -313,12 +313,12 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
       else before.get(index)!.push(item)
     }
     const last = messages[cuts[cuts.length - 1]-offset]
-    return { before, live, started: last?.At || session?.Started, continued: !!last }
+    return { before, live, taskIndex: cuts.find(i => messages[i-offset].HadTasks), started: last?.At || session?.Started, continued: !!last }
   }
   const timeline = computed(() => {
     const session = state.active.value
     // 回执前隐藏上轮的计时与执行过程。
-    if (state.outgoing.value) return { before: new Map<number, Activity[]>(), live: [] as Activity[], started: 0, continued: false }
+    if (state.outgoing.value) return { taskIndex: undefined, before: new Map<number, Activity[]>(), live: [] as Activity[], started: 0, continued: false }
     return splitTimeline(session?.HistoryCount || session?.Messages?.length || 0, session?.Activities)
   })
   // 流式进展直接填入原位置，完成后由同一条活动的完整说明接替。
@@ -476,8 +476,15 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
     const rows = chat.historyRows.value
     const visible = new Set(rows.map(row => row.i))
     const before = new Map<number, Activity[]>()
+    // 引导只切分执行过程，任务卡留在首次展示它的分段。
+    const cards = new Map<number, {tasks:Message['Tasks'], live:boolean}>()
+    const liveIndex = timeline.value.taskIndex
+    if (liveIndex !== undefined && visible.has(liveIndex)) {
+      cards.set(liveIndex, {tasks:state.active.value?.Tasks, live:true})
+    }
     const replies = rows.map(row => {
-      const segment = row.m.Activities?.length ? splitTimeline(row.i, row.m.Activities, visible) : undefined
+      const segment = row.m.Activities?.length || row.m.Tasks?.length ? splitTimeline(row.i, row.m.Activities, visible) : undefined
+      if (row.m.Tasks?.length) cards.set(segment?.taskIndex ?? row.i, {tasks:row.m.Tasks, live:false})
       const groups = workGroups(segment?.live)
       let hasProcess = groups.length > 0
       segment?.before.forEach((items, i) => {
@@ -490,9 +497,10 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
         files:row.m.User ? row.m.Label?.match(/ · 附件 (.+)$/)?.[1].replace(/ · Fast 请求$/, '') : undefined
       }
     })
-    return replies.map(row => ({...row, prior:before.get(row.i) || (liveExpanded.value ? timeline.value.before.get(row.i) : undefined)}))
+    return replies.map(row => ({...row, card:cards.get(row.i), prior:before.get(row.i) || (liveExpanded.value ? timeline.value.before.get(row.i) : undefined)}))
   })
   return {
+    liveTasks:computed(() => replyRows.value.some(row => row.card?.live) ? undefined : state.active.value?.Tasks),
     replyRows, isSteer, expandedPrompts, togglePrompt, expandedProcesses, toggleProcess, workGroups, workLabel, workStepTitle, workIcons, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
     renderMarkdown, ChatStream, StreamBody, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration, finishedTime,

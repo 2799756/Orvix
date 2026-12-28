@@ -472,14 +472,17 @@
               </details>
 
               <button v-if="historyOffset" class="textBtn" :disabled="fetchingHistory" @click="loadOlder">{{ fetchingHistory ? '正在加载更早消息…' : historyError ? historyError+' · 重试' : '查看更早消息（还有 '+historyOffset+' 条）' }}</button>
-              <template v-for="{m, i, showHead, approvals, groups, hasProcess, files, time, preview, prior} in replyRows" :key="active.ID+'-'+i">
-              <article v-if="(m.User && time) || prior?.length" class="msgItem isAgent">
+              <template v-for="{m, i, showHead, approvals, groups, hasProcess, files, time, preview, prior, card} in replyRows" :key="active.ID+'-'+i">
+              <article v-if="(m.User && (time || card)) || prior?.length" class="msgItem isAgent">
                 <div v-if="time" class="replyHead"><small class="replyTime">{{ time }}</small></div>
                 <div v-if="prior?.length" class="workProcess">
                   <template v-for="group in workGroups(prior)" :key="group.key">
                     <!-- include:work_steps.html -->
                   </template>
                 </div>
+                <template v-if="card" v-for="list in [card]">
+                  <!-- include:task_list.html -->
+                </template>
               </article>
               <template v-if="approvals && m.Label==='权限审批'">
                 <!-- include:approval_history.html -->
@@ -556,7 +559,7 @@
                   <template v-for="check in [m.Verification]">
                     <!-- include:verification.html -->
                   </template>
-                  <template v-for="list in [{tasks:m.Tasks,live:false}]" :key="'tasks'">
+                  <template v-for="list in card ? [card] : []" :key="'tasks'">
                     <!-- include:task_list.html -->
                   </template>
                   <div v-if="!(showHead && m.Label?.endsWith(' · 已停止') && m.Body?.trim()==='已停止')" class="mdBody" v-html="historyHTML(m)"></div>
@@ -604,10 +607,10 @@
                   <div class="userText">{{ outgoing.text }}</div>
                 </div>
               </article>
+              <component :is="ChatStream">
               <article v-if="!active.TreeApplying && (busy(active) || liveGroups.length)" class="msgItem isAgent">
                 <div :class="showLiveHead ? 'agentHead' : 'replyHead'">
                   <template v-if="showLiveHead">
-              <component :is="ChatStream">
                     <span class="agentIcon lg pulsing" :data-agent="activeLead" v-html="agentIconSvg(activeLead)"></span>
                     <span class="agentName" :title="active.Actual">{{ agentDisplayName(activeLead) }}</span>
                   </template>
@@ -634,16 +637,16 @@
                 <template v-for="check in [active.Verification]">
                   <!-- include:verification.html -->
                 </template>
-                <template v-for="list in [{tasks:active.Tasks,live:busy(active)}]" :key="'tasks-'+active.ID">
+                <template v-for="list in [{tasks:liveTasks,live:busy(active)}]" :key="'tasks-'+active.ID">
                   <!-- include:task_list.html -->
                 </template>
                 <component v-if="active.Partial && !liveNote" :is="StreamBody" :blocks="partialHTML"/>
               </article>
               <!-- 权限审批卡 -->
+              </component>
               <article v-if="questions.length" :key="'questions-'+active.ApprovalID" class="approvalCard">
                 <strong>{{active.Interaction?.Agent || active.Lead}} 等待你的回答</strong>
                 <fieldset v-for="(q,i) in questions" :key="q.ID" class="inputQuestion">
-              </component>
                   <legend>{{q.Header ? q.Header+' · ' : ''}}{{q.Question}}{{q.Multi?'（可多选）':''}}</legend>
                   <label v-for="o in q.Options" :key="o.Label">
                     <input v-if="q.Multi" type="checkbox" :value="o.Label" v-model="checkedReplies[i]">
@@ -1373,12 +1376,12 @@
                       </div>
                     </td>
                     <td>{{ r.Stage }} <span v-if="r.Failed" class="usageFailed">未完成</span></td>
+                    <td>{{ r.FirstTextMillis ? (r.FirstTextMillis < 1000 ? r.FirstTextMillis + 'ms' : (r.FirstTextMillis / 1000).toFixed(1) + 's') : '—' }}</td>
                     <td>{{ (r.Millis / 1000).toFixed(1) }}s</td>
+                    <td :title="r.OutputMillis && r.StreamTokens ? r.StreamTokens + ' 输出 Token / ' + r.OutputMillis + 'ms' : '无可计时的文本流'">{{ r.OutputMillis && r.StreamTokens ? (r.StreamTokens * 1000 / r.OutputMillis).toFixed(1) : '—' }}</td>
                     <td class="mono">{{ r.Tokens?.totalTokens?.toLocaleString() ?? '—' }}</td>
                   </tr>
-                    <td>{{ r.FirstTextMillis ? (r.FirstTextMillis < 1000 ? r.FirstTextMillis + 'ms' : (r.FirstTextMillis / 1000).toFixed(1) + 's') : '—' }}</td>
                 </tbody>
-                    <td :title="r.OutputMillis && r.StreamTokens ? r.StreamTokens + ' 输出 Token / ' + r.OutputMillis + 'ms' : '无可计时的文本流'">{{ r.OutputMillis && r.StreamTokens ? (r.StreamTokens * 1000 / r.OutputMillis).toFixed(1) : '—' }}</td>
               </table>
             </div>
           </div>

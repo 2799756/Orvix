@@ -33,6 +33,7 @@ type chatMessage struct {
 	Label, Body   string
 	User, Context bool
 	Maintenance   bool   `json:",omitempty"`
+	HadTasks      bool   `json:",omitempty"`
 	Steer         bool   `json:",omitempty"`
 	Fallback      string `json:",omitempty"`
 }
@@ -527,7 +528,7 @@ func (store *chatStore) update(e agentEvent) {
 				if queued != 0 {
 					s.Follows = slices.DeleteFunc(s.Follows, func(f followEntry) bool { return f.ID == queued })
 				}
-				msg := chatMessage{Label: "你 · 引导" + r.label, Body: r.text, User: true, Context: true, Steer: true}
+				msg := chatMessage{Label: "你 · 引导" + r.label, Body: r.text, User: true, Context: true, Steer: true, HadTasks: len(s.Tasks) > 0}
 				msg.setImages(r.images)
 				s.append(msg)
 			}

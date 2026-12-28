@@ -1242,6 +1242,19 @@ test('引导前后的进度说明在运行和完成后均保持顺序',async()=>
   }
 })
 
+test('引导前已有任务进度时原位更新，完成后仍在第一条引导上方',async()=>{
+  const {vm,push}=panel()
+  const Messages=[{User:true,Label:'你',Body:'开始'},...['第一次补充','第二次补充'].map(Body=>({User:true,Steer:true,Label:'你',Body,HadTasks:true}))]
+  const Tasks=[{Step:'编译应用',Status:'inProgress'}]
+  push([{...vm.active,Status:'进行中',Messages,Tasks}])
+  for(const status of ['进行中','已完成']){
+    if(status==='已完成') push([{...vm.active,Status:status,Tasks:[],Messages:[...Messages,{Label:'Codex',Body:'结束',Tasks:[{...Tasks[0],Status:'completed'}]}]}])
+    const html=await renderPanel(vm)
+    assert.equal(html.split('编译应用').length,2)
+    assert.ok(html.indexOf('编译应用')<html.indexOf('第一次补充'))
+  }
+})
+
 test('带附件的引导兼容旧历史，分段计时与活动和审批顺序保持一致',async()=>{
   const {vm,push}=panel()
   const start=Date.now()-45000
@@ -1255,7 +1268,7 @@ test('带附件的引导兼容旧历史，分段计时与活动和审批顺序�
   push([{...vm.active,Status:'进行中',Started:start,Messages,Activities}])
   const html=await renderPanel(vm)
   assert.equal((html.match(/class="steerBadge"/g)||[]).length,2)
-  assert.match(html,/工作了 10 秒.*进度1.*a\.txt.*第一段.*继续工作了 15 秒.*进度16.*b\.txt.*第二段.*进度30/s)
+  assert.match(html.replace(/<[^>]*>/g,''),/工作了 10 秒.*进度1.*a\.txt.*第一段.*继续工作了 15 秒.*进度16.*b\.txt.*第二段.*进度30/s)
   assert.equal(vm.timeline.started,start+25000)
   push([{...vm.active,Status:'已完成',Activities:[],Messages:[...Messages,{At:start+45000,Label:'Codex',Body:'结束'}]}])
   assert.match(await renderPanel(vm),/继续工作了 20 秒/)
@@ -8466,6 +8479,11 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
   assert.equal(actions.some(a => a.Action === 'switchAgyAccount'), false)
   const inactiveHtml = await renderPanel(vm)
   assert.match(inactiveHtml, /设为默认[\s\S]*agyInactiveCard[\s\S]*已登录[\s\S]*在模型选择器显示/)
+  await vm.selectRailItem(agyGroup().items.find(i => i.id === accBId))
+  window.receiveWorkspace({ ...basePacket, AgyCurrent: '', AgyAccounts: [accA, accB, accNoSnap] })
+  window.receiveWorkspace({ ...basePacket, AgyAccounts: [accA, accB, accNoSnap] })
+  await vue.nextTick()
+  assert.equal(vm.hubView.id, accBId)
   assert.doesNotMatch(inactiveHtml, /modelCatalogCard|accountQuotaRow/)
   // 全局用量按钮仍展示最低余量，只检查非活跃账号详情卡内的百分比。
   assert.doesNotMatch(inactiveHtml.match(/agyInactiveCard[\s\S]*?<\/section>/)[0], /62%/)
@@ -8479,11 +8497,6 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
     ...basePacket, AgyCurrent: accNewId, AgyAccounts: [accA, accBRenamed, accNoSnap, accNew],
     Changed: renameCmd.SendID, ChangeError: '',
   })
-  await vm.selectRailItem(agyGroup().items.find(i => i.id === accBId))
-  window.receiveWorkspace({ ...basePacket, AgyCurrent: '', AgyAccounts: [accA, accB, accNoSnap] })
-  window.receiveWorkspace({ ...basePacket, AgyAccounts: [accA, accB, accNoSnap] })
-  await vue.nextTick()
-  assert.equal(vm.hubView.id, accBId)
 
   // 5. 无快照的非活跃账号展示告警且禁止点击「切换为此账号」。
   await vm.selectRailItem(agyGroup().items.find(i => i.id === accNoSnapId))
@@ -8517,6 +8530,13 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
     ...basePacket, AgyCurrent: '', AgyNeedsLogin: true,
     AgyAccounts: [accA, accBRenamed, accNoSnap],
   })
+  assert.match(noSnapHtml, /刷新此账号的登录状态/)
+  const beforeRefresh = actions.length
+  await Promise.all([vm.refreshAgy(), vm.refreshAgy()])
+  assert.equal(actions.length, beforeRefresh + 1)
+  assert.equal(actions.at(-1).Action, 'refreshAgyAccount')
+  assert.equal(actions.at(-1).AgyAccount.ID, accNoSnapId)
+
   await vm.chooseProvider('Antigravity')
   assert.deepEqual(Array.from(vm.agyRecoverableAccounts, a => a.ID), [curId, accBId])
   const blankHtml = await renderPanel(vm)
@@ -8530,13 +8550,6 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
 
 test('外置账户切换胶囊 Antigravity 多账号并行切换、历史会话沿用原登录', async () => {
   const { vm, window, actions } = panel()
-  assert.match(noSnapHtml, /刷新此账号的登录状态/)
-  const beforeRefresh = actions.length
-  await Promise.all([vm.refreshAgy(), vm.refreshAgy()])
-  assert.equal(actions.length, beforeRefresh + 1)
-  assert.equal(actions.at(-1).Action, 'refreshAgyAccount')
-  assert.equal(actions.at(-1).AgyAccount.ID, accNoSnapId)
-
   const accAId = 'a'.repeat(64)
   const accBId = 'b'.repeat(64)
   const accNoSnapId = 'c'.repeat(64)
@@ -9826,19 +9839,6 @@ test('右侧内置浏览器收起后忽略迟到的新标签响应，仍允许 A
 
 test('右侧内置浏览器面板支持顶栏切换、Agent 状态自动展开、元素拾取入稿与报错一键发给 Agent', async () => {
   const { vm, window } = panel()
-  window.receiveWorkspace({
-    State: { Projects: [{ ID: 'p1', Name: 'Demo', Dir: 'D:/demo' }] },
-    Chats: [],
-    InstanceReady: true,
-    Configs: [{ Name: 'Codex1', Home: 'D:/c1' }],
-    Health: { Codex1: { Login: '已登录' } },
-  })
-  window.receiveDesktop({
-    Projects: { p1: { Dir: 'D:/demo' } },
-    Tasks: { p1: [{ ID: 't1', Name: 'web', Service: true, Info: { pid: 1234, ports: [5173] } }] },
-    Shells: [],
-  })
-  vm.create('p1')
 test('右侧内置浏览器按对话恢复，忽略后台状态、拾取和迟到响应', async () => {
   const sandbox = {module:{exports:{}}, require:()=>vue, window:{addEventListener(){}}}
   moduleScript('./browser.ts').runInNewContext(sandbox)
@@ -9872,6 +9872,19 @@ test('右侧内置浏览器按对话恢复，忽略后台状态、拾取和迟�
   assert.equal(browser.browserState.value.activeTabId,'a')
 })
 
+  window.receiveWorkspace({
+    State: { Projects: [{ ID: 'p1', Name: 'Demo', Dir: 'D:/demo' }] },
+    Chats: [],
+    InstanceReady: true,
+    Configs: [{ Name: 'Codex1', Home: 'D:/c1' }],
+    Health: { Codex1: { Login: '已登录' } },
+  })
+  window.receiveDesktop({
+    Projects: { p1: { Dir: 'D:/demo' } },
+    Tasks: { p1: [{ ID: 't1', Name: 'web', Service: true, Info: { pid: 1234, ports: [5173] } }] },
+    Shells: [],
+  })
+  vm.create('p1')
   await vue.nextTick()
 
   // 1. 顶栏点击打开后展示空态与运行中本地服务快捷入口。
@@ -9880,7 +9893,15 @@ test('右侧内置浏览器按对话恢复，忽略后台状态、拾取和迟�
   assert.equal(vm.browserOpen, true)
   const emptyHtml = await renderPanel(vm)
   assert.match(emptyHtml, /class="browserPane"[\s\S]*内置调试浏览器[\s\S]*web :5173/)
-
+  browser.receiveBrowserState({...live, tabs: [...live.tabs, {id:'2'}]})
+  browser.receiveBrowserState(live)
+  assert.equal(browser.browserOpen.value, true)
+  browser.receiveBrowserState({open:false, tabs:[]})
+  assert.equal(browser.browserOpen.value, false)
+  browser.receiveBrowserState(live)
+  assert.equal(browser.browserOpen.value, true)
+  await browser.browserCloseTab('1')
+  assert.equal(browser.browserOpen.value, false)
   // 2. Agent 通过 MCP 打开网页并设置 Thinking 状态时自动更新标签与徽标。
   await vm.closeBrowser()
   assert.equal(vm.browserOpen, false)
@@ -9900,15 +9921,7 @@ test('右侧内置浏览器按对话恢复，忽略后台状态、拾取和迟�
   assert.equal(vm.browserUrlInput, 'http://localhost:5173/')
   const liveHtml = await renderPanel(vm)
   assert.match(liveHtml, /class="browserTab active"[\s\S]*Demo App[\s\S]*Thinking\.\.\.[\s\S]*browserErrCount">3</)
-  browser.receiveBrowserState({...live, tabs: [...live.tabs, {id:'2'}]})
-  browser.receiveBrowserState(live)
-  assert.equal(browser.browserOpen.value, true)
-  browser.receiveBrowserState({open:false, tabs:[]})
-  assert.equal(browser.browserOpen.value, false)
-  browser.receiveBrowserState(live)
-  assert.equal(browser.browserOpen.value, true)
-  await browser.browserCloseTab('1')
-  assert.equal(browser.browserOpen.value, false)
+
   // 3. 点选元素回传后直接插入当前草稿输入框；控制台错误可一键填入输入框。
   window.receiveBrowserPicked({
     url: 'http://localhost:5173/',
@@ -9933,6 +9946,7 @@ test('Codex 账号认证失效（401/令牌撤销）时隐藏过期额度条，�
   const { vm, window } = panel()
   const reset = Date.now() + 3 * 3600 * 1000
   window.receiveWorkspace({
+  assert.doesNotMatch(liveHtml, /browserFallbackFloat|browserFallbackPill/)
     State: { Projects: [{ ID: 'p1', Name: 'Demo', Dir: 'D:/demo' }] },
     Chats: [],
     InstanceReady: true,
@@ -9946,7 +9960,6 @@ test('Codex 账号认证失效（401/令牌撤销）时隐藏过期额度条，�
         AuthMode: 'chatgpt',
         Windows: [{ Label: '5 小时', Remaining: 100, ResetsAt: Math.floor(reset / 1000) }],
       },
-  assert.doesNotMatch(liveHtml, /browserFallbackFloat|browserFallbackPill/)
     },
   })
   await vue.nextTick()
@@ -10051,19 +10064,6 @@ test('对话内账号认证失效时展示清晰重登或改配置提示，不�
     },
   })
   await vue.nextTick()
-  assert.equal(vm.instances.isAuthInvalidHealth(vm.instances.health.Codex3), false)
-  assert.equal(vm.accountIssue, undefined)
-  assert.equal(vm.composerAction.disabled, false)
-  assert.equal(vm.instances.quotaWindows({ Name: 'Codex3', Home: 'D:/codex3' }).length, 1)
-
-  window.receiveWorkspace({
-    ...basePacket,
-    Chats: [failedChat],
-    Health: { Codex3: { Login: '已登录（ChatGPT）', AuthMode: 'chatgpt' } },
-  })
-  await vue.nextTick()
-  assert.equal(vm.diagnosisNotice, null)
-})
   window.receiveWorkspace({
     ...basePacket, Chats: [{ ...failedChat, Profile: 'CodexAPI' }],
     Health: { CodexAPI: { Login: '未读取到 API 密钥，请更新配置', AuthMode: 'apikey', Managed: true } },
@@ -10084,6 +10084,19 @@ test('对话内账号认证失效时展示清晰重登或改配置提示，不�
   assert.match(vm.diagnosisNotice.message, /未保留错误详情/)
   assert.equal(vm.diagnosisNotice.action, undefined)
 
+  assert.equal(vm.instances.isAuthInvalidHealth(vm.instances.health.Codex3), false)
+  assert.equal(vm.accountIssue, undefined)
+  assert.equal(vm.composerAction.disabled, false)
+  assert.equal(vm.instances.quotaWindows({ Name: 'Codex3', Home: 'D:/codex3' }).length, 1)
+
+  window.receiveWorkspace({
+    ...basePacket,
+    Chats: [failedChat],
+    Health: { Codex3: { Login: '已登录（ChatGPT）', AuthMode: 'chatgpt' } },
+  })
+  await vue.nextTick()
+  assert.equal(vm.diagnosisNotice, null)
+})
 
 test('Agent 管理中账号额度采用轻摘要行并支持一键直达用量中心账号额度页', async () => {
   const { vm, window } = panel()
