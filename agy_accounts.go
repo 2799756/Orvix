@@ -17,8 +17,11 @@ import (
 // agyAccount 保存公开偏好，登录状态只从独立账号目录派生。
 type agyAccount struct {
 	ID, Label, Model, Effort string
-	Default                  bool `json:"Default,omitempty"`
-	SignedIn                 bool `json:"SignedIn,omitempty"`
+	PickerHidden             bool   `json:"PickerHidden,omitempty"`
+	Default                  bool   `json:"Default,omitempty"`
+	SignedIn                 bool   `json:"SignedIn,omitempty"`
+	Checking                 bool   `json:"Checking,omitempty"`
+	CheckError               string `json:"CheckError,omitempty"`
 }
 
 // isAgyGoogleID 校验账号标识是否为 64 位小写十六进制 Google OAuth 指纹（排除 gemini/custom/空）。
@@ -82,6 +85,22 @@ func agyGoogleStatus(parent context.Context, dir string) (string, error) {
 	return id, err
 }
 
+// 网络失败和授权拒绝都可能返回退出码 1，仅明确的拒绝才清除登录状态。
+func agyAuthRejected(detail string) bool {
+	text := strings.ToLower(detail)
+	for _, marker := range []string{"eof", "timeout", "timed out", "deadline exceeded", "connection reset", "tls handshake", "网络连接"} {
+		if strings.Contains(text, marker) {
+			return false
+		}
+	}
+	for _, marker := range []string{"not signed in", "not logged in", "invalid_grant", "token_revoked", "token has been expired or revoked", "login required", "未登录"} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // agyLoginDetails 只向账号管理返回经校验的邮箱，不记录原始登录回执。
 func agyLoginDetails(parent context.Context, dir string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
@@ -99,7 +118,7 @@ func agyLoginDetails(parent context.Context, dir string) (string, string, error)
 			return "", "", ctx.Err()
 		}
 		var exit *agentExitError
-		if errors.As(err, &exit) && exit.code == 1 {
+		if errors.As(err, &exit) && exit.code == 1 && agyAuthRejected(raw+" "+exit.summary) {
 			return "", "", errAgyLogin
 		}
 		return "", "", fmt.Errorf("暂时无法确认 Antigravity 登录状态，请重试")
@@ -147,7 +166,7 @@ func loadAgyAccounts(file string) ([]agyAccount, error) {
 	seen := map[string]bool{}
 	for _, r := range records {
 		p := r
-		p.SignedIn = false
+		p.SignedIn, p.Checking, p.CheckError = false, false, ""
 		if home := agyProfileHome(filepath.Dir(file), p.ID); home != "" {
 			if path, e := profileToken(home, false); e == nil {
 				if info, e := os.Stat(path); e == nil && info.Size() > 0 && info.Size() <= agyMaxCredBlobBytes {
@@ -168,7 +187,7 @@ func loadAgyAccounts(file string) ([]agyAccount, error) {
 func writeAgyAccounts(file string, items []agyAccount) error {
 	records := slices.Clone(items)
 	for i := range records {
-		records[i].SignedIn = false
+		records[i].SignedIn, records[i].Checking, records[i].CheckError = false, false, ""
 	}
 	data, err := json.MarshalIndent(records, "", "  ")
 	if err != nil {
@@ -240,7 +259,7 @@ func (p *workspacePacket) selectAgyDefault(file, id string) error {
 	for i := range items {
 		items[i].Default = items[i].ID == id
 		if items[i].Default {
-			items[i].SignedIn = true
+			items[i].SignedIn, items[i].CheckError = true, ""
 			found = true
 		}
 	}
@@ -274,12 +293,35 @@ func (p *workspacePacket) resolveAgyAccount(session *chatSession, requested stri
 	return "", errAgyLogin
 }
 
+// finishAgyCheck 只更新受检账号。临时错误保留上次的登录状态。
+func (p *workspacePacket) finishAgyCheck(target, actual string, err error) bool {
+	p.AgyAccounts = slices.Clone(p.AgyAccounts)
+	for i := range p.AgyAccounts {
+		a := &p.AgyAccounts[i]
+		if a.ID != target {
+			continue
+		}
+		a.Checking, a.CheckError = false, ""
+		switch {
+		case errors.Is(err, errAgyLogin) || err == nil && actual != target:
+			a.SignedIn = false
+		case err != nil:
+			a.CheckError = "暂时无法确认登录状态，请检查网络后刷新"
+		default:
+			a.SignedIn = true
+			return true
+		}
+		break
+	}
+	return false
+}
+
 // markAgySignedOut 仅标记已确认失效的账号，网络故障不清空其他登录。
 func (p *workspacePacket) markAgySignedOut(id string) {
 	items := slices.Clone(p.AgyAccounts)
 	for i := range items {
 		if items[i].ID == id {
-			items[i].SignedIn = false
+			items[i].SignedIn, items[i].CheckError = false, ""
 		}
 	}
 	p.AgyAccounts = items
@@ -303,11 +345,12 @@ func (p *workspacePacket) changeAgyAccount(file string, a agyAccount, remove boo
 		a.Effort = strings.TrimSpace(a.Effort)
 		a.SignedIn = false
 		a.Default = false
+		a.Checking, a.CheckError = false, ""
 		if !a.valid() {
 			return fmt.Errorf("请刷新登录，核对账号名称后重试")
 		}
 		if a.ID == p.AgyCurrent {
-			if a.Model != "" || a.Effort != "" {
+			if (a.Model != "" || a.Effort != "") && (index < 0 || items[index].Model != a.Model || items[index].Effort != a.Effort) {
 				if p.AgyCatalog == nil {
 					return fmt.Errorf("请刷新登录，核对账号名称后重试")
 				}
@@ -317,6 +360,7 @@ func (p *workspacePacket) changeAgyAccount(file string, a agyAccount, remove boo
 			}
 			if index >= 0 {
 				a.SignedIn, a.Default = items[index].SignedIn, items[index].Default
+				a.Checking, a.CheckError = items[index].Checking, items[index].CheckError
 				items[index] = a
 			} else {
 				items = append(items, a)
@@ -329,7 +373,7 @@ func (p *workspacePacket) changeAgyAccount(file string, a agyAccount, remove boo
 			if (a.Model != "" && a.Model != existing.Model) || (a.Effort != "" && a.Effort != existing.Effort) {
 				return fmt.Errorf("请切换为此账号后再修改默认模型或推理强度")
 			}
-			existing.Label = a.Label
+			existing.Label, existing.PickerHidden = a.Label, a.PickerHidden
 			items[index] = existing
 		}
 	}

@@ -144,8 +144,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     seq: number
     previousId?: string
     targetId?: string
-    selectAfter?: boolean
-    keepPickerOpen?: boolean
   }
   type AccountIssue = {
     provider: string
@@ -233,6 +231,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   async function saveAgyAccount(
     targetOrPatch?: string | { Label?: string; Model?: string; Effort?: string },
     labelArg?: string,
+    pickerHidden?: boolean,
   ) {
     if (agySaving.value || agyProfileError.value) return
     const patch = typeof targetOrPatch === 'object' && targetOrPatch !== null ? targetOrPatch : undefined
@@ -258,7 +257,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       : (prev?.Effort || '')
     const label = rawLabel || prev?.Label || agyDefaultLabel(targetId)
     const account: AgyAccount = { ID: targetId, Label: label, Model: model, Effort: effort }
-    if (prev && account.Label === prev.Label && account.Model === (prev.Model || '') && account.Effort === (prev.Effort || '')) {
+    if (pickerHidden ?? prev?.PickerHidden) account.PickerHidden = true
+    if (prev && !!prev.PickerHidden === !!account.PickerHidden && account.Label === prev.Label && account.Model === (prev.Model || '') && account.Effort === (prev.Effort || '')) {
       if (isActive) resetAgyForm()
       return
     }
@@ -295,7 +295,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   }
   // 选择已登录的独立账号，可选在切号成功后自动切换主对话栏至 Antigravity 并保持统一选择器展开。
-  async function switchAgyAccount(id: string, opts?: { selectAfter?: boolean; keepPickerOpen?: boolean }) {
+  async function switchAgyAccount(id: string) {
     if (!id || missing.value.includes('Antigravity')) return false
     if (cliBusy.value || cliPicking.value || agySaving.value) return false
     const target = agyAccounts.value.find(a => a.ID === id)
@@ -303,10 +303,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       showToast('请重新登录此账号')
       return false
     }
-    if (id === agyCurrent.value) {
-      if (opts?.selectAfter) applyComposerAntigravitySwitch(!!opts?.keepPickerOpen)
-      return true
-    }
+    if (id === agyCurrent.value) return true
     const seq = ++serial
     agyFeedback.value = ''
     agySwitchingId.value = id
@@ -314,8 +311,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       action: 'switchAgyAccount',
       seq,
       targetId: id,
-      selectAfter: !!opts?.selectAfter,
-      keepPickerOpen: !!opts?.keepPickerOpen,
     }
     try {
       await window.workbenchCommand({ Action: 'switchAgyAccount', AgyAccount: { ID: id }, ID: 0, SendID: seq })
@@ -637,7 +632,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     const prevLead = activeLead.value
     const prevMode = permission.value
-    const targetName = target.lead === 'Codex' ? target.profile : target.lead === 'Claude Code' ? target.claudeProfile : undefined
+    const targetName = target.lead === 'Codex' ? target.profile : target.lead === 'Claude Code' ? target.claudeProfile : target.agyProfile
     // 在变更 pendingSwitch 之前解析目标账号的默认模型，避免读取旧实例目录。
     const def = agentDefaults(s.Project, target.lead, targetName)
     if (!d.pendingSwitch) {
@@ -961,10 +956,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     if (lead === 'Antigravity') {
       const bound = effectiveAgyProfile(s)
-      const cur = agyAccounts.value.some(a => a.ID === bound && a.SignedIn) ? bound : agyCurrent.value
+      const cur = bound || agyCurrent.value
       const diag = diagnostics.value.find(d => d.Agent === 'Antigravity')
-      const name = agyAccounts.value.find(a => a.ID === (cur || bound))?.Label?.trim() ||
-        (cur || bound ? agyDefaultLabel(cur || bound) : 'Antigravity')
+      const name = agyAccounts.value.find(a => a.ID === cur)?.Label?.trim() ||
+        (cur ? agyDefaultLabel(cur) : 'Antigravity')
       const summary = cur
         ? (cur === 'gemini' ? 'Gemini API' : cur === 'custom' ? '自定义提供方' : 'Google 独立登录')
         : (diag?.AccountHint || '本机 CLI 账号')
@@ -996,6 +991,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   })
   // 按 Codex、Claude Code、Antigravity、API 账号分组汇总全部已启用账户供快速切换。
+  const visibleAgyAccounts = computed(() => agyAccounts.value.filter(a => !a.PickerHidden && a.SignedIn))
+  const pickerAgyTarget = computed(() => agyAccount.value?.PickerHidden
+    ? visibleAgyAccounts.value[0]?.ID || '' : agyCurrent.value || visibleAgyAccounts.value[0]?.ID || '')
   const accountSwitchGroups = computed<AccountSwitchGroup[]>(() => {
     const groups: AccountSwitchGroup[] = []
     const s = active.value
@@ -1066,10 +1064,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         const cur = agyCurrent.value
         const diag = diagnostics.value.find(d => d.Agent === 'Antigravity')
         const switchingTarget = cliBusy.value === 'switchAgyAccount' ? agySwitchingId.value : ''
-        const otherLogins = (!isMissing && (!agyChecking.value || !!cur)) ? agyAccounts.value.filter(a => a.SignedIn && a.ID !== cur) : []
+        const otherLogins = !isMissing ? visibleAgyAccounts.value.filter(a => a.ID !== cur) : []
         const items: AccountSwitchItem[] = []
 
-        if (isMissing || cur || !otherLogins.length) {
+        if (!agyAccount.value?.PickerHidden && (isMissing || cur || (!otherLogins.length && !agyAccounts.value.some(a => a.PickerHidden)))) {
           const needsLogin = !isMissing && !cur && !operating && !agyChecking.value &&
             (agyNeedsLogin.value || diag?.LoginStatus === 'unauthenticated')
           const hasError = !isMissing && !operating && !needsLogin && !!(agyError.value && !agyChecking.value)
@@ -1161,6 +1159,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
           })
         }
 
+        // 固定账号顺序，避免默认账号变化时图标和颜色互换。
+        const order = new Map(agyAccounts.value.map((a, index) => [a.ID, index]))
+        items.sort((a,b) => (order.get(a.id) ?? -1) - (order.get(b.id) ?? -1))
         if (items.length) groups.push({ provider: 'Antigravity', label: 'Antigravity', items })
       }
     }
@@ -1203,19 +1204,21 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
     return groups
   })
-  // 将主对话栏安全切换至当前活跃的 Antigravity 账号；空闲 CLI 会话支持原位暂存切换，API/忙碌/归档等仍自动新建草稿。
-  function applyComposerAntigravitySwitch(keepOpen = false) {
+  // 选账号只绑定目标对话，管理页单独设置新会话默认账号。
+  function applyComposerAntigravitySwitch(id: string, keepOpen: boolean) {
     const s = active.value
-    const projectId = !s || s.Detached ? standaloneChat : s.Project
     if (s && providers.value.has(s.ID) && canInPlaceSwitch(s, 'Antigravity')) {
-      stagePendingSwitch({ lead: 'Antigravity', agyProfile: agyCurrent.value })
-    } else if (!s || s.Detached || busy(s) || providers.value.has(s.ID) || s.Status === '已归档' || (s.AgyProfile && s.AgyProfile !== agyCurrent.value)) {
-      create(projectId, '', '', false, 'Antigravity')
-      if (!active.value || providers.value.has(active.value.ID)) return
+      stagePendingSwitch({ lead: 'Antigravity', agyProfile: id })
     } else {
-      if (s.Lead !== 'Antigravity') selectLead(s, 'Antigravity')
-      s.AgyProfile = undefined
-      const anti = agentDefaults(s.Project, 'Antigravity')
+      if (!s || s.Detached || busy(s) || providers.value.has(s.ID) || s.Status === '已归档') {
+        create(!s || s.Detached ? standaloneChat : s.Project, '', '', false, 'Antigravity')
+        if (!active.value || active.value === s || providers.value.has(active.value.ID)) return
+      }
+      const target = active.value
+      if (!target) return
+      if (target.Lead !== 'Antigravity') selectLead(target, 'Antigravity')
+      target.AgyProfile = id
+      const anti = agentDefaults(target.Project, 'Antigravity', id)
       if (draft.value) {
         draft.value.agy = anti.model
         draft.value.ae = anti.effort
@@ -1266,13 +1269,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (provider === 'Antigravity') {
       if (missing.value.includes('Antigravity') || agyOperating.value) return
       const targetId = id || agyCurrent.value
-      if (targetId && targetId !== agyCurrent.value) {
-        permissionPopoverOpen.value = false
-        agentPopover.value = keepOpen
-        void switchAgyAccount(targetId, { selectAfter: true, keepPickerOpen: keepOpen })
-        return
-      }
-      applyComposerAntigravitySwitch(keepOpen)
+      if (agyAccounts.value.some(a => a.ID === targetId && a.PickerHidden)) return
+      if (targetId !== agyCurrent.value && !agyAccounts.value.some(a => a.ID === targetId && a.SignedIn)) return
+      applyComposerAntigravitySwitch(targetId, keepOpen)
       return
     }
     if (provider === 'Codex' || provider === 'Claude Code') {
@@ -1432,7 +1431,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const pickerFavoriteRows = computed(() =>
     agents.flatMap(agent =>
       usage.modelGroups(agent, '').flatMap(g => g.items)
-        .filter(m => usage.favorite(agent, m.id))
+        .filter(m => usage.favorite(agent, m.id) && (agent !== 'Antigravity' || pickerAgyTarget.value || !agyAccounts.value.some(a => a.PickerHidden)))
         .map(m => ({ ...m, agent }))
     )
   )
@@ -1604,17 +1603,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       }
       const projectId = s.Detached ? standaloneChat : s.Project
       if (agent === 'Antigravity') {
-        if (agyOperating.value) return
-        if (providers.value.has(s.ID) && canInPlaceSwitch(s, 'Antigravity')) {
-          stagePendingSwitch({ lead: 'Antigravity', agyProfile: agyCurrent.value })
-        } else if (s.Detached || busy(s) || providers.value.has(s.ID) || s.Status === '已归档' || (s.AgyProfile && s.AgyProfile !== agyCurrent.value)) {
-          create(projectId, '', '', false, 'Antigravity')
-          if (!active.value || providers.value.has(active.value.ID)) return
-          switchedSession = true
-        } else {
-          selectLead(s, 'Antigravity')
-          s.AgyProfile = undefined
-        }
+        if (agyOperating.value || !pickerAgyTarget.value && agyAccounts.value.some(a => a.PickerHidden)) return
+        applyComposerAntigravitySwitch(pickerAgyTarget.value, true)
+        switchedSession = active.value?.ID !== s.ID
       } else {
         const isClaude = agent === 'Claude Code'
         const targetId = instances.accountFor(agent) || instances.configs.find(p => !!p.Claude === isClaude && !p.Disabled)?.Name || ''
@@ -1666,6 +1657,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const sw = pendingSwitch.value
     const s = active.value
     if (agent === 'Codex') return (sw?.lead === 'Codex' && sw.profile) || s?.Profile || instances.accountFor('Codex') || instances.profiles[0] || ''
+    if (agent === 'Antigravity') return effectiveAgyProfile(s) || agyCurrent.value
     if (agent === 'Claude Code') return (sw?.lead === 'Claude Code' && sw.claudeProfile) || s?.ClaudeProfile || instances.accountFor('Claude Code') || instances.claudes[0]?.Name || ''
     return ''
   }
@@ -3000,7 +2992,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
           if (!cliMessage.value && agyCurrent.value === pendingAgy.targetId) {
             const switched = agyAccounts.value.find(a => a.ID === pendingAgy.targetId)
             showToast('已切换至 ' + (switched?.Label?.trim() || agyDefaultLabel(pendingAgy.targetId || '')))
-            if (pendingAgy.selectAfter) applyComposerAntigravitySwitch(!!pendingAgy.keepPickerOpen)
           } else {
             const errMsg = cliMessage.value || '切换 Antigravity 账号失败，已保留原会话'
             agyFeedback.value = errMsg
@@ -4484,14 +4475,14 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   // 选定 Anti 后提前认证，快速切换会话时只处理最后一次，不传递草稿正文。
-  watch([() => active.value?.ID, activeLead, agyCurrent, permission, pageHidden], (_, __, cleanup) => {
+  watch([() => active.value?.ID, () => effectiveAgyProfile(active.value), activeLead, agyCurrent, permission, pageHidden], (_, __, cleanup) => {
     const s = active.value
     if (!window.setTimeout || !s || pageHidden.value || activeLead.value !== 'Antigravity' || !agyCurrent.value || s.Detached || busy(s)) return
     const timer = window.setTimeout(() => {
       if (busy(s) || team.value.length !== 1) return
       void command('warmAgy', s.ID, {
         Project: s.Project, WorktreeDir: s.WorktreeDir || '', Plan: !!draft.value?.plan, ...requestPermission(),
-      })
+      }, undefined, undefined, { AgyAccount: { ID: effectiveAgyProfile(s) || agyCurrent.value } })
     }, 300)
     cleanup(() => window.clearTimeout(timer))
   }, { immediate: true })
@@ -4954,7 +4945,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const run = target?.closest?.('.codeRunBtn') as HTMLElement | null
     if (run) {
       if (!canRunCode.value || run.dataset.session !== String(current.value) || e.detail > 1) return
-    const imagePath = target?.closest?.<HTMLElement>('[data-image-link]')?.dataset.imageLink
       const code = run.closest('.codeBarActs')?.querySelector<HTMLElement>('.codeCopyBtn')?.dataset.copyCode
       if (code && run.dataset.shell) return services.runChatCommand(code, run.dataset.shell)
       return
@@ -4967,6 +4957,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (index < 0) notice.value = '图片暂时无法预览'
       else openPreview(images.map(img => img.src), index)
       return
+    const imagePath = target?.closest?.<HTMLElement>('[data-image-link]')?.dataset.imageLink
     }
     const file = services.chatFileActions(e,active.value)
     if (file) return file.open()

@@ -214,7 +214,7 @@ var (
 
 // isAgyAccountAction 判断当前是否有 Antigravity 登录或切号操作在进行。
 func isAgyAccountAction(action string) bool {
-	return action == "openCLI" || action == "addAgyAccount" || action == "switchAgyAccount"
+	return action == "openCLI" || action == "addAgyAccount" || action == "switchAgyAccount" || action == "refreshAgyAccount"
 }
 
 // 工作台生命周期和待发送快照均由 deck.mu 保护。
@@ -720,6 +720,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			if e == nil && isAgyGoogleID(identity) && account != identity {
 				e = errAgyLogin
 			}
+			loginErr := e
 			var catalog *agyCatalog
 			if e == nil {
 				// 身份确认后先发布缓存，实时查询仍在后台继续。
@@ -769,6 +770,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					return
 				}
 				packet.AgyNeedsLogin = false
+				if isAgyGoogleID(identity) {
+					packet.finishAgyCheck(identity, account, loginErr)
+				}
 				if catalog != nil {
 					packet.AgyCatalog = catalog
 					packet.Stars = catalog.favorites(packet.Stars)
@@ -781,7 +785,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				packet.AgyError = ""
 				if e != nil {
 					packet.AgyError = "暂时无法获取 Antigravity 模型，请重试"
-					if packet.AgyCurrent == "" {
+					if identity != "" && loginErr != nil {
+						packet.AgyError = "暂时无法确认登录状态，请检查网络后刷新"
+					} else if packet.AgyCurrent == "" {
 						packet.AgyError = e.Error()
 					}
 				}
@@ -1108,12 +1114,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			save()
 		}
 	}
-	// activateAgy 只改变新会话的默认账号，旧会话和已入队任务保留绑定。
-	activateAgy := func(id string) {
-		if e := packet.selectAgyDefault(agyProfiles, id); e != nil {
-			packet.CLIMessage = e.Error()
-			return
-		}
+	resumeAgy := func(id string) {
 		packet.AgyCurrent = id
 		packet.Diagnostics = slices.DeleteFunc(slices.Clone(packet.Diagnostics), func(d cliDiagnostic) bool { return d.Agent == "Antigravity" })
 		packet.AgyNeedsLogin = false
@@ -1123,6 +1124,15 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		lastAgy, packet.AgyChecking = time.Time{}, false
 		queryModels(false)
 		refreshUsage("Antigravity", true)
+	}
+
+	// 切换只改变新会话的默认账号，旧会话和已入队任务保留绑定。
+	activateAgy := func(id string) {
+		if e := packet.selectAgyDefault(agyProfiles, id); e != nil {
+			packet.CLIMessage = e.Error()
+			return
+		}
+		resumeAgy(id)
 	}
 
 	// 旧版快照由官方 CLI 在后台逐个核验，恢复期间允许用户继续操作工作台。
@@ -1299,6 +1309,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				// 仅使用已登记的目录和当前账号，预热不改变工作台快照或通知。
 				q := cmd.Request
 				q.ID, q.Lead, q.agyProfile = cmd.ID, "Antigravity", packet.AgyCurrent
+				if cmd.AgyAccount.ID != "" {
+					q.agyProfile = cmd.AgyAccount.ID
+				}
 				root := packet.State.dirs[q.Project]
 				if !writable || root == "" || store.jobs[q.ID] != nil || packet.CLIBusy != "" {
 					continue
@@ -1308,7 +1321,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						continue
 					}
 					root = s.Dir
-					if packet.agySignedIn(s.AgyProfile) {
+					if cmd.AgyAccount.ID == "" && packet.agySignedIn(s.AgyProfile) {
 						q.agyProfile = s.AgyProfile
 					}
 				} else if q.Project == standaloneChat || q.WorktreeDir != "" {
@@ -1514,6 +1527,10 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				if !saved.Disabled {
 					// 立即预填托管标记与公开连接摘要并触发探测，避免刷新期间界面闪烁。
 					seed := agentHealth{AuthMode: "apikey", Managed: true}
+					if cmd.CodexProvider.EnvBinding != "" {
+						target := readCodexEnvTarget(saved.Home)
+						seed = agentHealth{AuthMode: "custom", EnvBinding: target.Binding, EnvKeySaved: true}
+					}
 					applyCodexConfigSummary(&seed, readCodexConfigPublic(saved.Home))
 					health[saved.Name] = profileStatus{agentHealth: seed}
 					check(saved.Name)
@@ -1527,10 +1544,6 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					packet.ChangeError = packet.ClaudeError
 				}
 				if packet.ChangeError == "" {
-					if cmd.CodexProvider.EnvBinding != "" {
-						target := readCodexEnvTarget(saved.Home)
-						seed = agentHealth{AuthMode: "custom", EnvBinding: target.Binding, EnvKeySaved: true}
-					}
 					if health[cmd.Config.Name].Checking {
 						packet.ChangeError = "正在检测，请稍后重试"
 					} else if e := store.profileChange(cmd.Action, cmd.Config); e != nil {
@@ -1687,7 +1700,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						activateAgy(id)
 					})
 				}(agyLoginDone)
-			case "switchAgyAccount":
+			case "switchAgyAccount", "refreshAgyAccount":
 				if packet.CLIBusy != "" {
 					break
 				}
@@ -1703,19 +1716,38 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					packet.CLIMessage = "请先安装 Antigravity CLI"
 					break
 				}
-				if !packet.agySignedIn(targetID) {
+				refresh := cmd.Action == "refreshAgyAccount"
+				if refresh {
+					index := slices.IndexFunc(packet.AgyAccounts, func(a agyAccount) bool { return a.ID == targetID })
+					if index < 0 || !isAgyGoogleID(targetID) || targetID == packet.AgyCurrent {
+						packet.CLIMessage = "账号状态已变化，请重新选择"
+						break
+					}
+					packet.AgyAccounts = slices.Clone(packet.AgyAccounts)
+					packet.AgyAccounts[index].Checking = true
+					packet.AgyAccounts[index].CheckError = ""
+				} else if !packet.agySignedIn(targetID) {
 					packet.CLIMessage = "请重新登录此账号"
 					break
 				}
-				packet.CLIBusy = "switchAgyAccount"
+				packet.CLIBusy = cmd.Action
 				go func() {
 					id, e := checkAgyLogin(withAgyHome(loopCtx, agyProfileHome(dir, targetID)), dir)
 					dispatch(func() {
 						packet.CLIBusy = ""
-						if e != nil || id != targetID {
-							packet.CLIMessage = "账号校验失败，请重新登录"
-							if errors.Is(e, errAgyLogin) || e == nil {
-								packet.markAgySignedOut(targetID)
+						if !packet.finishAgyCheck(targetID, id, e) {
+							if !refresh {
+								packet.CLIMessage = "账号校验失败，请检查网络后重试"
+								if !packet.agySignedIn(targetID) {
+									packet.CLIMessage = "账号校验失败，请重新登录"
+								}
+							}
+							return
+						}
+						if refresh {
+							// 恢复原默认账号时不重写账号清单，也不改变已有会话。
+							if packet.AgyCurrent == "" && slices.ContainsFunc(packet.AgyAccounts, func(a agyAccount) bool { return a.ID == targetID && a.Default }) {
+								resumeAgy(targetID)
 							}
 							return
 						}

@@ -13,7 +13,18 @@
                  @keydown.esc.stop="if(!$event.isComposing){ agyName = selectedAgyAccount?.Label || ''; $event.target.blur() }"
                  @blur="saveAgyAccount()">
           <span v-if="agySelectedSourceInfo.kind !== 'google'" class="agySourcePill" :class="agySelectedSourceInfo.kind">{{ agySelectedSourceInfo.label }}</span>
-          <span class="detailInlineStatus signedIn"><i class="inlineStatusDot" aria-hidden="true"></i>{{ agyChecking ? '正在检查…' : '已登录' }}</span>
+          <span class="detailInlineStatus" :class="{ signedIn: !selectedAgyAccount?.CheckError }"><i class="inlineStatusDot" aria-hidden="true"></i>{{ agyChecking ? '正在检查…' : selectedAgyAccount?.CheckError ? '登录待确认' : '已登录' }}</span>
+        </div>
+        <div v-if="selectedAgyAccount" class="detailHeroToggle">
+          <div class="configSwitchRow compact">
+            <span>在模型选择器显示</span>
+            <label class="toggleSwitch">
+              <input type="checkbox" aria-label="在模型选择器显示" :checked="!selectedAgyAccount.PickerHidden"
+                     :disabled="hubLocked || !!cliBusy || !!agyProfileError"
+                     @change="saveAgyAccount(selectedAgyAccount.ID, selectedAgyAccount.Label || agyDefaultLabel(selectedAgyAccount.ID), !$event.target.checked)">
+              <span class="toggleTrack"></span>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -58,16 +69,29 @@
                  @keydown.esc.stop="if(!$event.isComposing){ agyInactiveName = selectedAgyAccount.Label || ''; $event.target.blur() }"
                  @blur="renameInactiveAgyAccount()">
           <span v-if="agySelectedSourceInfo.kind !== 'google'" class="agySourcePill" :class="agySelectedSourceInfo.kind">{{ agySelectedSourceInfo.label }}</span>
+          <span v-if="selectedAgyAccount.SignedIn && !selectedAgyAccount.Checking && !selectedAgyAccount.CheckError" class="detailInlineStatus signedIn"><i class="inlineStatusDot" aria-hidden="true"></i>已登录</span>
+        </div>
+        <div v-if="selectedAgyAccount" class="detailHeroToggle">
+          <div class="configSwitchRow compact">
+            <span>在模型选择器显示</span>
+            <label class="toggleSwitch">
+              <input type="checkbox" aria-label="在模型选择器显示" :checked="!selectedAgyAccount.PickerHidden"
+                     :disabled="hubLocked || !!cliBusy || !!agyProfileError"
+                     @change="saveAgyAccount(selectedAgyAccount.ID, selectedAgyAccount.Label || agyDefaultLabel(selectedAgyAccount.ID), !$event.target.checked)">
+              <span class="toggleTrack"></span>
+            </label>
+          </div>
         </div>
       </div>
 
-      <div v-if="selectedAgyAccount.SignedIn" class="detailStatusRow accountMeta">已登录 · 切换后，已有会话继续使用原账号</div>
-      <div v-if="!selectedAgyAccount.SignedIn" class="detailAlertBanner warn agyNoSnapshotBanner" role="status">
+      <div v-if="selectedAgyAccount.Checking" class="detailStatusRow accountMeta" role="status">正在检查登录状态…</div>
+      <div v-else-if="selectedAgyAccount.CheckError && selectedAgyAccount.SignedIn" class="warning" role="status">{{ selectedAgyAccount.CheckError }}</div>
+      <div v-else-if="!selectedAgyAccount.SignedIn" class="detailAlertBanner warn agyNoSnapshotBanner" role="status">
         <div class="detailAlertText">
-          <strong>请重新登录此账号</strong>
+          <strong>{{ selectedAgyAccount.CheckError || '请重新登录此账号' }}</strong>
         </div>
         <div class="detailAlertActions">
-          <button type="button" class="primaryBtn sm" :disabled="agyAddDisabled" :title="agyAddTitle" @click="triggerAddAgyAccount(selectedAgyAccount.ID)">重新登录</button>
+          <button type="button" class="primaryBtn sm" :disabled="agyAddDisabled" title="重新登录此账号" @click="triggerAddAgyAccount(selectedAgyAccount.ID)">重新登录</button>
         </div>
       </div>
     </section>

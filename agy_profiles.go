@@ -28,7 +28,13 @@ func agyContextHome(ctx context.Context) string {
 
 // agyProfileEnv 排除宿主的认证覆盖项，强制使用账号目录中的文件凭据。
 func agyProfileEnv(env []string, home string) []string {
-	env = slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
+	// Windows 的默认 GOPATH 取自 USERPROFILE。切换账号前保留它，
+	// GOMODCACHE 由 Go 推导，GOCACHE 仍使用原来的 LOCALAPPDATA。
+	env = slices.Clone(env)
+	if path := agyDefaultGoPath(env); path != "" {
+		env = append(env, "GOPATH="+path)
+	}
+	env = slices.DeleteFunc(env, func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
 		switch strings.ToUpper(key) {
 		case "HOME", "USERPROFILE", "GEMINI_HOME", "AGY_ADC_AUTH", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "AGY_ACP_FORCE_FILE_STORAGE", "AGY_CLI_DISABLE_AUTO_UPDATE", "AGY_UNIFIED_LOGIN":
@@ -37,6 +43,37 @@ func agyProfileEnv(env []string, home string) []string {
 		return false
 	})
 	return append(env, "HOME="+home, "USERPROFILE="+home, "GEMINI_HOME="+filepath.Join(home, ".gemini"), "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "AGY_ACP_FORCE_FILE_STORAGE=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true", "AGY_UNIFIED_LOGIN=false")
+}
+
+func agyDefaultGoPath(env []string) string {
+	value := func(name string) string {
+		for i := len(env) - 1; i >= 0; i-- {
+			key, v, ok := strings.Cut(env[i], "=")
+			if ok && strings.EqualFold(key, name) {
+				return v
+			}
+		}
+		return ""
+	}
+	profile := value("USERPROFILE")
+	if !filepath.IsAbs(profile) || value("GOPATH") != "" {
+		return ""
+	}
+	// 不覆盖 go env -w 写入的用户配置。
+	config := value("GOENV")
+	if config == "" && filepath.IsAbs(value("APPDATA")) {
+		config = filepath.Join(value("APPDATA"), "go", "env")
+	}
+	if filepath.IsAbs(config) {
+		if data, err := os.ReadFile(config); err == nil {
+			for line := range strings.Lines(string(data)) {
+				if strings.HasPrefix(line, "GOPATH=") {
+					return ""
+				}
+			}
+		}
+	}
+	return filepath.Join(profile, "go")
 }
 
 // agyProfileHome 只接受已校验的账号指纹，账号目录不可由前端指定。

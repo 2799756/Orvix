@@ -633,7 +633,7 @@ export function createAgentHub(
             id: agyCurrentSlot,
             name: chat.agyName.value || chat.agyDefaultLabel(curAgy),
             sub,
-            hint: agyCurrentHint(statusClass),
+            hint: agyCurrentHint(statusClass) || (chat.activeLead.value === 'Antigravity' && boundAgy === curAgy ? '使用中' : '已登录'),
             statusClass,
             disabled: false,
             current: chat.activeLead.value === 'Antigravity' && boundAgy === curAgy,
@@ -673,7 +673,9 @@ export function createAgentHub(
             id: acc.ID,
             name: acc.Label || chat.agyDefaultLabel(acc.ID),
             sub,
-            hint: isCurrent ? agyCurrentHint(statusClass) : isSwitchingThis || !acc.SignedIn ? sub : '',
+            hint: acc.Checking ? '检测中…' : acc.CheckError ? '待确认'
+              : isSwitchingThis || !acc.SignedIn ? sub
+              : (isCurrent && agyCurrentHint(statusClass)) || (chat.activeLead.value === 'Antigravity' && boundAgy === acc.ID ? '使用中' : '已登录'),
             statusClass,
             disabled: false,
             current: chat.activeLead.value === 'Antigravity' && boundAgy === acc.ID,
@@ -903,7 +905,7 @@ export function createAgentHub(
     !hubDetailMessages.value.includes(chat.cliMessage.value) ? chat.cliMessage.value : '')
   // 更新和切号进度由对应按钮显示。
   const showHubCli = computed(() => chat.cliAgent.value === hubProvider.value && (chat.cliBusy.value
-    ? !['updateCLI', 'checkCLI', 'switchAgyAccount'].includes(chat.cliBusy.value)
+    ? !['updateCLI', 'checkCLI', 'switchAgyAccount', 'refreshAgyAccount'].includes(chat.cliBusy.value)
     : !!hubCliMessage.value))
   // 连接异常优先在带重试操作的提示条展示。
   const hubVersionError = computed(() => {
@@ -943,10 +945,23 @@ export function createAgentHub(
   }
 
   // 手动刷新 Antigravity 登录状态、模型目录与官方剩余额度。
+  let submittingAgyRefresh = false
   async function refreshAgy() {
-    if (hubLocked.value || chat.agyChecking.value || chat.cliBusy.value) return
-    await state.command('refreshAgyModels')
-    await state.command('refreshUsage', 0, { Lead: 'Antigravity' })
+    if (submittingAgyRefresh || hubLocked.value || chat.cliBusy.value) return
+    const target = selectedAgyAccount.value
+    const inactive = target && !agySelectedIsCurrent.value
+    if (inactive ? target.Checking : chat.agyChecking.value) return
+    submittingAgyRefresh = true
+    try {
+      if (inactive) {
+        await state.command('refreshAgyAccount', 0, undefined, undefined, undefined, { AgyAccount: { ID: target.ID } })
+        return
+      }
+      await state.command('refreshAgyModels')
+      await state.command('refreshUsage', 0, { Lead: 'Antigravity' })
+    } finally {
+      submittingAgyRefresh = false
+    }
   }
 
   // 导入账号只允许填密钥，托管账号可同时编辑接口。
@@ -958,6 +973,7 @@ export function createAgentHub(
     if (!p.Claude && h && (h.EnvBinding || (h.AuthMode === 'apikey' && h.Managed))) {
       const detected = detectCodexPreset(h.BaseURL || '')
       const providerDraft: EditingProviderDraft = {
+        ...(h.EnvBinding ? { EnvBinding: h.EnvBinding } : {}),
         Profile: p.Name,
         preset: detected.preset,
         BaseURL: detected.base,
@@ -973,7 +989,6 @@ export function createAgentHub(
       editingProviderOriginal.value = ''
     }
   }
-        ...(h.EnvBinding ? { EnvBinding: h.EnvBinding } : {}),
 
   // 放弃托管 Codex 接口配置卡的未保存改动并清空临时密钥，还原为已登录。
   function discardProfileEdits() {
@@ -1056,7 +1071,7 @@ export function createAgentHub(
         triggerProfileAutoChecks(p)
       }
     } else if (target.kind === 'agy') {
-      if (hubCard.value?.installed !== false && (!chat.agyCurrent.value || !state.agy.value.length || !!state.agyError.value)) {
+      if ((agySelectedIsCurrent.value || !selectedAgyAccount.value) && hubCard.value?.installed !== false && (!chat.agyCurrent.value || !state.agy.value.length || !!state.agyError.value)) {
         void state.command('agyModels')
       }
     } else if (target.kind === 'relay') {
@@ -1144,7 +1159,8 @@ export function createAgentHub(
           id: chat.agyAccounts.value.some(a => a.ID === chat.agyCurrent.value) ? chat.agyCurrent.value : agyCurrentSlot,
         }
       }
-      return { kind: 'agy', id: agyCurrentSlot }
+      const saved = chat.agyAccounts.value.find(a => a.Default)
+      return { kind: 'agy', id: saved?.ID || agyCurrentSlot }
     }
     const prov: LocalProvider = name === 'Claude Code' ? 'Claude Code' : 'Codex'
     const isClaude = prov === 'Claude Code'
@@ -1414,6 +1430,7 @@ export function createAgentHub(
       claude: !!p?.Claude,
       mode: h?.AuthMode || '',
       managed: !!h?.Managed,
+      envBinding: h?.EnvBinding,
       base: h?.BaseURL || '',
       prov: h?.Provider || '',
     })
@@ -1430,7 +1447,6 @@ export function createAgentHub(
     const v = hubView.value
     if (instances.config(v.id)) return
     const remaining = instances.configs.filter(c => !!c.Claude === (v.provider === 'Claude Code'))
-      envBinding: h?.EnvBinding,
     if (remaining.length) applyHubView({ kind: 'profile', provider: v.provider, id: remaining[0].Name })
     else applyHubView({ kind: 'add', provider: v.provider, mode: 'choose' })
   }, { flush: 'sync' })
@@ -1441,7 +1457,7 @@ export function createAgentHub(
       if (!open || hubView.value.kind !== 'agy') return
       const viewId = hubView.value.id || agyCurrentSlot
       const exists = (id: string) => !!id && chat.agyAccounts.value.some(a => a.ID === id)
-      if (cur && cur !== prevCur) {
+      if (cur && cur !== prevCur && chat.cliBusy.value === 'addAgyAccount') {
         applyHubView({ kind: 'agy', id: exists(cur) ? cur : agyCurrentSlot })
         return
       }
@@ -1626,6 +1642,15 @@ export function createAgentHub(
     if (!ep || hubBusy.value) return
     const current = instances.config(ep.Profile)
     if (!current || current.Claude) return
+    if (ep.EnvBinding) {
+      const key = editingProviderKey.value.trim()
+      if (!key) return
+      editingProviderKey.value = ''
+      pendingCloseCodexProvider = 'save'
+      const sent = await instances.submitCodexProvider('saveCodexProvider', { Profile: current.Name, EnvBinding: ep.EnvBinding, Key: key })
+      if (!sent) pendingCloseCodexProvider = ''
+      return
+    }
     const base = ep.preset === 'openai' ? '' : ep.BaseURL.trim()
     if (ep.preset === 'custom' && !base) {
       instances.codexProviderNotice = '请填写接口根地址（HTTPS 或本机 HTTP）'
@@ -1642,15 +1667,6 @@ export function createAgentHub(
     const committedBase = ep.preset === 'openai' ? 'https://api.openai.com/v1' : base
     const nextModel = baseChanged ? '' : (current.Model || '')
     const nextEffort = nextModel ? (current.Effort || '') : ''
-    if (ep.EnvBinding) {
-      const key = editingProviderKey.value.trim()
-      if (!key) return
-      editingProviderKey.value = ''
-      pendingCloseCodexProvider = 'save'
-      const sent = await instances.submitCodexProvider('saveCodexProvider', { Profile: current.Name, EnvBinding: ep.EnvBinding, Key: key })
-      if (!sent) pendingCloseCodexProvider = ''
-      return
-    }
     const payload: CodexProviderInput = {
       Profile: current.Name,
       Label: current.Label || '',

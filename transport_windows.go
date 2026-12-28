@@ -141,6 +141,10 @@ func managedAgentTransport(ctx context.Context, args []string, dir string, serve
 	go func() {
 		var tail diagnosticTail
 		_, _ = io.Copy(&tail, diagnostics)
+		if len(args) == 3 && strings.EqualFold(filepath.Base(exe), "agy.exe") && args[1] == "login" && args[2] == "--status" && agyAuthRejected(string(tail)) {
+			hint <- " · 未登录"
+			return
+		}
 		hint <- tail.summary()
 	}()
 	in.Close()

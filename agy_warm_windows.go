@@ -90,7 +90,7 @@ func verifyAgyProfile(ctx context.Context, dir string, status func(context.Conte
 		if err != nil || id != filepath.Base(home) {
 			verifiedAgyProfiles.Delete(home)
 			if err == nil {
-				err = fmt.Errorf("Antigravity 登录账号与独立目录不符，请重新登录")
+				err = fmt.Errorf("登录账号与独立目录不符：%w", errAgyLogin)
 			}
 			return "", err
 		}

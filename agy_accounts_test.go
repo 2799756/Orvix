@@ -9,6 +9,45 @@ import (
 	"time"
 )
 
+func TestAgyLoginRecovery(t *testing.T) {
+	for _, s := range []string{"failed to refresh token: EOF", "not signed in: timeout", "authentication: connection reset", "unknown error"} {
+		if agyAuthRejected(s) {
+			t.Fatal("temporary failure treated as logout", s)
+		}
+	}
+	for _, s := range []string{"Not signed in", "invalid_grant", "not logged in"} {
+		if !agyAuthRejected(s) {
+			t.Fatal("missed rejection", s)
+		}
+	}
+	p := workspacePacket{AgyCurrent: "a", AgyAccounts: []agyAccount{{ID: "a", Default: true, SignedIn: true}, {ID: "b", SignedIn: true, Checking: true}}}
+	if p.finishAgyCheck("b", "", context.DeadlineExceeded) || !p.AgyAccounts[1].SignedIn || p.AgyAccounts[1].CheckError == "" || p.AgyAccounts[1].Checking {
+		t.Fatal("temporary failure lost login")
+	}
+	if p.finishAgyCheck("b", "", errAgyLogin) || p.AgyAccounts[1].SignedIn {
+		t.Fatal("failed to invalidate rejected login")
+	}
+	if !p.finishAgyCheck("b", "b", nil) || !p.AgyAccounts[1].SignedIn || p.AgyAccounts[1].CheckError != "" || p.AgyCurrent != "a" || !p.AgyAccounts[0].Default {
+		t.Fatal("refresh changed default or failed to recover")
+	}
+}
+
+func TestAgyPickerPersistence(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "agy-accounts.json")
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	p := workspacePacket{AgyCurrent: a, AgyAccounts: []agyAccount{{ID: a, Label: "A", SignedIn: true, Default: true, Model: "one"}, {ID: b, Label: "B", SignedIn: true}}}
+	for _, item := range p.AgyAccounts {
+		item.PickerHidden = true
+		if err := p.changeAgyAccount(file, item, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved, err := loadAgyAccounts(file)
+	if err != nil || len(saved) != 2 || !saved[0].PickerHidden || !saved[1].PickerHidden || !saved[0].Default || !p.agySignedIn(a) || !p.agySignedIn(b) {
+		t.Fatal("选择器偏好影响登录或未保存", err)
+	}
+}
+
 // TestModelCache 验证跨启动恢复、账号隔离、过期清理和损坏回退。
 func TestModelCache(t *testing.T) {
 	dir := t.TempDir()

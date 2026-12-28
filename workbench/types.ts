@@ -373,7 +373,7 @@ export type CodexProviderInput = {
   Effort?: string
 }
 
-export type AgyAccount={ID:string;Label:string;Model:string;Effort:string;SignedIn?:boolean;Default?:boolean}
+export type AgyAccount={ID:string;Label:string;Model:string;Effort:string;SignedIn?:boolean;Default?:boolean;PickerHidden?:boolean;Checking?:boolean;CheckError?:string}
 export type SecretRequest = { ID:string; Mode:'https'|'file'; Reason:string; URL:string; Method:string; Auth:string; Body:string }
 export type Packet = {
   SecretHosts?:Record<string,string>

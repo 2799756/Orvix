@@ -137,7 +137,13 @@ func TestAgyWorkspaceLoopCommands(t *testing.T) {
 			return "", nil, ctx.Err()
 		}
 	}
+	failNext := make(chan error, 1)
 	checkAgyLogin = func(ctx context.Context, _ string) (string, error) {
+		select {
+		case failure := <-failNext:
+			return "", failure
+		default:
+		}
 		home := agyContextHome(ctx)
 		if home == "" {
 			return "", errAgyLogin
@@ -190,6 +196,11 @@ func TestAgyWorkspaceLoopCommands(t *testing.T) {
 			t.Fatalf("独立登录失败 %s", p.CLIMessage)
 		}
 	}
+	win.commands <- chatCommand{Action: "refreshAgyAccount", SendID: 30, AgyAccount: agyAccount{ID: a}}
+	refreshed := await(func(p workspacePacket) bool { return p.CLISeq == 30 && p.CLIBusy == "" })
+	if refreshed.AgyCurrent != b || !refreshed.agySignedIn(a) || refreshed.CLIMessage != "" {
+		t.Fatal("刷新副号不应切换默认账号")
+	}
 	win.commands <- chatCommand{Action: "switchAgyAccount", SendID: 3, AgyAccount: agyAccount{ID: a}}
 	p := await(func(p workspacePacket) bool { return p.CLISeq == 3 && p.CLIBusy == "" })
 	if p.AgyCurrent != a || !p.agySignedIn(b) {
@@ -208,6 +219,24 @@ func TestAgyWorkspaceLoopCommands(t *testing.T) {
 	if !p.CLICanceled || p.AgyCurrent != a || !p.agySignedIn(b) {
 		t.Fatal("取消登录不应修改已有账号")
 	}
+	if p.AgyChecking {
+		await(func(p workspacePacket) bool { return !p.AgyChecking })
+	}
+	failNext <- context.DeadlineExceeded
+	win.commands <- chatCommand{Action: "refreshAgyModels"}
+	p = await(func(p workspacePacket) bool { return !p.AgyChecking && strings.Contains(p.AgyError, "检查网络") })
+	if p.AgyNeedsLogin || p.AgyCurrent != a || !p.agySignedIn(a) {
+		t.Fatal("网络异常不应清空默认账号")
+	}
+	failNext <- errAgyLogin
+	win.commands <- chatCommand{Action: "refreshAgyModels"}
+	await(func(p workspacePacket) bool { return !p.AgyChecking && p.AgyNeedsLogin && p.AgyCurrent == "" })
+	win.commands <- chatCommand{Action: "refreshAgyAccount", SendID: 50, AgyAccount: agyAccount{ID: a}}
+	p = await(func(p workspacePacket) bool { return p.CLISeq == 50 && p.CLIBusy == "" })
+	if p.AgyCurrent != a || !p.agySignedIn(a) || !p.agySignedIn(b) || p.AgyNeedsLogin {
+		t.Fatal("刷新未恢复默认账号")
+	}
+
 }
 
 // TestLocalLegacyAgyLogin 仅在显式启用时用临时目录核对本机旧登录，不改写账号。
