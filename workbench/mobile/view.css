@@ -496,8 +496,9 @@ article:last-of-type { margin-bottom: 8px; }
 .markdown h1 { font-size: 1.32em; }
 .markdown h2 { font-size: 1.18em; }
 .markdown :is(p,.mdList,.mdQuote,.mdFiles,.codeBlock,.mdTableBlock) { margin: .65em 0; }
-.markdown > :first-child { margin-top: 0; }
-.markdown > :last-child { margin-bottom: 0; }
+.mdStreamBlock { display: contents; }
+.markdown > :first-child, .mdStreamBlock:first-child > :first-child { margin-top: 0; }
+.markdown > :last-child, .mdStreamBlock:last-child > :last-child { margin-bottom: 0; }
 .markdown .mdList { padding-left: var(--marker-width, 1.5em); }
 .markdown li + li, .markdown .mdList .mdList { margin-top: .25em; }
 .markdown .mdTask { display: flex; gap: .5em; margin-left: -1.4em; }

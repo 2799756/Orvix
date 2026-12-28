@@ -223,8 +223,9 @@ ol.mdList ol { list-style-type: lower-alpha; }
 ol.mdList ol ol { list-style-type: lower-roman; }
 .mdList li + li { margin-top: .25rem; }
 .mdList li > .mdP { margin: .25rem 0; }
-.mdBody > :first-child { margin-top: 0; }
-.mdBody > :last-child, .mdList li > :last-child { margin-bottom: 0; }
+.mdStreamBlock { display: contents; }
+.mdBody > :first-child, .mdStreamBlock:first-child > :first-child { margin-top: 0; }
+.mdBody > :last-child, .mdStreamBlock:last-child > :last-child, .mdList li > :last-child { margin-bottom: 0; }
 .mdBody ol.mdList li::marker { font-variant-numeric: tabular-nums; }
 .mdBody ul > li:has(> .mdFiles) { list-style: none; }
 .mdFiles { color: var(--ink-2); margin: .25em 0; }

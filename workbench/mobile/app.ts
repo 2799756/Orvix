@@ -1,4 +1,4 @@
-import { createApp, computed, ref, nextTick, onMounted, onUnmounted, watch, defineComponent, h, createStaticVNode, type RenderFunction } from 'vue'
+import { createApp, computed, ref, nextTick, onMounted, onUnmounted, watch, defineComponent, h, type RenderFunction } from 'vue'
 import { createMarkdownStream } from '../format'
 declare const __DEMO__: boolean
 declare const render: RenderFunction
@@ -65,11 +65,9 @@ const MobileReply = defineComponent({
   props: { text: { type: String, required: true } },
   setup(props) {
     const blocks = createMarkdownStream({ previewImages: false })
-    return () => h('div', { class: 'body markdown' }, blocks(props.text, 0).map((html, index) => {
-      const node = createStaticVNode(html, 1)
-      node.key = index + ':' + html
-      return node
-    }))
+    return () => h('div', { class: 'body markdown' }, blocks(props.text, 0).map((html, index) =>
+      h('div', { class: 'mdStreamBlock', key: index, innerHTML: html })
+    ))
   },
 })
 

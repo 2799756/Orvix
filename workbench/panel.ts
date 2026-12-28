@@ -1,5 +1,5 @@
 import { isSteer, standaloneChat } from './types'
-import { createStaticVNode, defineComponent, h, type Component, type PropType } from 'vue'
+import { defineComponent, h, type Component, type PropType } from 'vue'
 import { confirmOpen, showNoticeDialog } from './confirm'
 import { highlightCode } from './format'
 import { createSettings } from './settings'
@@ -215,15 +215,21 @@ function workGroups(items?:Activity[]){
   return groups
 }
 
-// 每个已转义的 Markdown 块对应一个根节点，增量到达时保留未变化的代码块和交互状态。
+// 流式消息独立更新，避免局部渲染失败阻断输入栏和会话切换。
+const ChatStream = defineComponent({
+  setup(_, {slots}) {
+    return () => slots.default?.()
+  },
+})
+
+// 流式块会随下一片文字重新分段。生产版 Vue 不会为重复创建的静态节点
+// 继承 DOM 引用，改用普通元素，只更新 HTML 发生变化的块。
 const StreamBody = defineComponent({
   props: { blocks: { type: Array as PropType<string[]>, required: true } },
   setup(props) {
-    return () => h('div', {class:'mdBody'}, props.blocks.map((html, index) => {
-      const node = createStaticVNode(html, 1)
-      node.key = index + ':' + html
-      return node
-    }))
+    return () => h('div', {class:'mdBody'}, props.blocks.map((html, index) =>
+      h('div', {class:'mdStreamBlock', key:index, innerHTML:html})
+    ))
   }
 })
 
@@ -488,7 +494,7 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
   })
   return {
     replyRows, isSteer, expandedPrompts, togglePrompt, expandedProcesses, toggleProcess, workGroups, workLabel, workStepTitle, workIcons, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
-    renderMarkdown, StreamBody, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
+    renderMarkdown, ChatStream, StreamBody, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration, finishedTime,
   }
 }

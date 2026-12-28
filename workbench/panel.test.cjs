@@ -21,11 +21,11 @@ function moduleScript(entry) {
 // 使用真实 Vue 响应式逻辑和模拟的窗口管道，避免启动外部模型。
 function panel(fetch, windowExtra, initialWorkspace) {
   const actions = []
-  const window = { document: mockDialog(text => window.confirm(text)), workbenchCommand: async cmd => actions.push(cmd), ...windowExtra }
+  const window = { setTimeout: (...args) => setTimeout(...args).unref(), clearTimeout, document: mockDialog(text => window.confirm(text)), workbenchCommand: async cmd => actions.push(cmd), ...windowExtra }
   let vm
   const runtime = { ...vue, createApp: ({setup}) => ({mount() { vm = vue.proxyRefs(setup()) }}) }
   const sandbox = {
-    window, fetch, module: { exports: {} },
+    window, fetch, AbortController, module: { exports: {} },
     render() {},
     renderPane(...args) {
       if (!paneRender) {
@@ -5159,7 +5159,7 @@ test('流式进展从首字起使用进展样式，最终回答仍用正文样�
  assert.match(html,/class="workNote mdBody"><p class="mdP">先<\/p>/)
  assert.equal(html.split('>先<').length,2)
  push([{...vm.active,Activities:[{...note,Status:'done',Detail:'先检查'}],Partial:'完成'}])
- assert.match(await renderPanel(vm),/class="workNote mdBody">.*先检查.*class="mdBody"><p class="mdP">完成<\/p>/s)
+ assert.match(await renderPanel(vm),/class="workNote mdBody">.*先检查.*class="mdBody"><div class="mdStreamBlock"><p class="mdP">完成<\/p>/s)
 })
 
 test('连续命令默认折叠，展开列表后再展开输出',async()=>{

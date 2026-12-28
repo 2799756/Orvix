@@ -464,6 +464,10 @@ test('手机端多项目切换、持久化恢复、增量重连、单次执行�
     await click('.m-process summary')
     if(!el('.m-process').open||!el('.m-process').textContent.includes('验证完成'))throw Error('无法回看已完成步骤')
 
+    for(const tail of ['','\n-','\n- ','\n- 第二项']){
+      await progress(true,'检查输出','- 第一项'+tail)
+    }
+    if(document.querySelectorAll('.body li').length!==2||!el('.body').textContent.includes('第二项'))throw Error('流式列表未补齐')
     const code='const name = "'+'a'.repeat(80)+'"\n'+'console.log(name)\n'.repeat(19)
     const markdown='## 验证结果\n\n- **已完成** [查看说明](https://example.org)\n- 保留 `name` 字段\n\n| 检查项 | 状态 |\n| --- | --- |\n| 手机端排版 | 通过 |\n\n```js\n'+code
     await progress(true,'检查输出',markdown)
