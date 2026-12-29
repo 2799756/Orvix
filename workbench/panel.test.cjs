@@ -928,7 +928,7 @@ test('丢弃非空草稿需要确认，回填失败问题不自动发送',()=>{
  vm.draft.write=true
  vm.retryPrompt(vm.active)
  assert.equal(vm.draft.text,'原问题')
- assert.equal(vm.draft.write,false)
+ assert.equal(vm.draft.write,true)
  assert.ok(!actions.some(a=>a.Action==='send'))
 })
 
@@ -2212,7 +2212,7 @@ test('搜索保留分支位置，编辑与引用不会发送或覆盖草稿',()=
  vm.reuseMessage('替换')
  vm.reuseMessage('回复\n第二行',true)
  assert.equal(vm.draft.text,'编辑\n> 回复\n> 第二行\n')
- assert.equal(vm.draft.write,false)
+ assert.equal(vm.draft.write,true)
  assert.ok(!actions.some(a=>a.Action==='send'))
 })
 
@@ -2363,7 +2363,7 @@ test('Git 写操作必须确认并绑定当前文件和预览版本',async()=>{
  assert.equal(actions[0].Action,'gitAction')
 })
 
-test('搜索循环跳转保留上下文，编辑重发只回填只读草稿',async()=>{
+test('搜索循环跳转保留上下文，编辑重发只回填文字',async()=>{
  const {vm,push,actions}=panel()
  push([{...vm.active,Messages:[{User:true,Body:'问题'},{Body:'答复'},{User:true,Body:'问题二'},{Body:'回答'}]}])
  let target=''
@@ -2380,7 +2380,7 @@ test('搜索循环跳转保留上下文，编辑重发只回填只读草稿',asy
  vm.draft.write=true
  vm.reuseMessage(vm.active.Messages[2].Body,false)
  assert.equal(vm.draft.text,'问题二')
- assert.equal(vm.draft.write,false)
+ assert.equal(vm.draft.write,true)
  assert.ok(!actions.some(a=>a.Action==='send'))
 })
 
@@ -2486,10 +2486,13 @@ test('快捷提示可持久化并按子序列或描述检索，历史保留多�
  assert.equal(vm.draft.text,'分析调用链')
  vm.send(vm.active)
  vm.draft.text='第一行\n第二行'
+ vm.draft.write=true
  const key=key=>vm.keydown({key,altKey:true,preventDefault(){}})
  key('ArrowUp')
+ assert.equal(vm.draft.write,true)
  assert.equal(vm.draft.text,'分析调用链')
  key('ArrowDown')
+ assert.equal(vm.draft.write,true)
  assert.equal(vm.draft.text,'第一行\n第二行')
  vm.deletePrompt(0)
  assert.equal(saved,'[]')
@@ -5257,12 +5260,13 @@ test('失败回填不取压缩之前的问题或混入现有附件',()=>{
  vm.retryPrompt(vm.active)
  assert.equal(vm.draft.text,'')
  vm.draft.files=[]
- vm.draft.fast=vm.draft.plan=true
+ vm.draft.write=vm.draft.fast=vm.draft.plan=true
  const up=opts=>vm.keydown({key:'ArrowUp',preventDefault(){},...opts})
  up({isComposing:true})
  assert.equal(vm.draft.text,'')
  up()
  assert.equal(vm.draft.text,'问题')
+ assert.deepEqual([vm.draft.write,vm.draft.fast,vm.draft.plan],[true,true,true])
  vm.draft.text='草稿'
  up()
  assert.equal(vm.draft.text,'草稿')
@@ -5270,7 +5274,7 @@ test('失败回填不取压缩之前的问题或混入现有附件',()=>{
  push([{...s,Status:'已完成',Messages:s.Messages.slice(0,1)}])
  up()
  assert.equal(vm.draft.text,'问题')
- assert.equal(vm.draft.fast||vm.draft.plan,false)
+ assert.deepEqual([vm.draft.write,vm.draft.fast,vm.draft.plan],[true,true,true])
 })
 
 test('实时任务清单按进度展开，全部完成后折叠，中断历史保留未完成项',async()=>{

@@ -2204,13 +2204,13 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     })
     return rows
   })
-  // 回填草稿，不继承写权限或快速模式。
+  // 编辑和引用只回填文字，保留当前草稿的发送设置。
   function reuseMessage(body:string,quote=false){
     const d=draft.value,s=active.value
     if(!s||s.Detached||s.Status==='已归档'||busy(s)||!d||d.loading||d.image||(!quote&&d.text))return
     const next=quote?(d.text?d.text+'\n':'')+body.replace(/^/gm,'> ')+'\n':body
     if(next.length>4000){notice.value='内容超过 4000 字符，请选择部分文字';return}
-    Object.assign(d,{text:next,write:false,fast:false,plan:false})
+    d.text=next
     nextTick(()=>editor.value?.focus())
   }
 
@@ -4058,7 +4058,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       const list=promptHistory.value
       if(historyIndex<0){historyDraft=draft.value.text;historyIndex=list.length}
       historyIndex=Math.min(list.length,Math.max(0,historyIndex+(e.key==='ArrowUp'?-1:1)))
-      draft.value.text=list[historyIndex]??historyDraft;draft.value.write=false
+      draft.value.text=list[historyIndex]??historyDraft
       return
     }
     const menu = options.value
