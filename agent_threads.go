@@ -94,7 +94,7 @@ func (store *chatStore) selectNative(s *chatSession, q agentRequest, sw switchIn
 	}
 	// 已无增量交接空间时改用有界本地历史，避免用户无法切回目标会话。
 	if t.Thread != "" && !q.Compact && t.Progress.Seen >= 0 && t.Progress.Seen < len(s.Messages) &&
-		slices.ContainsFunc(s.Messages[t.Progress.Seen:], func(m chatMessage) bool { return m.Context }) && handoffBudget(q, t.Progress) < 2048 {
+		slices.ContainsFunc(s.Messages[t.Progress.Seen:], chatMessage.handoffEligible) && handoffBudget(q, t.Progress) < 2048 {
 		t = parkedThread{Owner: t.Owner}
 	}
 	return t, nil
@@ -148,7 +148,7 @@ func (store *chatStore) prepareNativePrompt(s *chatSession, q *agentRequest, sw 
 	}
 	if q.history != nil {
 		for _, m := range s.Messages[:min(len(s.Messages), max(0, t.Progress.Seen))] {
-			if m.Context && m.Body != "" {
+			if m.handoffEligible() && m.Body != "" {
 				q.history.Prior++
 			}
 		}
@@ -158,7 +158,7 @@ func (store *chatStore) prepareNativePrompt(s *chatSession, q *agentRequest, sw 
 	if !q.Compact && t.Progress.Seen >= 0 && t.Progress.Seen < len(s.Messages) {
 		delta := *s
 		delta.Messages = s.Messages[t.Progress.Seen:]
-		if slices.ContainsFunc(delta.Messages, func(m chatMessage) bool { return m.Context }) {
+		if slices.ContainsFunc(delta.Messages, chatMessage.handoffEligible) {
 			budget := handoffBudget(*q, t.Progress)
 			prompt = store.contextPrompt(&delta, *q, s.Dir, sw, budget, true)
 		}

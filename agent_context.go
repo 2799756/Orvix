@@ -145,18 +145,21 @@ func modelHandoff(s *chatSession, q agentRequest) string {
 		if agent != s.Lead && agent != s.Helper && agent != s.Second {
 			continue
 		}
-		var from, to string
+		var from, to, oldEffort, newEffort string
 		switch agent {
 		case "Codex":
 			from, to = s.Model, q.Model
+			oldEffort, newEffort = s.Effort, q.Effort
 		case "Claude Code":
 			from, to = s.ClaudeModel, q.ClaudeModel
+			oldEffort, newEffort = s.ClaudeEffort, q.ClaudeEffort
 		case "Antigravity":
 			from, to = s.AgyModel, q.AgyModel
+			oldEffort, newEffort = s.AgyEffort, q.AgyEffort
 		default:
 			continue
 		}
-		if from == to {
+		if from == to && oldEffort == newEffort {
 			continue
 		}
 		if from == "" {
@@ -166,6 +169,19 @@ func modelHandoff(s *chatSession, q agentRequest) string {
 			to = "默认模型"
 		}
 		change := from + " → " + to
+		if oldEffort != newEffort {
+			if oldEffort == "" {
+				oldEffort = "默认等级"
+			}
+			if newEffort == "" {
+				newEffort = "默认等级"
+			}
+			if from == to {
+				change = from + " · " + oldEffort + " → " + newEffort
+			} else {
+				change = from + " · " + oldEffort + " → " + to + " · " + newEffort
+			}
+		}
 		if q.Helper != "" {
 			change = agent + " · " + change
 		}
@@ -368,12 +384,13 @@ func (store *chatStore) contextPrompt(s *chatSession, q agentRequest, dir string
 	var ctxMsgs []chatMessage
 	firstUserIdx := -1
 	for _, m := range s.Messages {
-		if !m.Context {
+		if !m.handoffEligible() {
 			continue
 		}
 		if m.User && firstUserIdx < 0 {
 			firstUserIdx = len(ctxMsgs)
 		}
+		m.Label = m.handoffLabel()
 		ctxMsgs = append(ctxMsgs, m)
 	}
 	if len(ctxMsgs) == 0 && !sw.switched() {
@@ -419,7 +436,11 @@ func (store *chatStore) contextPrompt(s *chatSession, q agentRequest, dir string
 	goalCandidate := ""
 	if firstUserIdx >= 0 {
 		if body := strings.TrimSpace(ctxMsgs[firstUserIdx].Body); body != "" {
-			goalCandidate = "[原始目标]\n" + truncateHeadTailBytes(truncateRunes(body, bridgeGoalMaxRunes), budget/5)
+			prefix := "[原始目标]\n"
+			if ctxMsgs[firstUserIdx].Unfinished {
+				prefix = ctxMsgs[firstUserIdx].Label + "："
+			}
+			goalCandidate = prefix + truncateHeadTailBytes(truncateRunes(body, bridgeGoalMaxRunes), budget/5)
 		}
 	}
 
@@ -474,6 +495,15 @@ func (store *chatStore) contextPrompt(s *chatSession, q agentRequest, dir string
 		}
 	}
 	if omitted {
+		// 最新引导依赖同轮原始需求，先给两者留空间，再补旧回答。
+		if lastUser >= 0 && ctxMsgs[lastUser].Unfinished && ctxMsgs[lastUser].Steer {
+			for i := lastUser - 1; i >= 0 && ctxMsgs[i].Unfinished; i-- {
+				if !ctxMsgs[i].Steer {
+					add(i, remaining/2)
+					break
+				}
+			}
+		}
 		if lastUser != firstUserIdx {
 			add(lastUser, remaining/2)
 		}

@@ -215,7 +215,10 @@ func (c *acpClient) request(method string, params rpcFields, dest any) error {
 
 // acpPrompt 将已校验的图文附件转换为 ACP 内容块，不引用本机临时文件。
 func acpPrompt(session, prompt string, images []string) rpcFields {
-	blocks := []rpcFields{{"type": "text", "text": prompt}}
+	var blocks []rpcFields
+	if prompt != "" {
+		blocks = []rpcFields{{"type": "text", "text": prompt}}
+	}
 	for _, url := range images {
 		head, data, _ := strings.Cut(url, ",")
 		mime := strings.TrimSuffix(strings.TrimPrefix(head, "data:"), ";base64")

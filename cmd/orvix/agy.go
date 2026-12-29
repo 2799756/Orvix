@@ -226,7 +226,10 @@ func agySession(c *codexConn, req codexTurnRequest, mode string) (codexTurnResul
 		StopReason string
 		Usage      tokenUsage
 	}
-	prompt := []rpcObject{{"type": "text", "text": req.Prompt}}
+	var prompt []rpcObject
+	if req.Prompt != "" {
+		prompt = []rpcObject{{"type": "text", "text": req.Prompt}}
+	}
 	for _, u := range req.Images {
 		h, data, _ := strings.Cut(u, ",")
 		prompt = append(prompt, rpcObject{"type": "image", "data": data, "mimeType": strings.TrimSuffix(strings.TrimPrefix(h, "data:"), ";base64")})

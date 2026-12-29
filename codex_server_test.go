@@ -399,12 +399,23 @@ func TestImageByteLimits(t *testing.T) {
 // TestImageTier 验证图片格式和模型能力，Fast 仅用于当前轮次。
 func TestImageTier(t *testing.T) {
 	pic := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7sAAAAASUVORK5CYII="
-	q := agentRequest{ID: 1, Project: "p", Lead: "Codex", Model: "m", ImageURL: pic, FastTier: "priority", Prompt: "图"}
+	q := agentRequest{ID: 1, Project: "p", Lead: "Codex", Model: "m", ImageURL: pic, FastTier: "priority"}
 	m := codexModel{Model: "m", InputModalities: []string{"image"}, AdditionalSpeedTiers: []string{"fast"}}
 	dir := t.TempDir()
 	if err := q.validate(dir); err != nil {
 		t.Fatal(err)
 	}
+	empty := q
+	empty.ImageURL = ""
+	if empty.validate(dir) == nil {
+		t.Fatal("空消息应被拒绝")
+	}
+	for _, blocks := range [][]rpcFields{codexInput(q.Prompt, q.images()), acpPrompt("s", q.Prompt, q.images())["prompt"].([]rpcFields)} {
+		if len(blocks) != 1 || blocks[0]["type"] != "image" {
+			t.Fatal("纯图片消息应仅包含图片")
+		}
+	}
+	q.Prompt = "图"
 	q.ImageURLs = make([]string, maxAttachments)
 	for i := range q.ImageURLs {
 		q.ImageURLs[i] = pic

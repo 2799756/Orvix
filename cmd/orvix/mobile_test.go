@@ -117,7 +117,7 @@ func TestMobilePhotosAndPermissions(t *testing.T) {
 	}
 	e.engine.fullDevice = id
 	second, y, _ := e.pairAndApprove(t, true)
-	req := `{"action":"new","requestId":"full_0123456789","text":"photo","images":["` + png + `"],"selection":{"id":"` + e.cfg.defaultSelection().ID + `","mode":"full","write":true}}`
+	req := `{"action":"new","requestId":"full_0123456789","text":"","images":["` + png + `"],"selection":{"id":"` + e.cfg.defaultSelection().ID + `","mode":"full","write":true}}`
 	if r := e.call("POST", "/remote/v1/commands", req, second, y); r.Code != 403 {
 		t.Fatal("second pairing", r.Code)
 	}
@@ -128,7 +128,7 @@ func TestMobilePhotosAndPermissions(t *testing.T) {
 		if v := e.engine.SessionViews("1")[0]; v.Status == "已完成" {
 			e.runner.mu.Lock()
 			defer e.runner.mu.Unlock()
-			if got := e.runner.calls[0]; got.Mode != "full" || len(got.Images) != 1 || got.Images[0] != png {
+			if got := e.runner.calls[0]; got.Mode != "full" || got.Prompt != "" || len(got.Images) != 1 || got.Images[0] != png {
 				t.Fatal("missing image or mode")
 			}
 			b, _ := json.Marshal(v)

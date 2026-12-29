@@ -897,8 +897,7 @@ function setup() {
 
   function send() {
     const pictures = attachment.photos.value
-    const original = draft.value.trim()
-    const text = original || (pictures.length ? '请分析所附图片。' : '')
+    const text = draft.value.trim()
     const selection = picker.selection.value
     if (!paired.value || !online.value || switchingProject.value || !readyToSend.value || !canWrite.value || pick.loading || pick.error || pick.open || (pick.visible && !selection)) return
     if (!demo) {
@@ -916,7 +915,7 @@ function setup() {
       ;(document.activeElement as HTMLElement | null)?.blur?.()
       void tools.command(isNew ? 'new' : 'send', payload, result => {
         attachment.sentPhotos(key, pictures)
-        if ((drafts.value[key] || '').trim() === original) saveDraft(key, '')
+        if ((drafts.value[key] || '').trim() === text) saveDraft(key, '')
         picker.accepted(editKey)
         if (isNew && page.value === 'new') {
           query.value = ''

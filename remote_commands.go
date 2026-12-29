@@ -152,7 +152,7 @@ func (c *remoteCommand) execute(store *chatStore, p *workspacePacket, writable b
 			return "", errors.New("发送参数无效")
 		}
 		prompt := strings.TrimSpace(q.Text)
-		if prompt == "" || len(prompt) > maxChatPromptBytes || strings.HasPrefix(prompt, "/") || strings.ContainsRune(prompt, 0) {
+		if (prompt == "" && len(q.Images) == 0) || len(prompt) > maxChatPromptBytes || strings.HasPrefix(prompt, "/") || strings.ContainsRune(prompt, 0) {
 			return "", errors.New("请输入有效的普通文本消息")
 		}
 		cmd.Action = "send"

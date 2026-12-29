@@ -477,6 +477,52 @@ func TestLocalContextBridgeOversizedAndGoalPreservation(t *testing.T) {
 	}
 }
 
+func TestUnfinishedPromptBudget(t *testing.T) {
+	s := &chatSession{Messages: []chatMessage{
+		{User: true, Context: true, Body: "起始目标"},
+		{Context: true, Body: strings.Repeat("旧回答", 2000)},
+		{User: true, Context: true, Body: "复制绝对路径"},
+		{User: true, Context: true, Steer: true, Body: "所有入口"},
+	}}
+	s.markUnfinishedPrompt()
+	got := (&chatStore{}).contextPrompt(s, agentRequest{Prompt: "你来"}, "", switchInfo{}, 2048, true)
+	if !strings.Contains(got, "复制绝对路径") || !strings.Contains(got, "所有入口") || !strings.HasSuffix(got, "当前请求：\n你来") {
+		t.Fatalf("长历史挤掉本轮需求 %q", got)
+	}
+}
+
+func TestUnfinishedPromptHandoff(t *testing.T) {
+	for _, end := range []agentEvent{
+		{Stage: "完成"}, {Stage: "失败", Failed: true, Body: "错误详情"},
+		{Stage: "超时", Body: "错误详情"}, {Stage: "已停止", Body: "错误详情"},
+	} {
+		t.Run(end.Stage, func(t *testing.T) {
+			dir := t.TempDir()
+			s := &chatSession{ID: 1, Project: "p", Dir: dir, Lead: "Antigravity", Status: "运行中",
+				Messages: []chatMessage{
+					{Label: "你", User: true, Body: "已隔离内容"},
+					{Label: "你 · 附图 1 张", User: true, Context: true, Body: "复制绝对路径"},
+					{Label: "你 · 引导", User: true, Context: true, Steer: true, Body: "所有入口"},
+				}}
+			store := &chatStore{items: []*chatSession{s}, jobs: agentSessions{}}
+			end.ID, end.Done = 1, true
+			store.update(end)
+			if err := store.handle(chatCommand{Action: "send", ID: 1, SendID: 1, AllowSwitch: true,
+				Request: agentRequest{Project: "p", Lead: "Codex", Prompt: "你来"}}, map[string]string{"p": dir}); err != nil {
+				t.Fatal(err)
+			}
+			q := store.queue[0]
+			delta := agentRequest{Prompt: "你来", history: newHandoffHistory(s.Messages[:3])}
+			store.prepareNativePrompt(&chatSession{Messages: s.Messages[:3]}, &delta, switchInfo{}, parkedThread{Thread: "恢复", Progress: nativeProgress{Seen: 1}})
+			for _, got := range []string{q.Prompt, strings.Join(q.history.Messages, "\n"), delta.Prompt} {
+				if strings.Count(got, "复制绝对路径") != 1 || !strings.Contains(got, "所有入口") || !strings.Contains(got, "未完成") || strings.Contains(got, "错误详情") || strings.Contains(got, "已隔离内容") {
+					t.Fatalf("交接内容异常 %q", got)
+				}
+			}
+		})
+	}
+}
+
 // TestLegacyAntigravityThreadIsBridged verifies that an unbound legacy thread cannot reuse its native session after account handoff.
 func TestLegacyAntigravityThreadIsBridged(t *testing.T) {
 	dir := t.TempDir()

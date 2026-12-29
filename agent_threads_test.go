@@ -217,3 +217,24 @@ func TestDelegationFormats(t *testing.T) {
 		t.Fatal("内容超出预算或编码错误")
 	}
 }
+
+func TestEffortHandoff(t *testing.T) {
+	s := &chatSession{Lead: "Codex", Model: "m", Effort: "low", Helper: "Antigravity", AgyEffort: "high"}
+	q := agentRequest{Lead: "Codex", Model: "m", Effort: "high", Helper: "Antigravity"}
+	got := modelHandoff(s, q)
+	if !strings.Contains(got, "Codex · m · low → high") || !strings.Contains(got, "Antigravity · 默认模型 · high → 默认等级") {
+		t.Fatal(got)
+	}
+	q.Helper = ""
+	q.Effort = "low"
+	if modelHandoff(s, q) != "" {
+		t.Fatal("未参与的助手不应触发交接")
+	}
+}
+
+func TestDelegationLeadBoundary(t *testing.T) {
+	got := delegatedAssignment("Claude Code", []string{"Claude Code"}, "Claude：查文件；Codex：仅供主线程", "备用")
+	if got != "查文件" {
+		t.Fatal(got)
+	}
+}

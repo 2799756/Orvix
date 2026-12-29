@@ -386,7 +386,7 @@ func validateCommandRequest(req *commandRequest) string {
 	default:
 		return "不支持的操作类型"
 	}
-	if req.Action != "stop" && (req.Text == "" || len(req.Text) > maxCommandTextBytes || strings.ContainsRune(req.Text, 0)) {
+	if req.Action != "stop" && ((req.Text == "" && len(req.Images) == 0) || len(req.Text) > maxCommandTextBytes || strings.ContainsRune(req.Text, 0)) {
 		return "消息内容为空或超过长度限制"
 	}
 	return ""

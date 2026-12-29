@@ -15,11 +15,22 @@ type handoffHistory struct {
 }
 
 // newHandoffHistory 在调度线程内建立只读快照，排除失败、审批和工具原始回执。
+func (m chatMessage) handoffEligible() bool {
+	return m.Context || (m.User && m.Unfinished)
+}
+
+func (m chatMessage) handoffLabel() string {
+	if m.Unfinished {
+		return m.Label + "（该轮未完成，仅供参考，按当前请求决定是否继续）"
+	}
+	return m.Label
+}
+
 func newHandoffHistory(messages []chatMessage) *handoffHistory {
 	h := &handoffHistory{Results: make(map[string]string)}
 	for _, m := range messages {
-		if m.Context && m.Body != "" {
-			h.Messages = append(h.Messages, m.Label+"："+m.Body)
+		if m.handoffEligible() && m.Body != "" {
+			h.Messages = append(h.Messages, m.handoffLabel()+"："+m.Body)
 		}
 	}
 	return h

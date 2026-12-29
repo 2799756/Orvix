@@ -32,6 +32,7 @@ type chatMessage struct {
 	Activities    []agentActivity   `json:",omitempty"`
 	Label, Body   string
 	User, Context bool
+	Unfinished    bool   `json:",omitempty"`
 	Maintenance   bool   `json:",omitempty"`
 	HadTasks      bool   `json:",omitempty"`
 	Steer         bool   `json:",omitempty"`
@@ -693,6 +694,7 @@ func (store *chatStore) update(e agentEvent) {
 		s.stream = nil
 		s.Partial = ""
 	}
+	hasAnswer := !e.Failed && e.Stage != "已停止" && e.Stage != "超时" && strings.TrimSpace(e.Body) != ""
 	if e.Body != "" || e.Done {
 		body := e.Body
 		if body == "" {
@@ -727,7 +729,7 @@ func (store *chatStore) update(e agentEvent) {
 				}
 			}
 		}
-		msg := chatMessage{Label: s.Progress, Body: body, Tasks: tasks, Activities: activities, Millis: millis, Context: e.Done && !e.Failed && e.Body != "" && e.Stage != "压缩上下文"}
+		msg := chatMessage{Label: s.Progress, Body: body, Tasks: tasks, Activities: activities, Millis: millis, Context: e.Done && hasAnswer && e.Stage != "压缩上下文"}
 		if e.Done {
 			if len(s.ActiveSubtasks) > 0 {
 				msg.Subtasks = slices.Clone(s.ActiveSubtasks)
@@ -769,17 +771,17 @@ func (store *chatStore) update(e agentEvent) {
 			}
 			s.PendingSummary = ""
 		}
-		if !e.Failed && e.Body != "" && s.Thread != "" && e.Stage != "压缩上下文" {
+		if hasAnswer && s.Thread != "" && e.Stage != "压缩上下文" {
 			if s.NativeProgress == nil {
 				s.NativeProgress = &nativeProgress{}
 			}
 			s.NativeProgress.Seen = len(s.Messages)
 		}
-		if e.Failed || e.Body == "" {
+		if !hasAnswer {
 			// 中断时无法确认最后一帧计数，避免把未观察到的费用归给下一轮。
 			s.Baseline = nil
 			s.ClaudeCost = nil
-			s.excludeLastPrompt()
+			s.markUnfinishedPrompt()
 		}
 		// 测试失败保留有效回复和原生线程，但不自动继续排队任务或合并工作树。
 		if s.testsFailed() && s.Status == "已完成" {
@@ -889,7 +891,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 			s.suggestion = ""
 			s.Thread, s.Actual, s.Write = "", "", false
 			for i := range s.Messages {
-				s.Messages[i].Context = false
+				s.Messages[i].Context, s.Messages[i].Unfinished = false, false
 			}
 			s.saved = false
 			store.relinkChildren(s)
@@ -920,7 +922,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 				}
 			}
 			text := strings.TrimSpace(cmd.Request.Prompt)
-			if job == nil || job.stopping || job.steer == nil || !s.CanSteer || s.Status != "进行中" || s.steering != 0 || cmd.SendID != s.SendID || cmd.FollowID <= 0 || cmd.FollowID <= s.SteerID || !s.belongsTo(dirs) || cmd.Request.Project != s.Project || text == "" || len(text) > maxChatPromptBytes || strings.HasPrefix(text, "/") {
+			if job == nil || job.stopping || job.steer == nil || !s.CanSteer || s.Status != "进行中" || s.steering != 0 || cmd.SendID != s.SendID || cmd.FollowID <= 0 || cmd.FollowID <= s.SteerID || !s.belongsTo(dirs) || cmd.Request.Project != s.Project || len(text) > maxChatPromptBytes || strings.HasPrefix(text, "/") {
 				return fmt.Errorf("当前轮次无法引导，请检查会话状态和消息内容")
 			}
 			q := agentRequest{ID: s.ID, Project: s.Project, Lead: s.Lead, Helper: s.Helper, Prompt: text, ImageURLs: cmd.Request.images(), AttachedFiles: cmd.Request.AttachedFiles, UploadedFiles: cmd.Request.UploadedFiles}
@@ -1036,7 +1038,11 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 			if len(s.Follows) > 0 {
 				s.Follows[0].Paused = true
 			}
-			s.append(chatMessage{Label: "Orvix", Body: "已解除原生线程关联。下次发送将使用最近约 48 KB 的有效本地历史，原始附件不会重发。"})
+			// 手动解除关联只延续有效历史，避免中断请求通过交接正文或回查工具重新进入新线程。
+			for i := range s.Messages {
+				s.Messages[i].Unfinished = false
+			}
+			s.append(chatMessage{Role: "local-history", Label: "Orvix", Body: "已解除原生线程关联。下次发送将使用最近约 48 KB 的有效本地历史，原始附件不会重发。"})
 		case "fork":
 			if s.ParentID > 0 {
 				return fmt.Errorf("子线程不支持分支，请直接继续对话或同步回主会话")

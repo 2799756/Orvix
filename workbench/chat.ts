@@ -2884,7 +2884,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       const sent = Chats.find(c =>
         c.ID === id && (
           c.SendID === request.seq ||
-          (processed && !!c.ParentID && c.Status !== '失败' && request.prompt &&
+          (processed && !!c.ParentID && c.Status !== '失败' && request.prompt !== undefined &&
             (c.Messages?.length || 0) > (request.prevMsgCount ?? Infinity) &&
             c.Messages!.slice(request.prevMsgCount!).some(m => m.User && m.Body === request.prompt))
         ),
@@ -2905,7 +2905,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         rememberPreference?.(sent.Project,preference)
       }
       const d = drafts.value[id]
-      if (request.prompt && d) {
+      if (request.prompt !== undefined && d) {
         d.plan = false
         d.fast = sent.Lead === 'Codex' ? undefined : false
         d.pendingSwitch = undefined
@@ -3289,7 +3289,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 在消息菜单之前识别图片和图注，下载时沿用原文件名与格式。
   function previewContextMenu(e: MouseEvent) {
     const target = e.target as HTMLElement
-    const img = target.closest('.chatPreview')?.querySelector('img') || target.closest<HTMLImageElement>('.lightboxImg')
+    const img = target.closest('.chatPreview, .attachThumb')?.querySelector('img') || target.closest<HTMLImageElement>('.lightboxImg')
     if (!img) return
     e.preventDefault()
     e.stopPropagation()
@@ -3671,7 +3671,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const raw = d.text
     const parsed = parseAppendCommand(raw)
     const text = override?.trim() ?? parsed?.text ?? raw.trim().replace(/^\/\//, '/')
-    return text || (d.images.length ? '请分析所附图片。' : '')
+    return text || d.images.length ? text : undefined
   }
   // 纯文本 API 没有附件通道，先为用户正文留足空间，再平均分配引用预算。
   function promptWithQuotes(d:Draft,prompt:string){
@@ -3679,9 +3679,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const budget=Math.floor((4000-prompt.length)/d.files.length)
     const parts:string[]=[]
     for(const file of d.files){
-      if(typeof file==='string'||!quoteID(file)){showToast('API 对话仅支持文本和对话引用');return ''}
+      if(typeof file==='string'||!quoteID(file)){showToast('API 对话仅支持文本和对话引用');return}
       const head=file.Text.slice(0,file.Text.indexOf('\n')+1)
-      if(budget<head.length+32){showToast('正文过长，无法容纳对话引用');return ''}
+      if(budget<head.length+32){showToast('正文过长，无法容纳对话引用');return}
       parts.push(file.Text.length<=budget?file.Text:head+'…'+file.Text.slice(head.length+1-budget))
     }
     return parts.join('')+prompt
@@ -3896,8 +3896,30 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     choose(value)
   }
 
-  // 发送时立即将正文从草稿移到待确认气泡，附件仍等回执后清理。
-  function send(s: Session, fallback=false) {
+  // 只回看最近未完成的一轮，引导消息和原始请求属于同一轮。
+  function unfinishedImages(s:Session) {
+    const messages = s.Messages || []
+    for (let i=messages.length-1;i>=0;i--) {
+      const m=messages[i]
+      if (m.Role==='local-history' || m.Role==='switch' || m.Context && !m.User) break
+      if (!m.User) continue
+      if (!m.Unfinished || m.Maintenance) break
+      if (m.ImageIDs?.length) return m.ImageIDs
+      if (!m.Steer) break
+    }
+  }
+
+  async function readChatImages(ids:string[],error:string) {
+    return Promise.all(ids.map(async key=>{
+      const response=await fetch('/api/chat-image?id='+encodeURIComponent(key))
+      if (!response.ok) throw Error(error)
+      return imageDataURL(await response.blob())
+    }))
+  }
+
+  // 预览后移除图片表示只发送文字，不再反复回填。
+  const reviewedImages=new WeakMap<Draft,string>()
+  async function send(s: Session, fallback=false):Promise<void> {
     const d = draft.value
     if (d.text.length>4000){showToast('消息不能超过 4000 字符');return}
     if (s.ID !== current.value || d.loading) return
@@ -3933,9 +3955,32 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if(unavailable.value.length){notice.value='请先连接 '+unavailable.value.join('、');return}
     if(accountIssue.value){notice.value=accountIssue.value.message;return}
     const rawPrompt = draftPrompt(d)
-    if (s.Detached || !rawPrompt || busy(s)) return
+    if (s.Detached || rawPrompt === undefined || busy(s)) return
     const prompt=promptWithQuotes(d,rawPrompt)
-    if(!prompt)return
+    if(prompt === undefined)return
+    const ids=canImage.value && !d.images.length && !d.files.length ? unfinishedImages(s) : undefined
+    const imageKey=ids && [s.ID,s.SendID,...ids].join('/')
+    if(ids && imageKey && reviewedImages.get(d)!==imageKey){
+      const text=d.text, turn=s.SendID
+      d.loading=true
+      try {
+        const images=await readChatImages(ids,'上一轮图片不可用，请重新附图或再次发送纯文字')
+        const currentSession=active.value
+        if(!currentSession || currentSession.ID!==s.ID || currentSession.SendID!==turn ||
+          draft.value!==d || d.text!==text || d.images.length || d.files.length || busy(currentSession) ||
+          !canImage.value || unfinishedImages(currentSession)?.join('/')!==ids.join('/'))return
+        d.images=images
+        reviewedImages.set(d,imageKey)
+        if(sw || pendingSwitch.value || lead!==activeLead.value)return
+      } catch(err){
+        reviewedImages.set(d,imageKey)
+        notice.value=String(err)
+        return
+      } finally {
+        d.loading=false
+      }
+      return send(active.value!,fallback)
+    }
     agentPopover.value = false
     permissionPopoverOpen.value = false
     if (s.Status !== '已归档') filter.value = '全部'
@@ -3951,6 +3996,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     state.channel.restoredSends.delete(d)
     pending.value.set(s.ID, { seq, text: d.text, prompt, prevMsgCount, files: [...d.files], images: [...d.images] })
     d.text = ''
+    nextTick(() => {
+      if (draft.value === d) editor.value?.focus({preventScroll:true})
+    })
     const useFast = effectiveFast.value
     const sendModel = lead === 'API' ? '' : (d.model || (useFast || d.images.length > 0 ? effectiveModel('Codex') : ''))
     void command(
@@ -4720,7 +4768,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (!s || !busy(s) || s.Detached || s.Progress === '正在停止') return ''
     const request = submitting.get(s.ID)
     if (request) return request.steer ? '正在发送给当前任务…' : '正在加入队列…'
-    if (!draft.value || !draftPrompt(draft.value)) return ''
+    if (!draft.value || draftPrompt(draft.value) === undefined) return ''
     return followBlock.value
   })
   // 键盘快捷键与追加命令共用发送规则，显式引导不可用时保留草稿。
@@ -4805,9 +4853,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const d = draft.value
     const rawPrompt = draftPrompt(d, promptOverride)
     if (s.ID !== current.value || s.Detached || !busy(s) || submitting.has(s.ID) ||
-        s.Progress === '正在停止' || !rawPrompt || (steer ? !canSteer.value || steerBlock.value : followBlock.value)) return
+        s.Progress === '正在停止' || rawPrompt === undefined || (steer ? !canSteer.value || steerBlock.value : followBlock.value)) return
     const prompt=promptWithQuotes(d,rawPrompt)
-    if(!prompt)return
+    if(prompt === undefined)return
     const FollowID = ++serial
     const files = [...d.files]
     const attachments = {
@@ -4853,11 +4901,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (item.ImageIDs?.length) {
         d.loading = true
         try {
-          const images = await Promise.all(item.ImageIDs.map(async key => {
-            const response = await fetch('/api/chat-image?id=' + encodeURIComponent(key))
-            if (!response.ok) throw Error('读取排队图片失败，消息已保留')
-            return imageDataURL(await response.blob())
-          }))
+          const images = await readChatImages(item.ImageIDs,'读取排队图片失败，消息已保留')
           if (draft.value !== d || d.text || d.files.length || d.image ||
               !follow.value[id]?.some(f => f.ID === item.ID)) return
           d.images = images

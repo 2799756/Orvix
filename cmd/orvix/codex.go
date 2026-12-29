@@ -524,16 +524,14 @@ func (r *codexExecRunner) run(ctx context.Context, req codexTurnRequest, quota *
 	}
 
 	// 4. Start turn (prompt passes only via JSON stdin, never argv).
-	turnParams := rpcObject{
-		"threadId": threadID,
-		"input": []rpcObject{
-			{"type": "text", "text": req.Prompt, "text_elements": []string{}},
-		},
-		"serviceTierForTurn": "default",
+	var input []rpcObject
+	if req.Prompt != "" {
+		input = append(input, rpcObject{"type": "text", "text": req.Prompt, "text_elements": []string{}})
 	}
 	for _, url := range req.Images {
-		turnParams["input"] = append(turnParams["input"].([]rpcObject), rpcObject{"type": "image", "url": url})
+		input = append(input, rpcObject{"type": "image", "url": url})
 	}
+	turnParams := rpcObject{"threadId": threadID, "input": input, "serviceTierForTurn": "default"}
 	if req.Effort != "" {
 		turnParams["effort"] = req.Effort
 	}

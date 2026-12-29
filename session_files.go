@@ -116,17 +116,21 @@ func (s *chatSession) recoverInterrupted() {
 	s.Baseline = nil
 	s.ClaudeCost = nil
 	s.Approval, s.ApprovalID, s.Partial = "", "", ""
-	s.excludeLastPrompt()
+	s.markUnfinishedPrompt()
 	s.append(chatMessage{Label: "Orvix", Body: "上次运行已中断，未自动重试。"})
 	s.saved = false
 }
 
-// excludeLastPrompt 排除未完成轮次的所有引导与原始消息，兼容旧版附件标签。
-func (s *chatSession) excludeLastPrompt() {
+// markUnfinishedPrompt 仅将本轮有效输入转为交接参考，避免恢复已隔离的历史。
+func (s *chatSession) markUnfinishedPrompt() {
 	for i := len(s.Messages) - 1; i >= 0; i-- {
 		if s.Messages[i].User {
-			s.Messages[i].Context = false
-			if s.Messages[i].Steer || s.Messages[i].Label == "你 · 引导" || strings.HasPrefix(s.Messages[i].Label, "你 · 引导 · ") {
+			m := &s.Messages[i]
+			if m.Context && !m.Maintenance {
+				m.Context, m.Unfinished = false, true
+			}
+			if m.Steer || m.Label == "你 · 引导" || strings.HasPrefix(m.Label, "你 · 引导 · ") {
+				m.Steer = true
 				continue
 			}
 			return

@@ -45,7 +45,8 @@ func delegatedAssignment(agent string, names []string, task, fallback string) st
 	task = assignmentSeparator.ReplaceAllString(task, "\n$1")
 	for _, raw := range strings.Split(task, "\n") {
 		line := strings.TrimLeft(strings.TrimSpace(raw), "#*-+•>0123456789.、)）[]【】 ")
-		for _, name := range names {
+		// 主助手的署名也结束上一段，避免把主线程任务拼进协作者的上下文。
+		for _, name := range []string{"Codex", "Claude Code", "Antigravity"} {
 			aliases := []string{name}
 			switch name {
 			case "Claude Code":
@@ -405,7 +406,7 @@ func (store *chatStore) relinkChildren(parent *chatSession) {
 	for _, c := range store.childSessions(parent.ID) {
 		if store.ensureBody(c) == nil {
 			for i := range c.Messages {
-				c.Messages[i].Context = false
+				c.Messages[i].Context, c.Messages[i].Unfinished = false, false
 			}
 		}
 		c.Follows = nil

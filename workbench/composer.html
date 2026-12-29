@@ -296,7 +296,7 @@
 
                 <div class="attachStrip" v-if="desk.reading||draft.images.length||draft.files.length">
                   <span v-if="desk.reading" role="status" class="attachFileChip">正在读取对话…</span>
-                  <div v-for="(img,i) in draft.images" :key="i" class="attachThumb">
+                  <div v-for="(img,i) in draft.images" :key="i" class="attachThumb" @contextmenu="previewContextMenu">
                     <img :src="img" alt="查看并编辑图片" role="button" tabindex="0" @click="mark.open(img,'',i)" @keydown.enter.stop.prevent="mark.open(img,'',i)" @keydown.space.stop.prevent="mark.open(img,'',i)">
                     <button class="attachThumbRm" title="移除图片" aria-label="移除图片" @click="draft.images.splice(i,1)">
                       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>

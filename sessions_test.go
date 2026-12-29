@@ -135,6 +135,13 @@ func TestHistoryMigration(t *testing.T) {
 	if !store.find(1).lazy || store.find(1).Messages != nil {
 		t.Fatal("启动时加载了正文")
 	}
+	recovered := store.find(2)
+	if err := store.ensureBody(recovered); err != nil {
+		t.Fatal(err)
+	}
+	if got := newHandoffHistory(recovered.Messages).Messages; len(got) != 1 || !strings.Contains(got[0], "该轮未完成") {
+		t.Fatalf("重启后未保留中断需求 %q", got)
+	}
 	chats, err := store.workspaceChats(nil, 1)
 	if err != nil || len(chats) != 2 || !chats[1].Detached || chats[1].Messages[0].Body != "历史" {
 		t.Fatal(chats, err)
@@ -161,13 +168,14 @@ func TestDetachedAndRestore(t *testing.T) {
 	if err := store.handle(chatCommand{Action: "send", ID: 101, Request: agentRequest{Project: "p", Lead: "Codex", Prompt: "测试"}}, dirs); err != nil {
 		t.Fatal(err)
 	}
+	store.find(1).Messages = append(store.find(1).Messages, chatMessage{User: true, Unfinished: true, Body: "旧项目需求"})
 	for _, action := range []string{"archive", "relink", "restore"} {
 		if err := store.handle(chatCommand{Action: action, ID: 1, Request: agentRequest{Project: "p"}}, dirs); err != nil {
 			t.Fatal(err)
 		}
 	}
 	s := store.find(1)
-	if s.Write || s.Thread != "" || s.Status != "超时" || s.Messages[0].Context || s.Dir != dir {
+	if s.Write || s.Thread != "" || s.Status != "超时" || s.Messages[0].Context || s.Dir != dir || len(newHandoffHistory(s.Messages).Messages) != 0 {
 		t.Fatal(s)
 	}
 }

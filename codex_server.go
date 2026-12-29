@@ -175,7 +175,10 @@ func (h *codexHelper) models(ctx context.Context) ([]codexModel, error) {
 
 // codexInput 为新轮次和即时引导生成相同的图文输入。
 func codexInput(prompt string, images []string) []rpcFields {
-	input := []rpcFields{{"type": "text", "text": prompt, "text_elements": []string{}}}
+	var input []rpcFields
+	if prompt != "" {
+		input = []rpcFields{{"type": "text", "text": prompt, "text_elements": []string{}}}
+	}
 	for _, url := range images {
 		input = append(input, rpcFields{"type": "image", "url": url})
 	}

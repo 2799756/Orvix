@@ -266,6 +266,8 @@ test('正式手机入口按主机授权发送模型选择，模型下线时保�
     if(!el('.photo-item')||el('.m-form-footer button').disabled)throw Error('粘贴图片后无法单独发送')
     await click('.photo-item button')
     await click('.photo-preview button')
+    await click('.m-form-footer button')
+    if(window.sent?.text!==''||!window.sent?.images?.length||!el('.photo-item'))throw Error('纯图片发送异常')
     el('textarea').value='保留此草稿'
     el('textarea').dispatchEvent(new Event('input',{bubbles:true}))
     await click('.model-trigger')
@@ -274,7 +276,7 @@ test('正式手机入口按主机授权发送模型选择，模型下线时保�
     await click('[data-effort=high]')
     await click('.model-close')
     await click('.m-form-footer button')
-    if(!window.sent?.images?.[0]?.startsWith('data:image/png;base64,')||!el('.photo-item'))throw Error('图片发送或失败保留异常')
+    if(window.sent?.text!=='保留此草稿'||!window.sent?.images?.[0]?.startsWith('data:image/png;base64,')||!el('.photo-item'))throw Error('图片发送或失败保留异常')
     await click('.photo-remove')
     if(el('.photo-item'))throw Error('未移除图片')
     const choice=window.sent?.selection

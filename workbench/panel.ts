@@ -105,7 +105,7 @@ function createState(channel=createChannel(),paneID=0, displayMessages?:()=>Mess
   // 回执前展示当前会话的发送内容，跳过压缩等无正文请求。
   const outgoing = computed(() => {
     const request = pending.value.get(current.value)
-    if (!request?.prompt || request.seq === active.value?.SendID) return
+    if (request?.prompt === undefined || request.seq === active.value?.SendID) return
     return {
       text: request.prompt,
       images: request.images,
@@ -117,7 +117,7 @@ function createState(channel=createChannel(),paneID=0, displayMessages?:()=>Mess
   function rejectSend(id: number, disconnected = false) {
     const request = pending.value.get(id)
     const d = drafts.value[id]
-    if (request?.prompt && d && !d.text) {
+    if (request?.prompt !== undefined && d && !d.text) {
       d.text = request.text
       if (disconnected) channel.restoredSends.set(d, request)
     }

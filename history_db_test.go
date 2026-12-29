@@ -8,6 +8,27 @@ import (
 	"testing"
 )
 
+func TestImageOnlyHistory(t *testing.T) {
+	dir := t.TempDir()
+	store := &chatStore{file: filepath.Join(dir, "agent-sessions.json")}
+	q := agentRequest{Project: "p", Lead: "Codex", ImageURL: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7sAAAAASUVORK5CYII="}
+	if err := store.handle(chatCommand{Action: "send", ID: 1, Request: q}, map[string]string{"p": dir}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	defer store.db.Close()
+	s := store.find(1)
+	s.Messages, s.lazy = nil, true
+	if err := store.ensureBody(s); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Messages) != 1 || s.Messages[0].Body != "" || len(s.Messages[0].ImageIDs) != 1 {
+		t.Fatal("纯图片消息重载后应只保留图片")
+	}
+}
+
 // TestSentImages 验证短标题、多图落盘、重载和当前会话的图片访问范围。
 func TestSentImages(t *testing.T) {
 	dir := t.TempDir()
