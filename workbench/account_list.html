@@ -200,7 +200,7 @@
         <div class="detailAlertActions">
           <button type="button" class="ghostBtn sm"
                   :disabled="hubLocked || selectedAccount.checking"
-                  @click="selectedAccount.authMode === 'apikey' ? probeCodexAccountRow(selectedAccount) : instances.probe(selectedAccount.id)">
+                  @click="selectedAccount.canProbe ? probeCodexAccountRow(selectedAccount) : instances.probe(selectedAccount.id)">
             {{ selectedAccount.checking ? '检查中…' : '重试' }}
           </button>
           <button v-if="selectedAccount.authMode !== 'apikey' && selectedAccount.authMode !== 'custom'"
@@ -238,7 +238,7 @@
       </div>
       <div v-if="selectedAccount.p.ConfigHome || (!selectedAccount.p.Claude && selectedAccount.managed === false)" class="accountFolders">
         <div v-if="!folderDraft" class="detailHomeLine">
-          <span class="detailHomeLabel">文件夹</span>
+          <span class="detailHomeLabel">{{ selectedAccount.authBadge?.kind === 'relay' ? '配置目录' : '文件夹' }}</span>
           <template v-for="(item, index) in folderPaths" :key="item.field">
             <span v-if="index">/</span>
             <code class="detailHomePath" :title="item.label + ' · ' + item.path" @contextmenu.prevent.stop="openAccountFolderMenu($event, selectedAccount.id, item.field, item.path)">{{ item.name }}</code>
@@ -264,19 +264,24 @@
         <code class="detailHomePath" :title="selectedAccount.p.Home">{{ selectedAccount.p.Home }}</code>
         <button type="button" class="textBtn detailHomeCopy" @click="copyPlainText(selectedAccount.p.Home, '已复制目录路径')">复制</button>
       </div>
-      <section v-if="editingProvider?.EnvBinding && editingProvider.Profile === selectedAccount.id" class="importedKeyCard" aria-label="导入账号密钥">
+      <section v-if="selectedAccount.envBinding || selectedAccount.needsProbeKey" class="importedKeyCard" aria-label="导入账号密钥">
         <div class="detailHomeLine">
           <span class="detailHomeLabel">接口地址</span>
-          <code class="detailHomePath" :title="editingProvider.BaseURL">{{ editingProvider.BaseURL }}</code>
-          <button type="button" class="textBtn detailHomeCopy" @click="copyPlainText(editingProvider.BaseURL, '已复制接口地址')">复制</button>
+          <code class="detailHomePath" :title="selectedAccount.baseURL">{{ selectedAccount.baseURL }}</code>
+          <button type="button" class="textBtn detailHomeCopy" @click="copyPlainText(selectedAccount.baseURL, '已复制接口地址')">复制</button>
         </div>
-        <form class="importedKeyRow" @submit.prevent="saveProfileConfig()">
+        <form v-if="editingProvider?.EnvBinding && editingProvider.Profile === selectedAccount.id" class="importedKeyRow" @submit.prevent="saveProfileConfig()">
           <label class="detailHomeLabel" for="importedApiKey">API 密钥</label>
           <input id="importedApiKey" type="password" autocomplete="new-password" aria-label="API 密钥" v-model="editingProviderKey" :disabled="hubBusy"
                  :placeholder="instances.health[selectedAccount.id]?.EnvKeySaved ? '已加密保存，输入新密钥以替换' : '粘贴 API 密钥'">
           <button type="submit" class="primary" :disabled="hubBusy || !editingProviderKey.trim()">保存密钥</button>
         </form>
-        <span v-if="instances.codexProviderNotice" class="codexProbeStatus err" role="status">{{ instances.codexProviderNotice }}</span>
+        <form v-else-if="selectedAccount.needsProbeKey" class="importedKeyRow" @submit.prevent="probeCodexAccountRow(selectedAccount)">
+          <label class="detailHomeLabel" for="probeApiKey">API 密钥</label>
+          <input id="probeApiKey" ref="probeKeyInput" :key="selectedAccount.id + ':' + selectedAccount.baseURL"
+                 type="password" autocomplete="new-password" placeholder="仅用于本次检查，回车提交，不保存" :disabled="hubBusy">
+        </form>
+        <span v-if="selectedAccount.envBinding && instances.codexProviderNotice" class="codexProbeStatus err" role="status">{{ instances.codexProviderNotice }}</span>
       </section>
     </section>
 

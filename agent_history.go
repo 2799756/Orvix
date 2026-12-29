@@ -1314,6 +1314,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		q.Prompt = "请只读分析，不要修改文件。列出目标、风险与验证方法。实现步骤必须逐行使用 Markdown 清单格式 - [ ] 具体操作，等待确认后再执行。\n" + q.Prompt
 	}
 	body := q.Prompt
+	currentImages := q.images()
 	if q.fileCount() > 0 {
 		block, err := store.fileBlock(&q, dir)
 		if err != nil {
@@ -1461,7 +1462,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		s.append(chatMessage{Label: "Orvix", Body: body, User: true, Maintenance: true})
 	} else {
 		label := "你"
-		if n := len(q.images()); n > 0 {
+		if n := len(currentImages); n > 0 {
 			label += fmt.Sprintf(" · 附图 %d 张", n)
 		}
 		label += q.fileLabel()
@@ -1470,7 +1471,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		}
 		msg := chatMessage{Label: label, Body: body, User: true, Context: true}
 		msg.UploadedFiles, msg.AttachedFiles = q.UploadedFiles, q.AttachedFiles
-		msg.setImages(q.images())
+		msg.setImages(currentImages)
 		s.append(msg)
 	}
 	return nil

@@ -1,0 +1,22 @@
+      <div v-if="selectedAgyLimits.length" class="agyQuotaSection accountQuotaRow" aria-label="Antigravity 剩余额度">
+        <span class="accountQuotaLabel">剩余额度</span>
+        <div class="accountQuotaList">
+          <span v-for="w in selectedAgyLimits" :key="w.label" class="accountQuotaItem" :class="{ low: w.low, expired: w.expired }" :title="w.time ? w.time + ' 重置' : '官方未返回重置时间'">
+            <span class="quotaRing" :class="{ low: w.low, expired: w.expired }"
+                  :role="w.expired ? undefined : 'meter'"
+                  :aria-hidden="w.expired ? 'true' : undefined"
+                  :aria-label="w.expired ? undefined : 'Antigravity ' + w.label + ' 剩余额度'"
+                  :aria-valuenow="w.expired ? undefined : w.remaining"
+                  :aria-valuemin="w.expired ? undefined : 0"
+                  :aria-valuemax="w.expired ? undefined : 100"
+                  :style="{ '--remaining': w.expired ? '0%' : w.remaining + '%' }"></span>
+            <span class="accountQuotaName">{{ w.label }}</span>
+            <button v-if="w.expired" type="button" class="groupLink" :disabled="selectedAgyChecking || hubLocked" @click="refreshAgy()">已到重置时间，刷新</button>
+            <strong v-else>{{ w.remaining }}%</strong>
+          </span>
+        </div>
+        <button v-if="agySelectedIsCurrent" type="button" class="textBtn accountQuotaLink" :disabled="hubBusy" title="前往用量中心查看全部账号额度与消耗节奏" @click="openUsageQuotaFromHub()">
+          查看详情
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
+        </button>
+      </div>

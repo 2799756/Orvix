@@ -367,6 +367,7 @@ export type Health = {
 }
 // Codex API Key / 第三方 Responses 中转站提交参数（仅临时进内存，绝不落盘到快照）。
 export type CodexProviderInput = {
+  ConfirmedHTTP?: string
   EnvBinding?: string
   Independent?: boolean
   ResourceHome?: string
@@ -380,7 +381,8 @@ export type CodexProviderInput = {
   Effort?: string
 }
 
-export type AgyAccount={ID:string;Label:string;Model:string;Effort:string;SignedIn?:boolean;Default?:boolean;PickerHidden?:boolean;Checking?:boolean;CheckError?:string}
+export type AgyAccountDetails = { Models?:string[]; Image:boolean; Limits?:Quota[]; Loading:boolean; ModelError:string; QuotaError:string }
+export type AgyAccount={Details?:AgyAccountDetails;ID:string;Label:string;Model:string;Effort:string;SignedIn?:boolean;Default?:boolean;PickerHidden?:boolean;Checking?:boolean;CheckError?:string}
 export type SecretRequest = { ID:string; Mode:'https'|'file'; Reason:string; URL:string; Method:string; Auth:string; Body:string }
 export type Packet = {
   SecretHosts?:Record<string,string>

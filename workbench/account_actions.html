@@ -1,5 +1,8 @@
-<!-- 当前选中本地 CLI 账号的顶部高频管理动作（已彻底移除「使用 / 新建会话」按钮）。 -->
+<!-- 当前选中本地 CLI 账号的顶部管理动作。 -->
 <template v-if="selectedAccount">
+  <button v-if="hubSwitchLabel" type="button" class="primaryBtn sm"
+          :disabled="hubLocked || editingProfileDirty || !!folderDraft"
+          @click="switchHubAccount()">{{ hubSwitchLabel }}</button>
   <button v-if="!selectedAccount.disabled && !selectedAccount.preferred && !selectedAccount.problem && !selectedAccount.checking && !selectedAccount.authenticating"
           type="button" class="ghostBtn sm" :disabled="hubLocked"
           title="新会话默认使用此账号"
@@ -7,7 +10,7 @@
     设为默认
   </button>
 
-  <button v-if="selectedAccount.authMode === 'apikey' && !selectedAccount.disabled && !selectedAccount.missing && !selectedAccount.authenticating"
+  <button v-if="selectedAccount.canProbe && !selectedAccount.disabled && !selectedAccount.missing && !selectedAccount.authenticating"
           type="button" class="ghostBtn sm"
           :disabled="hubLocked || instances.codexProviderBusy"
           title="免费检查 /models 连通性与响应延迟（不产生对话计费）"

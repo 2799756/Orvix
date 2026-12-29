@@ -198,7 +198,7 @@ func TestAttachmentLifecycle(t *testing.T) {
 		t.Fatal("非法引用")
 	}
 	store := &chatStore{file: file}
-	q := agentRequest{Project: "p", Lead: "Codex", Prompt: "检查", UploadedFiles: fs}
+	q := agentRequest{Project: "p", Lead: "Codex", UploadedFiles: fs}
 	if e := store.handle(chatCommand{Action: "send", ID: 1, Request: q}, map[string]string{"p": dir}); e != nil {
 		t.Fatal(e)
 	}
@@ -235,6 +235,9 @@ func TestAttachmentLifecycle(t *testing.T) {
 	}
 	if err = loaded.ensureBody(s); err != nil {
 		t.Fatal(err)
+	}
+	if s.Messages[0].Body != "" {
+		t.Fatal("纯附件消息重载后不应添加正文")
 	}
 	if s.Messages[0].UploadedFiles[0].ID != fs[0].ID || s.Messages[0].UploadedFiles[0].Text != "" {
 		t.Fatal("重启后附件丢失")

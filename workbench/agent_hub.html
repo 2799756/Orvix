@@ -86,12 +86,12 @@
 
         <template v-else-if="hubView.kind === 'agy' && hubCard?.installed !== false">
           <button v-if="selectedAgyAccount || agySelectedIsCurrent" class="ghostBtn sm refreshAccounts" type="button"
-                    aria-label="刷新状态" :aria-busy="agySelectedIsCurrent ? agyChecking : !!selectedAgyAccount?.Checking"
-                    :disabled="hubLocked || (agySelectedIsCurrent ? agyChecking : selectedAgyAccount?.Checking) || !!cliBusy"
-                    :title="agySelectedIsCurrent ? '刷新登录、模型和额度' : '刷新此账号的登录状态'"
+                    aria-label="刷新状态" :aria-busy="selectedAgyChecking"
+                    :disabled="hubLocked || selectedAgyChecking || !!cliBusy"
+                    :title="agySelectedIsCurrent || inactiveAgy ? '刷新登录、模型和额度' : '刷新此账号的登录状态'"
                     @click="refreshAgy()">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" aria-hidden="true"><path d="M13.6 7a5.7 5.7 0 1 0-1 4.4M13.6 3v4H9.7"/></svg>
-              {{ (agySelectedIsCurrent ? agyChecking : selectedAgyAccount?.Checking) ? '刷新中…' : '刷新' }}
+              {{ selectedAgyChecking ? '刷新中…' : '刷新' }}
             </button>
           <template v-if="selectedAgyAccount">
             <button v-if="!agySelectedIsCurrent && selectedAgyAccount.SignedIn" type="button" class="primaryBtn sm"
@@ -208,8 +208,8 @@
           <!-- include:account_list.html -->
         </template>
 
-        <!-- 模型列表与一键收藏卡片（仅在具体活跃账户详情页平铺展示） -->
-        <template v-if="(hubView.kind === 'profile' || (hubView.kind === 'agy' && agySelectedIsCurrent && !!agyCurrent)) && hubCard && hubCard.installed !== false">
+        <!-- 模型列表与一键收藏卡片（按所选账号展示） -->
+        <template v-if="(hubView.kind === 'profile' || (hubView.kind === 'agy' && (agySelectedIsCurrent || inactiveAgy))) && hubCard && hubCard.installed !== false">
           <!-- include:hub_models.html -->
         </template>
       </template>

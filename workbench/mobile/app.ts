@@ -1,5 +1,5 @@
 import { createApp, computed, ref, nextTick, onMounted, onUnmounted, watch, defineComponent, h, type RenderFunction } from 'vue'
-import { createMarkdownStream } from '../format'
+import { createMarkdownStream, toggleCodeBlock } from '../format'
 declare const __DEMO__: boolean
 declare const render: RenderFunction
 import { workspaceRoute, type RemoteStream } from './route'
@@ -585,8 +585,7 @@ function setup() {
       if (file && (tools.caps.value.fileDownloads || /\.txt$/i.test(file) && tools.caps.value.textFiles)) {
         void downloadFile(file)
       } else if (toggleCode) {
-        const collapsed = button.closest('.codeBlock')?.classList.toggle('isCollapsed')
-        button.textContent = collapsed ? `展开全部 (${toggleCode} 行)` : '收起'
+        toggleCodeBlock(button, '收起')
       } else if (button.classList.contains('tableCopyBtn')) {
         const table = button.closest('.mdTableBlock')?.querySelector('table')
         if (table) void copyText(Array.from(table.rows, row =>

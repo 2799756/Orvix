@@ -124,6 +124,14 @@ func TestAgyWorkspaceLoopCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	origModels, origLimits := fetchAgyModels, fetchAgyLimits
+	defer func() { fetchAgyModels, fetchAgyLimits = origModels, origLimits }()
+	fetchAgyModels = func(ctx context.Context) (*agyCatalog, error) {
+		return &agyCatalog{Models: []string{filepath.Base(agyContextHome(ctx))}}, nil
+	}
+	fetchAgyLimits = func(ctx context.Context, _ string) ([]allowance, error) {
+		return []allowance{{Agent: "Antigravity", Name: filepath.Base(agyContextHome(ctx)), Remaining: 37}}, nil
+	}
 	origLogin, origStatus := loginAgyAccount, checkAgyLogin
 	defer func() { loginAgyAccount, checkAgyLogin = origLogin, origStatus }()
 	ids := make(chan string, 2)
@@ -196,6 +204,22 @@ func TestAgyWorkspaceLoopCommands(t *testing.T) {
 			t.Fatalf("独立登录失败 %s", p.CLIMessage)
 		}
 	}
+	win.commands <- chatCommand{Action: "agyAccountDetails", AgyAccount: agyAccount{ID: a}}
+	preview := await(func(p workspacePacket) bool {
+		for _, acc := range p.AgyAccounts {
+			if acc.ID == a && acc.Details != nil && !acc.Details.Loading {
+				d := acc.Details
+				if len(d.Models) != 1 || d.Models[0] != a || len(d.Limits) != 1 || d.Limits[0].Name != a {
+					t.Fatal("副号模型或额度归属错误")
+				}
+				return true
+			}
+		}
+		return false
+	})
+	if preview.AgyCurrent != b || preview.CLIBusy != "" {
+		t.Fatal("预览改变了默认账号或占用了全局操作")
+	}
 	win.commands <- chatCommand{Action: "refreshAgyAccount", SendID: 30, AgyAccount: agyAccount{ID: a}}
 	refreshed := await(func(p workspacePacket) bool { return p.CLISeq == 30 && p.CLIBusy == "" })
 	if refreshed.AgyCurrent != b || !refreshed.agySignedIn(a) || refreshed.CLIMessage != "" {
@@ -203,6 +227,11 @@ func TestAgyWorkspaceLoopCommands(t *testing.T) {
 	}
 	win.commands <- chatCommand{Action: "switchAgyAccount", SendID: 3, AgyAccount: agyAccount{ID: a}}
 	p := await(func(p workspacePacket) bool { return p.CLISeq == 3 && p.CLIBusy == "" })
+	for _, acc := range p.AgyAccounts {
+		if acc.ID == a && acc.Details != nil {
+			t.Fatal("切为默认账号后仍保留副号预览")
+		}
+	}
 	if p.AgyCurrent != a || !p.agySignedIn(b) {
 		t.Fatal("切换默认账号时丢失独立登录")
 	}

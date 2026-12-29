@@ -200,11 +200,66 @@ func TestCodexProviderCRUDAndProtection(t *testing.T) {
 	}
 }
 
-// TestCodexProviderURLAndHTTPProbe 验证 HTTPS/loopback 校验、禁止 302 重定向防泄密及模型拉取过滤。
+func TestCodexHTTPPermission(t *testing.T) {
+	s := &chatStore{}
+	for _, host := range []string{"localhost", "127.0.0.1", "[::1]", "[fd00::1]", "192.168.1.10", "10.0.0.1", "172.31.1.1", "100.64.0.0", "100.73.171.50", "100.127.255.255"} {
+		base := "http://" + host + ":8317/v1"
+		in := codexProviderInput{BaseURL: base, Key: "sk-probe-test"}
+		if got, _, err := s.prepareCodexProviderProbe(in); err != nil || got != base {
+			t.Fatalf("%s 测通校验失败 %v", host, err)
+		}
+		if _, _, _, _, _, _, _, err := validateCodexProviderFields(in); err != nil {
+			t.Fatalf("%s 保存校验失败 %v", host, err)
+		}
+	}
+}
+
+func TestCodexHTTPConfirmationAndReload(t *testing.T) {
+	s := chatStore{file: filepath.Join(t.TempDir(), "history.json"), jobs: agentSessions{}}
+	for _, host := range []string{"100.63.255.255", "100.128.0.0", "172.32.0.1", "192.169.1.1", "relay.example", "[2001:db8::1]"} {
+		in := codexProviderInput{BaseURL: "http://" + host + "/v1", Key: "sk-test-provider"}
+		for _, confirmation := range []string{"", in.BaseURL + "/different"} {
+			in.ConfirmedHTTP = confirmation
+			if _, key, err := s.prepareCodexProviderProbe(in); err == nil || key != "" {
+				t.Fatal("未确认当前地址即允许测通", host)
+			}
+			if _, err := s.addCodexProvider(in); err == nil {
+				t.Fatal("未确认当前地址即允许保存", host)
+			}
+		}
+	}
+	in := codexProviderInput{BaseURL: "http://100.73.171.50:8317/v1", Key: "sk-test-provider"}
+	p, err := s.addCodexProvider(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if readCodexConfigPublic(p.Home).BaseURL != in.BaseURL {
+		t.Fatal("共享地址未持久化")
+	}
+	in.Profile = p.Name
+	in.BaseURL = "http://relay.example/v1"
+	if _, err = s.saveCodexProvider(in); err == nil {
+		t.Fatal("编辑账号时绕过确认")
+	}
+	in.ConfirmedHTTP = in.BaseURL
+	if _, err = s.saveCodexProvider(in); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := chatStore{file: s.file, profiles: s.profiles}
+	probe := codexProviderInput{Profile: p.Name}
+	if _, key, err := reloaded.prepareCodexProviderProbe(probe); err == nil || key != "" {
+		t.Fatal("旧确认被复用")
+	}
+	probe.ConfirmedHTTP = in.BaseURL
+	if base, key, err := reloaded.prepareCodexProviderProbe(probe); err != nil || base != in.BaseURL || key != in.Key {
+		t.Fatal("重载后测通校验失败", err)
+	}
+}
+
+// TestCodexProviderURLAndHTTPProbe 验证地址校验、禁止 302 重定向防泄密及模型拉取过滤。
 func TestCodexProviderURLAndHTTPProbe(t *testing.T) {
 	for _, bad := range []string{
-		"http://relay.example.com/v1",
-		"http://192.168.1.10:8080/v1",
+		"http://user:pass@relay.example.com/v1",
 		"https://user:pass@relay.example.com/v1",
 		"https://relay.example.com/v1?api_key=123",
 		"https://relay.example.com/v1#frag",
@@ -743,6 +798,10 @@ env_key="CPA_API_KEY"
 		t.Fatal("未识别导入账号")
 	}
 	in := codexProviderInput{Profile: p.Name, EnvBinding: target.Binding, Key: "private-test-key"}
+	if _, err := store.saveCodexProvider(in); err == nil {
+		t.Fatal("导入账号保存密钥时未确认公网 HTTP")
+	}
+	in.ConfirmedHTTP = target.Base
 	if _, err := store.saveCodexProvider(in); err != nil {
 		t.Fatal(err)
 	}
@@ -758,12 +817,30 @@ env_key="CPA_API_KEY"
 		t.Fatal("写入外部凭证")
 	}
 	original := []string{"cpa_api_key=old", "USER=test"}
+	probe := codexProviderInput{Profile: p.Name, EnvBinding: target.Binding}
+	if _, _, err := store.prepareCodexProviderProbe(probe); err == nil {
+		t.Fatal("未确认公网 HTTP 即可测通")
+	}
+	probe.ConfirmedHTTP = target.Base
+	for _, bad := range []codexProviderInput{
+		{Profile: p.Name, EnvBinding: "stale"},
+		{Profile: p.Name, EnvBinding: target.Binding, BaseURL: "https://other.example"},
+		{Profile: p.Name, EnvBinding: target.Binding, Key: "override"},
+	} {
+		bad.ConfirmedHTTP = target.Base
+		if _, _, err := store.prepareCodexProviderProbe(bad); err == nil {
+			t.Fatal("未拒绝错误绑定或外部覆盖")
+		}
+	}
 	for _, key := range []string{in.Key, "replacement"} {
 		in.Key = key
 		if _, err := store.saveCodexProvider(in); err != nil {
 			t.Fatal(err)
 		}
 		env, ok, err := applyCodexEnvKey(home, readCodexEnvTarget(home), original)
+		if base, got, err := store.prepareCodexProviderProbe(probe); err != nil || base != target.Base || got != key {
+			t.Fatal("测通未使用绑定地址与最新密钥")
+		}
 		if err != nil || !ok || !slices.Equal(env, []string{"USER=test", "CPA_API_KEY=" + key}) || original[0] != "cpa_api_key=old" {
 			t.Fatal("密钥注入失败")
 		}
@@ -792,6 +869,9 @@ env_key="CPA_API_KEY"
 	}
 	if _, err := store.saveCodexProvider(in); err == nil {
 		t.Fatal("未阻止过期表单")
+	}
+	if _, _, err := store.prepareCodexProviderProbe(probe); err == nil {
+		t.Fatal("旧绑定仍可测通")
 	}
 	if _, ok, err := applyCodexEnvKey(home, readCodexEnvTarget(home), nil); ok || err == nil {
 		t.Fatal("旧密钥用于新站点")

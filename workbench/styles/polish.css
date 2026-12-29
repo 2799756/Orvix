@@ -52,7 +52,8 @@
   gap: 10px;
 }
 .diagnosisBar > span { min-width: 0; overflow-wrap: anywhere; }
-.diagnosisActions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.diagnosisActions { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 50%; }
+.diagnosisActions .textBtn, .composerNote .accountReplacement { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .diagnosisBar .textBtn {
   color: var(--red);
   background: color-mix(in srgb, var(--surface) 78%, transparent);

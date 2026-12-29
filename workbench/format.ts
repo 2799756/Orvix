@@ -467,8 +467,23 @@ function commandButton(lang: string, code: string, session: number): string {
   return `<button type="button" class="codeRunBtn" data-shell="${shell}" data-session="${session}" title="在当前项目终端执行">▶ 执行</button>`
 }
 
+export type StreamCode = { raw: string; lang: string; lines: number; preview: string }
+const previewLines = 18
+
+// 静态消息只在展开时高亮全文，复制始终使用原文。
+export function toggleCodeBlock(button: HTMLElement, collapseLabel = '收起代码') {
+  const block = button.closest('.codeBlock')
+  const code = block?.querySelector('pre code')
+  const raw = block?.querySelector<HTMLElement>('.codeCopyBtn')?.dataset.copyCode
+  if (!block || !code || raw == null) return
+  const collapsed = block.classList.toggle('isCollapsed')
+  const text = collapsed ? raw.split('\n', previewLines).join('\n') : raw
+  code.innerHTML = highlightCode(text, block.querySelector('.codeLang')?.textContent || '')
+  button.textContent = collapsed ? `展开全部 (${button.dataset.toggleCode} 行)` : collapseLabel
+}
+
 // 每条流只复用解析器确认的完整块，切换会话或正文被替换时从头解析。
-export function createMarkdownStream({ previewImages = true } = {}) {
+export function createMarkdownStream({ previewImages = true, codeBlocks }: { previewImages?: boolean; codeBlocks?: Map<number,StreamCode> } = {}) {
   let owner = 0
   let prefix = ''
   let stable: string[] = []
@@ -480,7 +495,12 @@ export function createMarkdownStream({ previewImages = true } = {}) {
       stable = []
     }
     const boundary = { chars: 0, blocks: 0 }
-    const tail = markdownBlocks(text.slice(prefix.length), session, boundary)
+    // 保留已提交块的原文，重新解析的尾部可能被改写成普通段落。
+    if (codeBlocks) for (const index of codeBlocks.keys()) {
+      if (index >= stable.length) codeBlocks.delete(index)
+    }
+    const tail = markdownBlocks(text.slice(prefix.length), session, boundary, false, 0,
+      codeBlocks && ((index, code) => codeBlocks.set(stable.length + index, code)))
     const result = stable.concat(tail)
     if (boundary.chars) {
       prefix = text.slice(0, prefix.length + boundary.chars)
@@ -515,7 +535,8 @@ function worktreeDisclosure(raw: string, html: string): string {
 }
 
 // 只提交完整块，保留列表内部的空行以便后续说明和代码块继续归属当前项。
-function markdownBlocks(source: string, session: number, boundary?: {chars:number; blocks:number}, allowRun = false, depth = 0): string[] {
+function markdownBlocks(source: string, session: number, boundary?: {chars:number; blocks:number}, allowRun = false, depth = 0,
+  streamCode?: (index: number, code: StreamCode) => void): string[] {
   const renderInline = (raw: string) => inlineMarkdown(raw, session)
   // 普通段落按 Markdown 合并软换行，显式换行和独立图片保留行界。
   function renderLines(lines: string[]) {
@@ -571,13 +592,19 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
       const rawCode = body.join('\n')
       const runBtn = allowRun && closed ? commandButton(lang, rawCode, session) : ''
       const lineCount = body.length
-      const collapsible = lineCount > 18
+      const collapsible = lineCount > previewLines
+      const preview = collapsible ? body.slice(0, previewLines).join('\n') : rawCode
+      if (collapsible && streamCode) {
+        streamCode(out.length, { raw: rawCode, lang, lines: lineCount, preview })
+        out.push('')
+        continue
+      }
       const langTag = lang ? `<span class="codeLang">${escapeHtml(lang)}</span>` : '<span class="codeLang">code</span>'
       const toggleBtn = collapsible
         ? `<button type="button" class="codeToggleBtn" data-toggle-code="${lineCount}">展开全部 (${lineCount} 行)</button>`
         : ''
       out.push(
-        `<div class="codeBlock${collapsible ? ' isCollapsed' : ''}"><div class="codeBar">${langTag}<div class="codeBarActs">${toggleBtn}${runBtn}<button type="button" class="codeCopyBtn" data-copy-code="${escapeHtml(rawCode)}">复制代码</button></div></div><pre><code>${highlightCode(rawCode, lang)}</code></pre></div>`,
+        `<div class="codeBlock${collapsible ? ' isCollapsed' : ''}"><div class="codeBar">${langTag}<div class="codeBarActs">${toggleBtn}${runBtn}<button type="button" class="codeCopyBtn" data-copy-code="${escapeHtml(rawCode)}">复制代码</button></div></div><pre><code>${highlightCode(preview, lang)}</code></pre></div>`,
       )
       continue
     }

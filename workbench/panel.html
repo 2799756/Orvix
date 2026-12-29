@@ -529,7 +529,7 @@
                 <div v-if="!m.User" :class="showHead ? 'agentHead' : 'replyHead'">
                   <template v-if="showHead">
                     <span class="agentIcon lg" :data-agent="m.Label.split(' · ')[0]" v-html="agentIconSvg(m.Label.split(' · ')[0])"></span>
-                    <span class="agentName">{{ agentDisplayName((m.Label || active.Lead).replace(/ · 回答$/, '')) }}</span>
+                    <span class="agentName">{{ agentDisplayName((m.Label || active.Lead).replace(/ · 回答$/, ''), i) }}</span>
                   </template>
                   <small v-if="m.Fallback" class="accountFallback" :title="m.Fallback">本轮使用备用账号 · {{m.Fallback}}</small>
                   <small v-if="time" class="replyTime" :title="'工作耗时' + (m.At ? ' · ' + new Date(m.At).toLocaleString() : '') + (m.LocalMillis ? ' · 本地收尾 ' + replyDuration(m.LocalMillis) : '')">{{ time }}</small>
@@ -702,6 +702,7 @@
             <div v-if="diagnosisNotice.action" class="diagnosisActions">
               <button v-if="diagnosisNotice.action.kind==='relogin'" type="button" class="textBtn" @click="connectFromChat(diagnosisNotice.action.provider, diagnosisNotice.action.id)">{{ diagnosisNotice.action.label }}</button>
               <button v-else-if="diagnosisNotice.action.kind==='manage'" type="button" class="textBtn" @click="openHubAccount(diagnosisNotice.action.provider, diagnosisNotice.action.id)">{{ diagnosisNotice.action.label }}</button>
+              <button v-else-if="diagnosisNotice.action.kind==='switch'" type="button" class="textBtn" @click="selectComposerAccount(diagnosisNotice.action.provider, diagnosisNotice.action.id)">{{ diagnosisNotice.action.label }}</button>
               <button v-else-if="diagnosisNotice.action.kind==='localHistory'" type="button" class="textBtn" @click="localHistory(active)">切换到本地历史</button>
             </div>
           </div>

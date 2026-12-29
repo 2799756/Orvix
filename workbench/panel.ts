@@ -1,7 +1,7 @@
 import { isSteer, standaloneChat } from './types'
 import { defineComponent, h, type Component, type PropType } from 'vue'
 import { confirmOpen, showNoticeDialog } from './confirm'
-import { highlightCode } from './format'
+import { highlightCode, type StreamCode } from './format'
 import { createSettings } from './settings'
 import { remoteSettings } from './remoteSettings'
 import { remoteWorkspaces } from './remoteWorkspaces'
@@ -222,13 +222,39 @@ const ChatStream = defineComponent({
   },
 })
 
+// 预览不依赖持续追加的原文，更新行数和复制内容时保留按钮焦点及代码节点。
+const StreamCodeBlock = defineComponent({
+  props: { code: { type: Object as PropType<StreamCode>, required: true } },
+  setup(props) {
+    const expanded = ref(false)
+    const preview = computed(() => props.code.preview)
+    const lang = computed(() => props.code.lang)
+    const html = computed(() => highlightCode(expanded.value ? props.code.raw : preview.value, lang.value))
+    return () => h('div', { class: ['codeBlock', { isCollapsed: !expanded.value }] }, [
+      h('div', { class: 'codeBar' }, [
+        h('span', { class: 'codeLang' }, lang.value || 'code'),
+        h('div', { class: 'codeBarActs' }, [
+          h('button', {
+            class: 'codeToggleBtn', type: 'button', 'data-toggle-code': props.code.lines,
+            'aria-expanded': expanded.value,
+            onClick(event: MouseEvent) { event.stopPropagation(); expanded.value = !expanded.value }
+          }, expanded.value ? '收起代码' : `展开全部 (${props.code.lines} 行)`),
+          h('button', { class: 'codeCopyBtn', type: 'button', 'data-copy-code': props.code.raw }, '复制代码')
+        ])
+      ]),
+      h('pre', [h('code', { innerHTML: html.value })])
+    ])
+  }
+})
+
 // 流式块会随下一片文字重新分段。生产版 Vue 不会为重复创建的静态节点
 // 继承 DOM 引用，改用普通元素，只更新 HTML 发生变化的块。
 const StreamBody = defineComponent({
-  props: { blocks: { type: Array as PropType<string[]>, required: true } },
+  props: { blocks: { type: Array as PropType<(string | StreamCode)[]>, required: true } },
   setup(props) {
     return () => h('div', {class:'mdBody'}, props.blocks.map((html, index) =>
-      h('div', {class:'mdStreamBlock', key:index, innerHTML:html})
+      typeof html === 'string' ? h('div', {class:'mdStreamBlock', key:index, innerHTML:html})
+        : h('div', {class:'mdStreamBlock', key:index}, [h(StreamCodeBlock, {code:html, key:html.lang + ':' + html.preview})])
     ))
   }
 })

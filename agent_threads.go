@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // nativeOwner 将原生会话限定在同一目录、Agent、账号和实例目录内。
@@ -140,10 +141,95 @@ func handoffBudget(q agentRequest, p nativeProgress) int {
 	return int(max(0, min(int64(limit), free)))
 }
 
+// includeHandoffImages 只接续最近一轮用户输入及其引导，当前附件优先。
+func (store *chatStore) includeHandoffImages(s *chatSession, q *agentRequest, t parkedThread) {
+	if q.Compact || q.remote || s.ParentID != 0 || q.Helper != "" || (q.Lead != "Codex" && q.Lead != "Antigravity") {
+		return
+	}
+	start := 0
+	if t.Thread != "" {
+		start = t.Progress.Seen
+		if start < 0 || start >= len(s.Messages) {
+			return
+		}
+	}
+	type source struct{ id, url string }
+	var sources []source
+	for i := len(s.Messages) - 1; i >= start; i-- {
+		m := s.Messages[i]
+		if !m.User {
+			continue
+		}
+		if !m.handoffEligible() {
+			break
+		}
+		for j := len(m.ImageIDs) - 1; j >= 0; j-- {
+			src := source{id: m.ImageIDs[j]}
+			if j < len(m.images) {
+				src.url = m.images[j]
+			}
+			sources = append(sources, src)
+		}
+		if !m.Steer {
+			break
+		}
+	}
+	if len(sources) == 0 {
+		return
+	}
+	current := q.images()
+	images := slices.Clone(current)
+	remaining, queued := maxMessageImageBytes, 2*maxEncodedImages
+	for _, item := range store.queue {
+		for _, url := range item.images() {
+			queued -= len(url)
+		}
+	}
+	imageSize := func(url string) int {
+		_, data, _ := strings.Cut(url, ",")
+		return len(data)/4*3 - (len(data) - len(strings.TrimRight(data, "=")))
+	}
+	for _, url := range current {
+		remaining -= imageSize(url)
+		queued -= len(url)
+	}
+	for _, src := range slices.Backward(sources) {
+		if len(images)+q.fileCount() >= maxAttachments {
+			break
+		}
+		url := src.url
+		if url == "" && store.db != nil {
+			if err := store.db.QueryRow("SELECT url FROM chat_images WHERE session_id=? AND id=?", s.ID, src.id).Scan(&url); err != nil {
+				continue
+			}
+		}
+		if url == "" || len(url) > queued || imageSize(url) > remaining || slices.Contains(images, url) || checkAttachment(url) != nil {
+			continue
+		}
+		images = append(images, url)
+		remaining -= imageSize(url)
+		queued -= len(url)
+	}
+	if len(images) > len(current) {
+		candidate := *q
+		candidate.ImageURL, candidate.ImageURLs = "", images
+		if t.Thread != "" && handoffBudget(candidate, t.Progress) < 2048 {
+			return
+		}
+		q.ImageURL, q.ImageURLs = "", images
+	}
+}
+
 // prepareNativePrompt 只给原生线程补充未接收的对话；协作分派单独使用本地历史。
 func (store *chatStore) prepareNativePrompt(s *chatSession, q *agentRequest, sw switchInfo, t parkedThread) {
+	current := len(q.images())
+	store.includeHandoffImages(s, q, t)
+	var note string
+	if n := len(q.images()) - current; n > 0 {
+		note = fmt.Sprintf("[末尾 %d 张图片来自上一轮，仅供参考]\n", n)
+	}
 	if t.Thread == "" {
-		q.Prompt = store.buildLocalContextPrompt(s, *q, s.Dir, sw)
+		q.Prompt = note + store.buildLocalContextPrompt(s, *q, s.Dir, sw)
 		return
 	}
 	if q.history != nil {
@@ -164,7 +250,7 @@ func (store *chatStore) prepareNativePrompt(s *chatSession, q *agentRequest, sw 
 		}
 	}
 	if q.Helper == "" {
-		q.Thread, q.Prompt = t.Thread, prompt
+		q.Thread, q.Prompt = t.Thread, note+prompt
 	} else {
 		q.summaryThread, q.summaryPrompt = t.Thread, prompt
 		q.Prompt = store.buildLocalContextPrompt(s, *q, s.Dir, sw)

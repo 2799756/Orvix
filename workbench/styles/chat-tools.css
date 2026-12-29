@@ -102,7 +102,7 @@
 .tok-prop { color: var(--tok-prop); }
 .tok-add { color: var(--tok-add); }
 .tok-del { color: var(--tok-del); }
-.codeBlock.isCollapsed pre { max-height: 240px; overflow-y: hidden; position: relative; }
+.codeBlock.isCollapsed pre { overflow-y: hidden; position: relative; }
 .codeBlock.isCollapsed pre::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 56px; pointer-events: none;
   background: linear-gradient(to bottom, transparent, var(--code-bg));

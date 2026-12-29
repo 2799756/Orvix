@@ -210,6 +210,7 @@ var checkAgyLogin = currentAgyAccount
 var (
 	fetchCodexLimits = readCodexLimits
 	fetchAgyLimits   = readAgyLimits
+	fetchAgyModels   = agyModels
 )
 
 // isAgyAccountAction 判断当前是否有 Antigravity 登录或切号操作在进行。
@@ -1725,6 +1726,47 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						activateAgy(id)
 					})
 				}(agyLoginDone)
+			case "agyAccountDetails":
+				id := cmd.AgyAccount.ID
+				if id == packet.AgyCurrent || !packet.agySignedIn(id) || slices.Contains(packet.MissingCLI, "Antigravity") {
+					break
+				}
+				idx := slices.IndexFunc(packet.AgyAccounts, func(a agyAccount) bool { return a.ID == id })
+				old := packet.AgyAccounts[idx].Details
+				if old != nil && (old.Loading || !cmd.Force && time.Since(old.updated) < time.Minute) {
+					break
+				}
+				pending := &agyAccountDetails{Loading: true}
+				if old != nil {
+					pending.Models, pending.Image, pending.Limits = old.Models, old.Image, old.Limits
+				}
+				packet.AgyAccounts = slices.Clone(packet.AgyAccounts)
+				packet.AgyAccounts[idx].Details = pending
+				go func() {
+					ctx, cancel := context.WithTimeout(withAgyHome(loopCtx, agyProfileHome(dir, id)), 30*time.Second)
+					defer cancel()
+					result := *pending
+					actual, loginErr := result.query(ctx, dir, id)
+					result.Loading = false
+					if loginErr == nil && result.ModelError == "" && result.QuotaError == "" {
+						result.updated = time.Now()
+					}
+					dispatch(func() {
+						i := slices.IndexFunc(packet.AgyAccounts, func(a agyAccount) bool { return a.ID == id && a.Details == pending })
+						if i < 0 {
+							return
+						}
+						packet.AgyAccounts = slices.Clone(packet.AgyAccounts)
+						packet.AgyAccounts[i].Details = nil
+						if packet.AgyCurrent == id || !packet.agySignedIn(id) {
+							return
+						}
+						packet.finishAgyCheck(id, actual, loginErr)
+						if packet.agySignedIn(id) {
+							packet.AgyAccounts[i].Details = &result
+						}
+					})
+				}()
 			case "switchAgyAccount", "refreshAgyAccount":
 				if packet.CLIBusy != "" {
 					break

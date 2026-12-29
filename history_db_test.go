@@ -27,6 +27,34 @@ func TestImageOnlyHistory(t *testing.T) {
 	if len(s.Messages) != 1 || s.Messages[0].Body != "" || len(s.Messages[0].ImageIDs) != 1 {
 		t.Fatal("纯图片消息重载后应只保留图片")
 	}
+	handoff := agentRequest{Lead: "Antigravity", Prompt: "接着看"}
+	store.prepareNativePrompt(s, &handoff, switchInfo{}, parkedThread{})
+	if len(handoff.images()) != 1 || handoff.images()[0] != q.ImageURL {
+		t.Fatal("重载后未交接纯图片")
+	}
+	for _, next := range []agentRequest{
+		{Lead: "Codex", ImageURL: q.ImageURL}, {Lead: "Codex", remote: true},
+		{Lead: "Claude Code"}, {Lead: "Codex", Helper: "Antigravity"},
+	} {
+		before := len(next.images())
+		store.prepareNativePrompt(s, &next, switchInfo{}, parkedThread{})
+		if len(next.images()) != before {
+			t.Fatal("重复或越界交接历史图片")
+		}
+	}
+	next := agentRequest{Lead: "Codex"}
+	store.prepareNativePrompt(s, &next, switchInfo{}, parkedThread{Thread: "已读", Progress: nativeProgress{Seen: 1}})
+	if len(next.images()) != 0 {
+		t.Fatal("已接收的图片不应重发")
+	}
+	if _, err := store.db.Exec("DELETE FROM chat_images WHERE session_id=?", s.ID); err != nil {
+		t.Fatal(err)
+	}
+	next = agentRequest{Lead: "Codex", Prompt: "继续"}
+	store.prepareNativePrompt(s, &next, switchInfo{}, parkedThread{})
+	if len(next.images()) != 0 || !bytes.Contains([]byte(next.Prompt), []byte("继续")) {
+		t.Fatal("图片缺失应保留文字请求")
+	}
 }
 
 // TestSentImages 验证短标题、多图落盘、重载和当前会话的图片访问范围。

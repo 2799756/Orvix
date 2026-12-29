@@ -25,7 +25,7 @@ function panel(fetch, windowExtra, initialWorkspace) {
   let vm
   const runtime = { ...vue, createApp: ({setup}) => ({mount() { vm = vue.proxyRefs(setup()) }}) }
   const sandbox = {
-    window, fetch, AbortController, module: { exports: {} },
+    window, fetch, URL, AbortController, module: { exports: {} },
     render() {},
     renderPane(...args) {
       if (!paneRender) {
@@ -2736,23 +2736,36 @@ async function mockUpload(url,options){
   return {ok:true,text:async()=>'{}'}
 }
 
+test('单独发送附件保留空正文',async()=>{
+  const {vm,push,actions}=panel(mockUpload)
+  push([{...vm.active,Status:'已完成'}])
+  vm.draft.text='  '
+  await vm.attachFiles([new File(['正文'],'a.txt')])
+  await vm.send(vm.active)
+  assert.equal(actions.at(-1).Request.UploadedFiles[0].ID,'test-id')
+  assert.equal(actions.at(-1).Request.Prompt,'')
+})
+
 test('运行中附件引导失败后可排队并恢复编辑',async()=>{
   const {vm,push,actions,sandbox}=panel(mockUpload)
   Object.assign(sandbox,{TextDecoder,TextEncoder})
   const a={...vm.active,Status:'进行中',SendID:8,CanSteer:true}
   push([a])
-  vm.draft.text='检查'
+  vm.draft.text='/steer '
   await vm.attachFiles([new File(['正文'],'a.txt')])
   vm.draft.files.push('b.go')
   vm.keydown({key:'Enter',ctrlKey:true,preventDefault(){}})
   const cmd=actions.at(-1)
   assert.equal(cmd.Action,'steer')
+  assert.equal(cmd.Request.Prompt,'')
   assert.equal(cmd.Request.UploadedFiles[0].ID,'test-id')
   push([{...a,SteerID:cmd.FollowID,SteerError:'失败'}])
   assert.equal(vm.draft.files.length,2)
+  vm.draft.text='/queue '
   vm.keydown({key:'Enter',preventDefault(){}})
   const queued=actions.at(-1)
   assert.equal(queued.Action,'enqueueFollow')
+  assert.equal(queued.Request.Prompt,'')
   push([{...a,Follows:[{...queued.Request,ID:queued.FollowID}]}])
   assert.equal(vm.draft.files.length,0)
   await vm.removeFollow(a.ID,true)
@@ -3026,6 +3039,55 @@ test('模型选中后可继续选强度，菜单内显示当前速度与多档�
   assert.equal(vm.effectiveFast,true)
   vm.toggleFast()
   assert.equal(vm.globalSettings.agent.modelFast.m,false)
+})
+
+test('取消收藏置顶 Neon 后按收藏顺序改用 Astra，已有对话不变，旧配置重载也能修复',()=>{
+  const neon='Antigravity|gemini-4-neon', astra='Codex|gpt-6.3-astra', helium='Antigravity|gemini-helium'
+  const packet={State:{Projects:[{ID:'p'}]},Chats:[],Models:[{Model:'gpt-6.3-astra'}],
+    AgyCatalog:{Models:['gemini-4-neon','gemini-helium'],DefaultModel:'gemini-4-neon'},Stars:[helium,astra]}
+  for(const startup of [false,true]){
+    const {vm,window}=panel()
+    const pref=vm.globalSettings.agent
+    Object.assign(pref,{defaultLead:'Antigravity',defaultModels:{Antigravity:'gemini-4-neon'},modelOrder:{favorites:[neon,astra]}})
+    if(!startup){
+      window.receiveWorkspace({...packet,Stars:[neon,astra]})
+      vm.newSession('p')
+      vm.draft.text='保留草稿'
+    }
+    window.receiveWorkspace(packet)
+    if(!startup){
+      assert.equal(vm.activeLead,'Antigravity')
+      assert.equal(vm.draft.agy,'gemini-4-neon')
+    }
+    vm.newSession('p')
+    assert.equal(vm.activeLead,'Codex')
+    assert.equal(vm.draft.model,'gpt-6.3-astra')
+    assert.deepEqual([...pref.modelOrder.favorites],[astra,helium])
+    const restarted=panel()
+    Object.assign(restarted.vm.globalSettings.agent,JSON.parse(JSON.stringify(pref)))
+    restarted.window.receiveWorkspace(packet)
+    restarted.vm.newSession('p')
+    assert.equal(restarted.vm.activeLead,'Codex')
+    assert.equal(restarted.vm.draft.model,'gpt-6.3-astra')
+    window.receiveWorkspace({...packet,Stars:[neon,helium,astra]})
+    vm.newSession('p')
+    assert.equal(vm.activeLead,'Codex')
+  }
+})
+
+test('没有剩余收藏或默认来自账号页时保留原选择',()=>{
+  const {vm,window}=panel()
+  const pref=vm.globalSettings.agent
+  const packet={State:{Projects:[{ID:'p'}]},Chats:[],Models:[{Model:'a'},{Model:'b'}]}
+  Object.assign(pref,{defaultLead:'Codex',defaultModels:{Codex:'a'},modelOrder:{favorites:['Codex|a']}})
+  window.receiveWorkspace({...packet,Stars:[]})
+  assert.equal(pref.defaultModels.Codex,'a')
+  pref.defaultModels.Codex='b'
+  pref.modelOrder.Codex=['Codex|b','Codex|a']
+  window.receiveWorkspace({...packet,Stars:['Claude Code|sonnet']})
+  vm.newSession('p')
+  assert.equal(vm.activeLead,'Codex')
+  assert.equal(vm.draft.model,'b')
 })
 
 test('拖动收藏模型设为默认，复用空白草稿时按 Agent 恢复权限和模型档位',()=>{
@@ -6120,6 +6182,97 @@ test('Agent 管理常用按钮直接平铺无三点菜单，异常提供重试�
  assert.doesNotMatch(warn,/C:\/codex\.exe|程序位置|cliEnvCard|cliFooterToggle/)
 })
 
+test('草稿绑定失效后自动改用唯一可用账号并保留输入',async()=>{
+ const {vm,window,actions}=panel()
+ const packet={InstanceReady:true,Chats:[],State:{Projects:[{ID:'p',Name:'项目'}]}}
+ const old={Name:'Codex'},target={Name:'Codex4',Label:'CPA'}
+ window.receiveWorkspace({...packet,Configs:[old,target]})
+ vm.create('p')
+ const id=vm.active.ID
+ vm.draft.text='继续'
+ for(const Configs of [[{...old,Disabled:true},target],[target]]){
+   window.receiveWorkspace({...packet,Configs,Health:{Codex4:{Checking:true}}})
+   await vue.nextTick()
+   assert.equal(vm.instances.selected,'Codex')
+ }
+ window.receiveWorkspace({...packet,Configs:[target,{Name:'other'}]})
+ await vue.nextTick()
+ assert.equal(vm.instances.selected,'Codex')
+ window.receiveWorkspace({...packet,Configs:[{...old,Disabled:true},target],Health:{Codex4:{Login:'已配置'}}})
+ await vue.nextTick()
+ assert.equal(vm.instances.selected,'Codex4')
+ assert.equal(vm.accountIssue,undefined)
+ assert.equal(vm.active.ID,id)
+ assert.equal(vm.draft.text,'继续')
+ assert.ok(!actions.some(a=>a.Action==='send'))
+ vm.send(vm.active)
+ assert.equal(actions.at(-1).Request.Profile,'Codex4')
+})
+
+test('额度受限或原账号禁用时直接切换并用目标账号重发',async()=>{
+ const {vm,window,actions}=panel()
+ const Configs=[{Name:'Codex',Label:'CPA'},{Name:'Codex4',Label:'cpa2'}]
+ const saved={ID:17,Project:'p',Lead:'Codex',Profile:'Codex',Status:'失败',FailedAgent:'Codex',Diagnosis:'调用频率或额度受限。请检查额度重置时间或降低并发。',Messages:[{User:true,Body:'hello'}]}
+ const packet={InstanceReady:true,Configs,Health:{Codex4:{AuthMode:'apikey'}},Chats:[saved],Selected:17,State:{Projects:[{ID:'p',Name:'项目'}]}}
+ window.receiveWorkspace(packet)
+ vm.select(vm.saved.find(s=>s.ID===17))
+ assert.equal(vm.diagnosisNotice.action?.label,'切换到 cpa2')
+ window.receiveWorkspace({...packet,Configs:[{...Configs[0],Disabled:true},Configs[1]]})
+ assert.ok((await renderPanel(vm)).includes('切换到 cpa2'))
+ vm.draft.text='继续'
+ const target=vm.accountReplacement
+ vm.selectComposerAccount(target.provider,target.id)
+ window.receiveWorkspace(packet)
+ assert.equal(vm.accountIssue,undefined)
+ assert.equal(vm.diagnosisNotice,null)
+ assert.equal(vm.agentDisplayName('Codex',0),'CPA')
+ assert.equal(vm.canRefreshQuota,false)
+ vm.send(vm.active)
+ const sent=actions.at(-1)
+ assert.equal(sent.Action,'send')
+ assert.equal(sent.Request.Profile,'Codex4')
+ assert.equal(sent.AllowSwitch,true)
+ window.receiveWorkspace({...packet,ProcessedSend:sent.SendID})
+ assert.equal(vm.draft.text,'继续')
+ assert.equal(vm.instances.selected,'Codex4')
+})
+
+test('Agent 管理从已禁用绑定切换到可用账号并保留历史和草稿',async()=>{
+ const {vm,window}=panel()
+ const Configs=[{Name:'CPA',Disabled:true},{Name:'cpa2'}]
+ const saved={ID:17,Project:'p',Lead:'Codex',Profile:'CPA',Status:'已完成',Messages:[{User:true,Body:'hello'}]}
+ const packet={InstanceReady:true,Configs,Chats:[saved],Selected:17,State:{Projects:[{ID:'p',Name:'项目'}]}}
+ window.receiveWorkspace(packet)
+ vm.select(vm.saved.find(s=>s.ID===17))
+ assert.equal(vm.instances.selected,'CPA')
+ vm.openAgentHub()
+ vm.draft.text='保留'
+ const [old,target]=vm.railGroups[0].items
+ assert.equal(old.current,false)
+ assert.equal(old.hint,'已禁用')
+ assert.doesNotMatch(await renderPanel(vm),/切换到此账号/)
+ await vm.selectRailItem(target)
+ assert.equal(vm.pendingSwitch,undefined)
+ assert.match(await renderPanel(vm),/切换到此账号/)
+ vm.switchHubAccount()
+ assert.equal(vm.agentHubOpen,false)
+ assert.equal(vm.pendingSwitch.profile,'cpa2')
+ window.receiveWorkspace(packet)
+ assert.equal(vm.instances.selected,'cpa2')
+ assert.equal(vm.active.Profile,'CPA')
+ assert.equal(vm.draft.text,'保留')
+ vm.cancelPendingSwitch()
+ assert.equal(vm.instances.selected,'CPA')
+ window.receiveWorkspace({...packet,Chats:[{...saved,Status:'进行中'}]})
+ vm.openAgentHub()
+ await vm.selectRailItem(vm.railGroups[0].items[1])
+ assert.equal(vm.hubSwitchLabel,'用此账号新建草稿')
+ vm.switchHubAccount()
+ assert.notEqual(vm.active.ID,17)
+ assert.equal(vm.active.Profile,'cpa2')
+ assert.equal(vm.saved.find(s=>s.ID===17).Profile,'CPA')
+})
+
 test('提供商管理区分当前账号与默认值，空闲 CLI 会话外置切换走原位暂存且不改动历史快照',async()=>{
  const {vm,window}=panel()
  const Configs=[{Name:'Blue',Home:'D:/blue'},{Name:'Red',Disabled:true},{Name:'Review',Claude:true,Model:'sonnet'}]
@@ -7629,6 +7782,32 @@ test('Agent 管理通过统一添加入口与空组进入三选一添加页，Es
   assert.doesNotMatch(claudeEmpty, /填 API Key \/ 中转站/)
 })
 
+test('Codex HTTP 共享地址直接测通，公网取消保稿且确认只匹配当前地址', async () => {
+  for (const host of ['100.73.171.50:8317','192.168.0.3','relay.example']) {
+    const {vm,window,actions}=panel()
+    let prompts=0
+    window.confirm=()=>{prompts++;return false}
+    vm.openAgentHub()
+    await vm.openCodexProviderForm()
+    vm.applyCodexPreset('custom')
+    const base='http://'+host+'/v1'
+    vm.onCodexBaseInput(base)
+    vm.codexProviderKey='test-only'
+    await vm.probeCodexProviderForm()
+    if(host==='relay.example') {
+      assert.equal(prompts,1)
+      assert.ok(!actions.some(a=>a.CodexProvider))
+      assert.equal(vm.codexProviderKey,'test-only')
+      window.confirm=()=>true
+      await vm.submitCodexProviderForm()
+      assert.equal(actions.find(a=>a.Action==='addCodexProvider').CodexProvider.ConfirmedHTTP,base)
+    } else {
+      assert.equal(prompts,0)
+      assert.equal(actions.find(a=>a.Action==='probeCodexProvider').CodexProvider.BaseURL,base)
+    }
+  }
+})
+
 test('Codex API Key 账号与第三方 Responses 中转站保留接口与密钥配置卡、支持保存清密钥、失败保稿与外部目录只读保护', async () => {
   const {vm,window,actions} = panel()
   const managed = {Name:'CodexAPI',Label:'官方 API',Home:'D:/app/agent-homes/codex-1',Color:'#365bce',Model:'gpt-5.4',Effort:'medium',Limit:3,Timeout:3,Role:''}
@@ -7739,12 +7918,16 @@ test('Codex API Key 账号与第三方 Responses 中转站保留接口与密钥�
   assert.equal(vm.agentHubOpen, false)
   assert.equal(vm.editingProviderKey, '')
 
-  // 非托管手动挂载目录零空壳配置卡，仅在概览卡底部 1 行展示只读路径与「外部目录 · 只读」轻标。
+  // 外部目录保留关联入口，检查使用临时密钥，不读写外部凭据。
   vm.openAgentHub()
   await vm.selectRailItem(vm.railGroups[0].items[1])
   assert.equal(vm.editingProvider, null)
   const mountedHtml = await renderPanel(vm)
-  assert.match(mountedHtml, /detailHomeLine[\s\S]*配置目录[\s\S]*D:\/users\/me\/\.codex[\s\S]*外部目录 · 只读[\s\S]*复制/)
+  assert.match(mountedHtml, /配置目录[\s\S]*D:\/users\/me\/\.codex[\s\S]*关联配置文件夹[\s\S]*接口地址[\s\S]*仅用于本次检查/)
+  vm.probeKeyInput={value:'temporary-test-key'}
+  await vm.probeCodexAccountRow(vm.selectedAccount)
+  assert.equal(vm.probeKeyInput.value,'')
+  assert.deepEqual({...actions.findLast(a=>a.Action==='probeCodexProvider').CodexProvider},{Profile:'Mounted',BaseURL:'https://relay.local/v1',Key:'temporary-test-key'})
   assert.doesNotMatch(mountedHtml, /accountConfigCard|configProviderSection|externalHomeCard/)
 })
 
@@ -8750,13 +8933,24 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
   assert.match(vm.toast, /已添加并登录 Antigravity 账号/)
 
   // 4. 点击左侧非活跃账号：仅预览详情不切号也不改当前会话；不渲染活跃号模型目录与额度；支持行内改名并保留原 Model/Effort。
+  const beforeDetails = actions.length
   await vm.selectRailItem(agyGroup().items.find(i => i.id === accBId))
   assert.deepEqual({ ...vm.hubView }, { kind: 'agy', id: accBId })
   assert.equal(vm.current, origSessionId)
   assert.equal(actions.some(a => a.Action === 'switchAgyAccount'), false)
   const inactiveHtml = await renderPanel(vm)
   assert.match(inactiveHtml, /设为默认[\s\S]*agyInactiveCard[\s\S]*已登录[\s\S]*在模型选择器显示/)
-  assert.doesNotMatch(inactiveHtml, /modelCatalogCard|accountQuotaRow/)
+  assert.match(inactiveHtml, /modelCatalogCard/)
+  assert.equal(actions.slice(beforeDetails).filter(a => a.Action === 'agyAccountDetails' && a.AgyAccount.ID === accBId).length, 1)
+  assert.equal(vm.activeAccountTotalModels, 0)
+  const details = { Models: ['only-b'], Limits: [{Agent:'Antigravity',Name:'每日额度',Remaining:37,Reset:0}] }
+  window.receiveWorkspace({ ...basePacket, AgyCurrent:accNewId, AgyAccounts: [accA, {...accB, Details:details}, accNoSnap, accNew] })
+  assert.deepEqual(Array.from(vm.activeAccountModels, m => m.id), ['only-b'])
+  assert.match(await renderPanel(vm), /agyInactiveCard[\s\S]*37%/)
+  await vm.refreshActiveAccountModels()
+  assert.equal(actions.at(-1).Action, 'agyAccountDetails')
+  assert.equal(actions.at(-1).Force, true)
+  assert.equal(actions.at(-1).AgyAccount.ID, accBId)
   // 全局用量按钮仍展示最低余量，只检查非活跃账号详情卡内的百分比。
   assert.doesNotMatch(inactiveHtml.match(/agyInactiveCard[\s\S]*?<\/section>/)[0], /62%/)
   vm.agyInactiveName = '副号 B 新名'
@@ -11078,18 +11272,35 @@ test('导入 CPA 目录可直接填写密钥，保存不提交接口或修改外
   await vue.nextTick()
   assert.equal(vm.editingProvider.EnvBinding,'binding')
   const html=await renderPanel(vm)
-  assert.ok(html.includes('>自定义</span>'))
+  assert.ok(html.includes('>中转站 · relay.example</span>'))
   assert.ok(/配置目录[\s\S]*导入账号密钥[\s\S]*接口地址[\s\S]*http:\/\/relay.example\/v1[\s\S]*复制[\s\S]*[\s\S]*保存密钥/.test(html))
   assert.ok(!html.includes('传输未加密'))
   vm.editingProviderKey='private-test-key'
+  window.confirm=()=>false
+  await vm.saveProfileConfig()
+  assert.ok(!actions.some(a=>a.Action==='saveCodexProvider'))
+  window.confirm=()=>true
   await vm.saveProfileConfig()
   const sent=actions.find(a=>a.Action==='saveCodexProvider')
-  assert.deepEqual({...sent.CodexProvider},{Profile:'Codex',EnvBinding:'binding',Key:'private-test-key'})
+  assert.deepEqual({...sent.CodexProvider},{Profile:'Codex',EnvBinding:'binding',Key:'private-test-key',ConfirmedHTTP:health.BaseURL})
   assert.equal(vm.editingProviderKey,'')
   window.receiveWorkspace({...packet,CodexProviderSeq:sent.SendID,Health:{Codex:{...health,Login:'已配置',EnvKeySaved:true}}})
   await vue.nextTick()
   assert.match(await renderPanel(vm),/已加密保存/)
   assert.equal(vm.editingProfileDirty,false)
+  const imported=vm.selectedAccount
+  assert.equal(imported.authBadge.kind,'relay')
+  assert.ok((await renderPanel(vm)).includes('>检查连通</button>'))
+  window.confirm=()=>false
+  await vm.probeCodexAccountRow(imported)
+  assert.ok(!actions.some(a=>a.Action==='probeCodexProvider'))
+  window.confirm=()=>true
+  await vm.probeCodexAccountRow(imported)
+  const probe=actions.findLast(a=>a.Action==='probeCodexProvider')
+  assert.deepEqual({...probe.CodexProvider},{Profile:'Codex',EnvBinding:'binding',ConfirmedHTTP:health.BaseURL})
+  window.receiveWorkspace({...packet,CodexProviderSeq:probe.SendID,Health:{Codex:{Login:'已登录（API 密钥）',AuthMode:'apikey',Provider:'Relay',ServiceHost:'relay.example',BaseURL:health.BaseURL}}})
+  assert.equal(vm.selectedAccount.authBadge.text,imported.authBadge.text)
+  assert.equal(vm.selectedAccount.info,imported.info)
 })
 
 test('未完成附图在文字续聊时恢复，显式新图和已完成轮次优先',async()=>{

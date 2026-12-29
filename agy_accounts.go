@@ -16,12 +16,41 @@ import (
 
 // agyAccount 保存公开偏好，登录状态只从独立账号目录派生。
 type agyAccount struct {
+	Details                  *agyAccountDetails `json:",omitempty"`
 	ID, Label, Model, Effort string
 	PickerHidden             bool   `json:"PickerHidden,omitempty"`
 	Default                  bool   `json:"Default,omitempty"`
 	SignedIn                 bool   `json:"SignedIn,omitempty"`
 	Checking                 bool   `json:"Checking,omitempty"`
 	CheckError               string `json:"CheckError,omitempty"`
+}
+
+// 预览只保留在内存中，刷新时替换快照，避免修改已发送的数据。
+type agyAccountDetails struct {
+	Models                 []string
+	Image                  bool
+	Limits                 []allowance
+	Loading                bool
+	ModelError, QuotaError string
+	updated                time.Time
+}
+
+func (d *agyAccountDetails) query(ctx context.Context, dir, id string) (string, error) {
+	actual, err := checkAgyLogin(ctx, dir)
+	if err != nil || actual != id {
+		return actual, err
+	}
+	if cat, e := fetchAgyModels(ctx); e == nil && cat != nil {
+		d.Models, d.Image = cat.Models, cat.Image
+	} else {
+		d.ModelError = "暂时无法获取模型，请刷新重试"
+	}
+	if limits, e := fetchAgyLimits(ctx, dir); e == nil {
+		d.Limits = limits
+	} else {
+		d.QuotaError = "暂时无法获取额度，请刷新重试"
+	}
+	return actual, nil
 }
 
 // isAgyGoogleID 校验账号标识是否为 64 位小写十六进制 Google OAuth 指纹（排除 gemini/custom/空）。
@@ -166,6 +195,7 @@ func loadAgyAccounts(file string) ([]agyAccount, error) {
 	seen := map[string]bool{}
 	for _, r := range records {
 		p := r
+		p.Details = nil
 		p.SignedIn, p.Checking, p.CheckError = false, false, ""
 		if home := agyProfileHome(filepath.Dir(file), p.ID); home != "" {
 			if path, e := profileToken(home, false); e == nil {
@@ -187,6 +217,7 @@ func loadAgyAccounts(file string) ([]agyAccount, error) {
 func writeAgyAccounts(file string, items []agyAccount) error {
 	records := slices.Clone(items)
 	for i := range records {
+		records[i].Details = nil
 		records[i].SignedIn, records[i].Checking, records[i].CheckError = false, false, ""
 	}
 	data, err := json.MarshalIndent(records, "", "  ")
@@ -259,6 +290,7 @@ func (p *workspacePacket) selectAgyDefault(file, id string) error {
 	for i := range items {
 		items[i].Default = items[i].ID == id
 		if items[i].Default {
+			items[i].Details = nil
 			items[i].SignedIn, items[i].CheckError = true, ""
 			found = true
 		}
@@ -304,6 +336,7 @@ func (p *workspacePacket) finishAgyCheck(target, actual string, err error) bool 
 		a.Checking, a.CheckError = false, ""
 		switch {
 		case errors.Is(err, errAgyLogin) || err == nil && actual != target:
+			a.Details = nil
 			a.SignedIn = false
 		case err != nil:
 			a.CheckError = "暂时无法确认登录状态，请检查网络后刷新"
@@ -343,6 +376,7 @@ func (p *workspacePacket) changeAgyAccount(file string, a agyAccount, remove boo
 		a.Label = strings.TrimSpace(a.Label)
 		a.Model = strings.TrimSpace(a.Model)
 		a.Effort = strings.TrimSpace(a.Effort)
+		a.Details = nil
 		a.SignedIn = false
 		a.Default = false
 		a.Checking, a.CheckError = false, ""

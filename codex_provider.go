@@ -30,17 +30,18 @@ const (
 
 // codexProviderInput 承载单次 Codex API 密钥或中转站配置与测通请求，密钥仅在原生进程内存使用，绝不进入快照或日志。
 type codexProviderInput struct {
-	EnvBinding   string
-	Independent  bool
-	ResourceHome string
-	Profile      string
-	Label        string
-	Color        string
-	BaseURL      string
-	ProviderName string
-	Key          string
-	Model        string
-	Effort       string
+	EnvBinding    string
+	Independent   bool
+	ResourceHome  string
+	Profile       string
+	Label         string
+	Color         string
+	BaseURL       string
+	ConfirmedHTTP string
+	ProviderName  string
+	Key           string
+	Model         string
+	Effort        string
 }
 
 // codexConfigSummary 表示从 Codex 配置提取的脱敏公开摘要，不含任何密钥或查询参数。
@@ -103,7 +104,7 @@ func validateCodexKey(key string) error {
 	return nil
 }
 
-// isLoopbackHost 判断主机名是否为本机回环地址，仅回环地址允许 HTTP 明文连接。
+// isLoopbackHost 判断主机名是否为本机回环地址。
 func isLoopbackHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
@@ -112,7 +113,28 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// normalizeCodexBaseURL 规范化并校验接口根地址，拒绝非本机 HTTP、URL 凭据、查询参数和片段。
+// checkCodexHTTP 只接受当前根地址的确认。共享地址段也用于 Tailscale，不代表链路一定加密。
+func checkCodexHTTP(base, confirmed string) error {
+	if !strings.HasPrefix(base, "http://") {
+		return nil
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return fmt.Errorf("接口地址无效")
+	}
+	host := u.Hostname()
+	ip := net.ParseIP(host)
+	v4 := ip.To4()
+	if isLoopbackHost(host) || ip.IsPrivate() || (v4 != nil && v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127) {
+		return nil
+	}
+	if approved, _, err := normalizeCodexBaseURL(confirmed); err != nil || approved != base {
+		return fmt.Errorf("HTTP 会明文传输 API 密钥和对话内容，请确认风险或改用 HTTPS")
+	}
+	return nil
+}
+
+// normalizeCodexBaseURL 规范化根地址，拒绝 URL 凭据、查询参数和片段。
 func normalizeCodexBaseURL(raw string) (baseURL string, official bool, err error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
 	if trimmed == "" {
@@ -121,8 +143,8 @@ func normalizeCodexBaseURL(raw string) (baseURL string, official bool, err error
 	u, e := url.Parse(trimmed)
 	if e != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
 		strings.ContainsAny(trimmed, "#\\ \r\n\t\x00") || len(trimmed) > 1024 ||
-		(u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackHost(u.Hostname()))) {
-		return "", false, fmt.Errorf("请使用 HTTPS 接口根地址，不含凭据、查询或片段。本机可用 HTTP")
+		(u.Scheme != "https" && u.Scheme != "http") {
+		return "", false, fmt.Errorf("请使用 HTTP 或 HTTPS 接口根地址，不含凭据、查询或片段")
 	}
 	scheme := strings.ToLower(u.Scheme)
 	host := strings.ToLower(u.Host)
@@ -510,26 +532,35 @@ func codexEnvKeyPath(home string) string {
 	return filepath.Join(dir, "Orvix", "codex-key-"+(agentProfile{Home: filepath.Clean(home)}).binding()+".dpapi")
 }
 
-// 仅在对应 Codex 子进程的环境副本内替换变量，不改 Windows 环境或外部目录。
-func applyCodexEnvKey(home string, target codexEnvTarget, env []string) ([]string, bool, error) {
+// 仅解密与当前账号、提供方和地址匹配的密钥。
+func savedCodexEnvKey(home string, target codexEnvTarget) (string, error) {
 	path := codexEnvKeyPath(home)
 	if target.Binding == "" || path == "" {
-		return env, false, nil
+		return "", nil
 	}
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return env, false, nil
+		return "", nil
 	}
 	if err != nil {
-		return env, false, fmt.Errorf("无法读取账号密钥，请重新填写")
+		return "", fmt.Errorf("无法读取账号密钥，请重新填写")
 	}
 	plain, err := projectCipher(data, false)
 	if err != nil {
-		return env, false, fmt.Errorf("无法解密账号密钥，请重新填写")
+		return "", fmt.Errorf("无法解密账号密钥，请重新填写")
 	}
 	binding, key, ok := strings.Cut(string(plain), "\x00")
 	if !ok || binding != target.Binding || validateCodexKey(key) != nil {
-		return env, false, fmt.Errorf("账号接口或配置已变更，请重新填写密钥")
+		return "", fmt.Errorf("账号接口或配置已变更，请重新填写密钥")
+	}
+	return key, nil
+}
+
+// 仅在对应 Codex 子进程的环境副本内替换变量，不改 Windows 环境或外部目录。
+func applyCodexEnvKey(home string, target codexEnvTarget, env []string) ([]string, bool, error) {
+	key, err := savedCodexEnvKey(home, target)
+	if err != nil || key == "" {
+		return env, false, err
 	}
 	out := make([]string, 0, len(env)+1)
 	for _, entry := range env {
@@ -720,6 +751,9 @@ func (s *chatStore) nextCodexProfileName() string {
 // validateCodexProviderFields 统一校验 Codex API/中转站表单的公开字段。
 func validateCodexProviderFields(input codexProviderInput) (baseURL string, official bool, label, providerName, model, effort, color string, err error) {
 	baseURL, official, err = normalizeCodexBaseURL(input.BaseURL)
+	if err == nil {
+		err = checkCodexHTTP(baseURL, input.ConfirmedHTTP)
+	}
 	if err != nil {
 		return "", false, "", "", "", "", "", err
 	}
@@ -859,6 +893,9 @@ func (s *chatStore) saveCodexProvider(input codexProviderInput) (agentProfile, e
 		if target.Binding != input.EnvBinding || isManagedCodexHome(filepath.Dir(s.file), existing.Home) {
 			return agentProfile{}, fmt.Errorf("账号配置已变化，请重新检测后再保存")
 		}
+		if err := checkCodexHTTP(target.Base, input.ConfirmedHTTP); err != nil {
+			return agentProfile{}, err
+		}
 		key := strings.TrimSpace(input.Key)
 		if err := validateCodexKey(key); err != nil {
 			return agentProfile{}, err
@@ -970,13 +1007,16 @@ func (s *chatStore) saveCodexProvider(input codexProviderInput) (agentProfile, e
 	return updated, nil
 }
 
-// prepareCodexProviderProbe 校验测通参数，仅在接口未变时允许从对应托管目录读取已有密钥用于本次探测。
+// prepareCodexProviderProbe 仅在接口未变时读取托管凭据或导入账号绑定的加密密钥。
 func (s *chatStore) prepareCodexProviderProbe(input codexProviderInput) (baseURL, apiKey string, err error) {
 	name := strings.TrimSpace(input.Profile)
 	apiKey = strings.TrimSpace(input.Key)
 	if name == "" {
 		baseURL, _, err = normalizeCodexBaseURL(input.BaseURL)
 		if err != nil {
+			return "", "", err
+		}
+		if err := checkCodexHTTP(baseURL, input.ConfirmedHTTP); err != nil {
 			return "", "", err
 		}
 		if err := validateCodexKey(apiKey); err != nil {
@@ -990,6 +1030,24 @@ func (s *chatStore) prepareCodexProviderProbe(input codexProviderInput) (baseURL
 	}
 	p := s.profiles[idx]
 	managed := isManagedCodexHome(filepath.Dir(s.file), p.Home)
+	if input.EnvBinding != "" {
+		target := readCodexEnvTarget(p.Home)
+		if managed || target.Binding != input.EnvBinding || input.BaseURL != "" || input.Key != "" {
+			return "", "", fmt.Errorf("账号接口或配置已变更，请刷新后重试")
+		}
+		baseURL, _, err = normalizeCodexBaseURL(target.Base)
+		if err != nil {
+			return "", "", err
+		}
+		if err := checkCodexHTTP(baseURL, input.ConfirmedHTTP); err != nil {
+			return "", "", err
+		}
+		apiKey, err = savedCodexEnvKey(p.Home, target)
+		if err == nil && apiKey == "" {
+			err = fmt.Errorf("请先保存此账号的 API 密钥")
+		}
+		return baseURL, apiKey, err
+	}
 	savedCfg := readCodexConfigPublic(p.Home)
 	savedBase := savedCfg.BaseURL
 	if savedBase == "" {
@@ -1007,6 +1065,9 @@ func (s *chatStore) prepareCodexProviderProbe(input codexProviderInput) (baseURL
 		if err != nil {
 			return "", "", err
 		}
+	}
+	if err := checkCodexHTTP(baseURL, input.ConfirmedHTTP); err != nil {
+		return "", "", err
 	}
 	if apiKey == "" {
 		if !managed {

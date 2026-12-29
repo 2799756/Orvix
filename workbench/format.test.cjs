@@ -160,6 +160,24 @@ test('highlightCode 与 renderMarkdown 支持安全语法高亮与长代码块�
   assert.match(rendered, /codeBlock isCollapsed/)
   assert.match(rendered, /data-toggle-code="22"/)
   assert.match(rendered, /展开全部 \(22 行\)/)
+  assert.ok(rendered.includes('data-copy-code="'+longLines+'"'))
+  assert.doesNotMatch(rendered.split('<pre>')[1], /x18|x21/)
+})
+
+test('长代码预览按块保留，改写尾部和切换会话清除旧原文', () => {
+  const codeBlocks = new Map()
+  const stream = loadFormat().createMarkdownStream({codeBlocks})
+  const raw = Array(19).fill('{"k":1}').join('\n')
+  const first = '前言\n\n~~~json\n'+raw+'\n~~~\n\n'
+  const second = '~~~text\n'+raw+'!'
+  stream(first+second,1)
+  assert.equal(codeBlocks.get(1).raw,raw)
+  assert.equal(codeBlocks.get(2).raw,raw+'!')
+  assert.equal(codeBlocks.get(2).preview.split('\n').length,18)
+  stream(first+'正文',1)
+  assert.deepEqual([...codeBlocks.keys()],[1])
+  stream('短消息',2)
+  assert.equal(codeBlocks.size,0)
 })
 
 test('renderAnsiLogs 支持错误聚合、重复折叠、等级筛选与文件路径定位链接', () => {

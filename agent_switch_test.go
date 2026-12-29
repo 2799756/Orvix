@@ -505,6 +505,8 @@ func TestUnfinishedPromptHandoff(t *testing.T) {
 					{Label: "你 · 引导", User: true, Context: true, Steer: true, Body: "所有入口"},
 				}}
 			store := &chatStore{items: []*chatSession{s}, jobs: agentSessions{}}
+			const pic = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7sAAAAASUVORK5CYII="
+			s.Messages[1].setImages([]string{pic})
 			end.ID, end.Done = 1, true
 			store.update(end)
 			if err := store.handle(chatCommand{Action: "send", ID: 1, SendID: 1, AllowSwitch: true,
@@ -512,8 +514,11 @@ func TestUnfinishedPromptHandoff(t *testing.T) {
 				t.Fatal(err)
 			}
 			q := store.queue[0]
-			delta := agentRequest{Prompt: "你来", history: newHandoffHistory(s.Messages[:3])}
+			delta := agentRequest{Lead: "Codex", Prompt: "你来", history: newHandoffHistory(s.Messages[:3])}
 			store.prepareNativePrompt(&chatSession{Messages: s.Messages[:3]}, &delta, switchInfo{}, parkedThread{Thread: "恢复", Progress: nativeProgress{Seen: 1}})
+			if len(q.images()) != 1 || q.images()[0] != pic || len(delta.images()) != 1 || delta.images()[0] != pic || len(s.Messages[len(s.Messages)-1].ImageIDs) != 0 {
+				t.Fatal("完整和增量交接应携带原图，且不重复写入当前消息")
+			}
 			for _, got := range []string{q.Prompt, strings.Join(q.history.Messages, "\n"), delta.Prompt} {
 				if strings.Count(got, "复制绝对路径") != 1 || !strings.Contains(got, "所有入口") || !strings.Contains(got, "未完成") || strings.Contains(got, "错误详情") || strings.Contains(got, "已隔离内容") {
 					t.Fatalf("交接内容异常 %q", got)

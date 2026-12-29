@@ -6,6 +6,7 @@ const runBrowser = require('node:util').promisify(require('node:child_process').
 const {pathToFileURL} = require('node:url')
 
 const scenarios = {
+  fold: '长代码折叠复用预览，展开后追加内容不丢焦点，历史消息可完整展开',
   new: '聊天浏览器：分片列表逐步更新后仍能停止、保留草稿并新建会话',
   table: '聊天浏览器：完成前逐帧核对表格、链接和末句',
   draft: '聊天浏览器：启动恢复上次会话，跨项目往返和刷新后草稿互不覆盖',
@@ -138,6 +139,41 @@ async function checkStream(scenario) {
     await wait()
   }
   async function check(){
+    if (${scenario==='fold'}) {
+      await push()
+      const rows=Array.from({length:1000},(_,i)=>JSON.stringify({i,text:'<test>'}))
+      const first='~~~json\\n'+rows.slice(0,18).join('\\n')
+      receiveDelta(21,first)
+      await wait()
+      const height=q('.codeBlock').offsetHeight
+      receiveDelta(21,'\\n'+rows.slice(18).join('\\n'))
+      await wait()
+      const preview=q('.codeBlock code')
+      if(!q('.isCollapsed')||preview.textContent!==rows.slice(0,18).join('\\n'))throw Error('折叠时渲染了完整代码')
+      if(q('.codeBlock').offsetHeight<height-2)throw Error('折叠高度突降')
+      receiveDelta(21,'\\n{}')
+      await wait()
+      const raw=rows.join('\\n')+'\\n{}'
+      if(!preview.isConnected||q('.codeCopyBtn').dataset.copyCode!==raw||q('.codeToggleBtn').dataset.toggleCode!=='1001')throw Error('预览重建或复制内容、行数过期')
+      const button=reachable(q('.codeToggleBtn'),'展开代码')
+      button.focus()
+      button.click()
+      receiveDelta(21,'!\\n~~~')
+      await wait()
+      if(document.activeElement!==button||q('.isCollapsed')||q('.codeBlock code').textContent!==raw+'!')throw Error('展开状态或内容丢失')
+      button.click()
+      await wait()
+      if(!q('.isCollapsed')||q('.codeBlock code').textContent.includes('{}!'))throw Error('未释放长代码')
+      session.Status='已完成'
+      session.Messages.push({Label:'Codex · 回答',Body:'~~~json\\n'+raw+'!\\n~~~',Millis:5000})
+      await push()
+      reachable(q('.codeToggleBtn'),'历史代码').click()
+      if(q('.codeBlock code').textContent!==raw+'!'||q('.codeBlock test'))throw Error('历史代码展开异常')
+      q('.codeToggleBtn').click()
+      if(q('.codeBlock code').textContent!==preview.textContent)throw Error('历史预览异常')
+      document.title='OK'
+      return
+    }
     if (${scenario==='recall'}) {
       session.Status='已完成'
       session.Model='demo'

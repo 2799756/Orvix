@@ -356,7 +356,7 @@ func (q agentRequest) validate(dir string) error {
 	if q.AgyModel != "" && !validSlug(q.AgyModel) {
 		return fmt.Errorf("Antigravity 模型无效")
 	}
-	if (strings.TrimSpace(q.Prompt) == "" && len(q.images()) == 0) || len(q.Prompt)-q.attachmentBytes > 128*1024 {
+	if (strings.TrimSpace(q.Prompt) == "" && len(q.images()) == 0 && q.fileCount() == 0) || len(q.Prompt)-q.attachmentBytes > 128*1024 {
 		return fmt.Errorf("消息为空或上下文过长")
 	}
 	return nil
