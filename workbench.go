@@ -394,6 +394,8 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		packet.Notice = fmt.Sprintf("已跳过 %d 条异常会话，原文件已保留，其余会话可正常使用", store.skippedSessions)
 	}
 	writable := err == nil
+	restoreSelection := writable && store.db != nil
+	rememberedID := 0
 	homes := func() instanceHomes {
 		var homes instanceHomes
 		for _, p := range store.profiles {
@@ -1189,6 +1191,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	defer alarm.Stop()
 	for {
 		saveAfterSchedule := false
+		selectionChanged := false
 		runAutomation := func(a *automation) error {
 			if err := a.enqueue(time.Now(), store, &packet, writable); err != nil {
 				return err
@@ -1245,6 +1248,15 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				store.fixed[p.ID] = p.FixedContext
 			}
 			store.reconcile(state.dirs)
+			if restoreSelection {
+				restoreSelection = false
+				id, e := store.startupSelection(state.dirs)
+				if e != nil {
+					packet.Notice = "读取上次会话失败：" + e.Error()
+				} else {
+					packet.Selected, rememberedID = id, id
+				}
+			}
 			if state.Activate && win == nil {
 				win, err = open()
 				if err != nil {
@@ -1913,6 +1925,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				}
 				reviewer.close(&packet)
 				packet.Selected = cmd.ID
+				selectionChanged = true
 			case "applyTree":
 				if cmd.treeReply == nil {
 					break
@@ -2015,12 +2028,14 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					}
 					// 分屏发送保留主会话选中状态，继续向两个窗口推送消息。
 					if cmd.Action == "send" && !cmd.KeepSelection {
+						selectionChanged = true
 						if item := store.find(cmd.ID); item != nil && item.ParentID > 0 {
 							packet.Selected = item.ParentID
 						} else {
 							packet.Selected = cmd.ID
 						}
 					} else if cmd.Action == "fork" {
+						selectionChanged = true
 						packet.Selected = cmd.ForkID
 					}
 					saveAfterSchedule = true
@@ -2046,6 +2061,13 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			return store.jobs.start(q, dir, dispatch, publish)
 		}) || saveAfterSchedule {
 			save()
+		}
+		if selectionChanged && writable && store.db != nil && packet.Selected != rememberedID && store.canResume(packet.Selected, packet.State.dirs) {
+			if e := store.rememberSelection(packet.Selected); e != nil {
+				packet.Notice = "保存选中会话失败：" + e.Error()
+			} else {
+				rememberedID = packet.Selected
+			}
 		}
 		if writable && !reviewer.writing && len(store.treeQueue) > 0 {
 			reviewed := 0

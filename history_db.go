@@ -98,6 +98,33 @@ func loadChats(file string) (*chatStore, error) {
 	return store, nil
 }
 
+// 工作台端口随启动变化，选中项随本地历史保存。删除会话时一并清除。
+func (store *chatStore) startupSelection(dirs map[string]string) (int, error) {
+	if _, err := store.db.Exec(`CREATE TABLE IF NOT EXISTS workspace_selection(
+		id INTEGER PRIMARY KEY CHECK(id=1), session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE)`); err != nil {
+		return 0, err
+	}
+	var id int
+	err := store.db.QueryRow("SELECT session_id FROM workspace_selection WHERE id=1").Scan(&id)
+	if err != nil && err != sql.ErrNoRows {
+		return 0, err
+	}
+	if !store.canResume(id, dirs) {
+		return 0, nil
+	}
+	return id, nil
+}
+
+func (store *chatStore) canResume(id int, dirs map[string]string) bool {
+	s := store.find(id)
+	return s != nil && s.ParentID == 0 && s.Status != "已归档" && s.belongsTo(dirs)
+}
+
+func (store *chatStore) rememberSelection(id int) error {
+	_, err := store.db.Exec("INSERT OR REPLACE INTO workspace_selection VALUES(1,?)", id)
+	return err
+}
+
 // loadIndex 先释放查询游标，再按需读取中断会话，避免占用唯一连接。
 func (store *chatStore) loadIndex() error {
 	if err := store.db.QueryRow("SELECT parallelism FROM preferences WHERE id=1").Scan(&store.limit); err != nil {

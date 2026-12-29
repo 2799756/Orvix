@@ -125,6 +125,7 @@ func TestSettingsStorage(t *testing.T) {
 	s.General.DefaultOpener = "code"
 	s.Workbench.WindowX = -1920
 	s.Workbench.ProjectSort = "recent"
+	s.Workbench.HiddenProjectIDs = []string{"project-1"}
 	s.Agent.DefaultModels["Codex"] = "model"
 	s.Agent.DefaultFast = "fast"
 	s.Agent.ModelOrder = map[string][]string{"favorites": {"Antigravity|gemini", "Codex|model"}}

@@ -1395,59 +1395,28 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   }
 
   // 侧栏项目行右键菜单。
+  // 只筛选侧栏，服务总览和会话仍使用完整项目集合。
+  const hiddenProjectIDs = computed(() => new Set(globalSettings.value.workbench.hiddenProjectIDs))
+  const sidebarProjects = computed(() => projects.value.filter(p => !hiddenProjectIDs.value.has(p.ID)))
+
+  function setProjectVisible(id: string, visible: boolean) {
+    const hidden = new Set(hiddenProjectIDs.value)
+    if (visible) hidden.delete(id)
+    else hidden.add(id)
+    globalSettings.value.workbench.hiddenProjectIDs = [...hidden]
+    return settings.persistSettings()
+  }
+
   function openProjectContextMenu(e: MouseEvent, p: Project) {
     if (!p.ID) return
     const { x, y } = menuPoint(e)
-    const t = taskFor(p.ID)
-    // 文件和 Git 面板依赖当前项目，先切换到右键选中的项目。
-    function withProject(open: () => void) {
-      if (project.value?.ID !== p.ID) filter.value = '全部'
-      servicesOpen.value = false
-      focusProject(p.ID)
-      if (project.value?.ID === p.ID) open()
-    }
+    const dir = projectMeta.value?.[p.ID]?.Dir || ''
     const runningAgents = saved.value.some(s => s.Project === p.ID && busy(s))
     const items: ContextMenuItem[] = [
-      { label: '新建会话', shortcut: '＋', run: () => actions.newSession(p.ID) },
-    ]
-    if (t) {
-      const taskLocked = isTaskPending(t.ID, p.ID)
-      items.push({
-        label: t.Info.pid ? `停止 ${t.Name}` : `启动 ${t.Name}`,
-        danger: !!t.Info.pid,
-        disabled: taskLocked,
-        run: () => inspectProject(p.ID, t.ID, t.Info.pid ? 'stop' : 'start'),
-      })
-      if (t.Info.pid) {
-        items.push({
-          label: `重启 ${t.Name}`,
-          disabled: taskLocked,
-          run: () => inspectProject(p.ID, t.ID, 'restart'),
-        })
-      }
-      for (const port of t.Info.ports || []) {
-        items.push({ label: `在浏览器打开 :${port}`, run: () => void openLocalPort(port) })
-      }
-      const tasks = taskMap.value[p.ID] || []
-      if (tasks.length > 1) {
-        items.push({ label: '切换服务…', run: () => showContextMenu(x, y, tasks.map(task => ({
-          label: task.Name, checked: task.ID === t.ID, run: () => inspectProject(p.ID, task.ID),
-        })), p.Name) })
-      }
-    }
-    items.push(
-      { label: '查看运行日志', shortcut: 'Ctrl+L', run: () => inspectProject(p.ID, t?.ID) },
-      { label: '打开项目终端', run: () => inspectProject(p.ID, '', 'console') },
-      { divider: true },
-      { label: '项目文件', run: () => withProject(() => toggleFileDrawer(true)) },
-      { label: 'Git', run: () => withProject(actions.openGit) },
       { label: '打开项目目录', run: () => desktop('folder', p.ID) },
+      { label: '复制绝对路径', disabled: !dir, run: () => dir && copyPlainText(dir, '路径已复制') },
       { label: '用默认编辑器打开', run: () => desktop('editor', p.ID) },
-    )
-    if (hasFork.value) {
-      items.push({ label: '在 Fork 中打开', shortcut: '↗', run: () => desktop('fork', p.ID) })
-    }
-    items.push({ label: '打开外部终端', shortcut: '↗', run: () => desktop('terminal', p.ID) })
+    ]
     if (runningAgents) {
       items.push(
         { divider: true },
@@ -1456,7 +1425,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     }
     items.push(
       { divider: true },
-      { label: syncingScripts.value ? '正在同步脚本…' : '同步项目脚本', disabled: syncingScripts.value || isGlobalPending.value, run: () => void syncAllScripts() },
+      { label: '从侧边栏隐藏', run: () => void setProjectVisible(p.ID, false) },
       { label: '项目设置…', run: () => void openProjectSettings(p.ID) },
     )
     showContextMenu(x, y, items, p.Name)
@@ -1477,6 +1446,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     items.push(
       { divider: true },
       { label: syncingScripts.value ? '正在同步脚本…' : '同步项目脚本', disabled: syncingScripts.value || isGlobalPending.value, run: () => void syncAllScripts() },
+      { label: '在侧边栏显示', checked: !hiddenProjectIDs.value.has(p.ID), run: () => void setProjectVisible(p.ID, hiddenProjectIDs.value.has(p.ID)) },
       { label: '项目设置…', run: () => void (t ? openProjectSettings(p.ID, 'tasks', t.ID) : openProjectSettings(p.ID)) },
     )
     showContextMenu(x, y, items, p.Name)
@@ -3216,7 +3186,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     loadFileDir, refreshFileTree, toggleFileDrawer, toggleFileDir, openFilePreview, openEditorFile, onLogClick,
     filePreviewOpen, filePreviewLoading, filePreviewError, filePreviewData, filePreviewTargetLine,
     filePreviewBox, filePreviewLines, previewBlocks, previewLineHeight: lineHeight, previewProject, openPreviewInEditor, attachPreviewFileToDraft, quotePreviewLine,
-    refreshDesktop, projectSort, groupProjects, projectGitStatuses, pollInterval, serviceBadges,
+    refreshDesktop, projectSort, sidebarProjects, groupProjects, projectGitStatuses, pollInterval, serviceBadges,
     logLevel, logFoldDup, openDraftInSettings,
     logFixLinks, linkedSession, jumpToFix,
   }

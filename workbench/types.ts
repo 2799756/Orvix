@@ -685,7 +685,7 @@ export type PRInfo = { GHAvailable: boolean; Number: number; Title: string; URL:
 export type GlobalSettings = {
   general: { autostart: boolean; trayResident: boolean; closeBehavior: string; startView: string; defaultOpener: string }
   appearance: { theme: string; fontSize: string; fontSans: string; fontMono: string; density: string }
-  workbench: { projectSort?: ProjectSort; sidebarOpen: boolean; sidebarWidth: number; dockOpen: boolean; dockHeight: number; fileDrawerOpen: boolean; windowW: number; windowH: number; windowX: number; windowY: number; rememberLayout: boolean }
+  workbench: { projectSort?: ProjectSort; hiddenProjectIDs?: string[]; sidebarOpen: boolean; sidebarWidth: number; dockOpen: boolean; dockHeight: number; fileDrawerOpen: boolean; windowW: number; windowH: number; windowX: number; windowY: number; rememberLayout: boolean }
   agent: { modelOrder?:Record<string,string[]>; modelEfforts?:Record<string,string>; modelFast?:Record<string,boolean>; permissions?:Record<string,string>
     cliPaths?:Record<string,string>; defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultFast?: string; sendKey?: string; defaultWrite: boolean; defaultFull: boolean; steerByDefault: boolean; promptSuggestions?: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
   context: { warn70: number; warn85: number; warn95: number; autoCompactHint: boolean; detectRuleFiles: boolean }

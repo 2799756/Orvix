@@ -478,7 +478,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   const filteredProjects = computed(() => {
     const q = query.value.trim().toLowerCase()
-    const list = projects.value.filter(
+    const list = services.sidebarProjects.value.filter(
       p => (filter.value === '全部' && (!q || p.Name.toLowerCase().includes(q))) || visible(p.ID).length > 0,
     )
     return detached.value.length ? [...list, { ID: '', Name: '未关联项目' }] : list
@@ -2956,16 +2956,17 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       query.value = ''
       first = false
       filter.value = '全部'
-      const last = Chats.find(s => !s.ParentID && s.ID === Selected && s.Status !== '已归档')
-      // 启动时按侧栏顺序选择首个项目，显式打开请求优先，无项目时仍可恢复独立对话。
-      const id = ids.has(State.Select) ? State.Select : (services.groupProjects(State.Projects)[0]?.projects[0]?.ID ?? last?.Project)
-      if (!id) {
-        reconcile()
-        return
-      }
-      const target = last?.Project === id ? last : visible(id)[0]
+      const last = Chats.find(s => s.ID === Selected && !s.ParentID && !s.Detached && ids.has(s.Project) && s.Status !== '已归档')
+      // 显式打开项目优先，冷启动恢复上次会话，失效时沿用侧栏排序。
+      const id = ids.has(State.Select) ? State.Select : last?.Project ?? services.groupProjects(services.sidebarProjects.value)[0]?.projects[0]?.ID
+      const target = last && last.Project === id ? last : id && visible(id)[0]
       if (target) select(target, false)
-      else create(id)
+      else if (id && id !== standaloneChat) {
+        idleProjectID.value = id
+        current.value = 0
+        servicesOpen.value = false
+        closePopovers()
+      } else reconcile()
       if(startServices) servicesOpen.value=true
     } else if (
       active.value &&

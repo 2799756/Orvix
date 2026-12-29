@@ -188,7 +188,7 @@
       </div>
 
 
-        <div v-if="!filteredProjects.length && !visible(standaloneChat).length && !remoteHosts.length" class="sideEmpty">
+        <div v-if="!filteredProjects.length && !visible(standaloneChat).length && !remoteHosts.length && (!projects.length || sidebarProjects.length || query || filter !== '全部')" class="sideEmpty">
           <p v-if="filter === '已归档'">{{ query ? '没有匹配的归档会话' : '暂无归档会话' }}</p>
           <p v-else-if="!projects.length">暂无本地项目</p>
           <p v-else>无匹配的项目或会话</p>

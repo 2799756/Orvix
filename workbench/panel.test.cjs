@@ -46,7 +46,11 @@ function panel(fetch, windowExtra, initialWorkspace) {
     Models:[], Notice:'', ModelError:'', Selected:0
   })
   if (initialWorkspace) initialWorkspace(vm, window)
-  else push([])
+  else {
+    push([])
+    // 常规交互用例从用户新建会话之后开始。
+    vm.newSession('p')
+  }
   return {vm, actions, push, window, sandbox}
 }
 
@@ -1884,18 +1888,20 @@ test('对话空白处右键在搜索前提供当前项目操作', () => {
   }
 })
 
-test('项目、会话和消息右键菜单分别绑定对应操作',()=>{
-  const {vm,window}=panel()
+test('项目、会话和消息右键菜单分别绑定对应操作',async()=>{
+  const {vm,window,sandbox}=panel()
   window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p',Name:'甲'},{ID:'q',Name:'乙'}]}})
   vm.create('p')
   const e={clientX:12,clientY:20}
   const item=label=>vm.ctxMenu.items.find(i=>i.label===label)
+  window.receiveDesktop({Projects:{p:{Dir:'D:\甲'},q:{Dir:'D:\项目 乙'}}})
+  let copied
+  sandbox.navigator={clipboard:{writeText:async text=>{copied=text}}}
   vm.openProjectContextMenu(e,{ID:'q',Name:'乙'})
-  assert.ok(item('Git') && item('查看运行日志') && item('项目设置…'))
-  assert.ok(!item('草稿箱'))
-  vm.runContextItem(item('项目文件'))
-  assert.equal(vm.project.ID,'q')
-  assert.equal(vm.fileDrawerOpen,true)
+  assert.deepEqual(Array.from(vm.ctxMenu.items.filter(i=>!i.divider),i=>i.label),['打开项目目录','复制绝对路径','用默认编辑器打开','从侧边栏隐藏','项目设置…'])
+  await item('复制绝对路径').run()
+  assert.equal(copied,'D:\项目 乙')
+  assert.equal(vm.project.ID,'p')
   vm.openSessionContextMenu(e,vm.active)
   assert.ok(item('关闭草稿') && !item('项目文件'))
   const msg={Body:'内容',User:true}
@@ -1937,7 +1943,7 @@ test('自定义右键菜单按项目、任务、全局场景生成动作，支�
   assert.equal(vm.ctxMenu.open, true)
   assert.ok(vm.ctxMenu.x <= 800 - 228)
   assert.ok(vm.ctxMenu.y <= 600 - 40)
-  assert.ok(vm.ctxMenu.items.some(i => !i.divider && i.label === '停止 启动前端'))
+  assert.deepEqual(Array.from(vm.ctxMenu.items.filter(i => !i.divider), i => i.label), ['打开项目目录', '复制绝对路径', '用默认编辑器打开', '从侧边栏隐藏', '项目设置…'])
   // 任务右键仅保留低频上下文操作（不重复行内启停、重启与左键查看日志），多任务时包含分栏对比。
   vm.openTaskContextMenu({ clientX: 120, clientY: 120 }, 'p', Tasks.p[0])
   const taskLabels = vm.ctxMenu.items.filter(i => !i.divider).map(i => i.label)
@@ -3339,6 +3345,38 @@ test('点击项目行可反复收起和展开，收起时不切换会话',()=>{
   assert.equal(vm.collapsed.p,true)
 })
 
+test('侧边栏隐藏项目只过滤列表，服务总览可恢复且保留草稿',async()=>{
+  const {vm,window}=panel()
+  const p={ID:'p',Name:'甲'}, q={ID:'q',Name:'乙'}
+  const update=()=>window.receiveWorkspace({Chats:[],State:{Projects:[p,q]}})
+  update()
+  vm.create('p')
+  vm.draft.text='继续编辑'
+  const e={clientX:10,clientY:12}
+  const item=label=>vm.ctxMenu.items.find(i=>i.label===label)
+  vm.openProjectContextMenu(e,p)
+  await item('从侧边栏隐藏').run()
+  update()
+  assert.deepEqual(Array.from(vm.filteredProjects,x=>x.ID),['q'])
+  assert.equal(vm.draft.text,'继续编辑')
+  vm.servicesOpen=true
+  assert.match(await renderPanel(vm),/data-overview-project="p"/)
+  vm.openServiceCardContextMenu(e,p)
+  assert.equal(item('在侧边栏显示').checked,false)
+  await item('在侧边栏显示').run()
+  assert.deepEqual(Array.from(vm.filteredProjects,x=>x.ID),['p','q'])
+  vm.openServiceCardContextMenu(e,p)
+  assert.equal(item('在侧边栏显示').checked,true)
+  await item('在侧边栏显示').run()
+  assert.deepEqual(Array.from(vm.globalSettings.workbench.hiddenProjectIDs),['p'])
+  const {vm:restored}=panel(undefined,undefined,(next,win)=>{
+    next.globalSettings=JSON.parse(JSON.stringify(vm.globalSettings))
+    win.receiveWorkspace({Chats:[],State:{Projects:[p,q]}})
+  })
+  assert.equal(restored.project.ID,'q')
+  assert.deepEqual(Array.from(restored.filteredProjects,x=>x.ID),['q'])
+})
+
 test('项目排序跨端口恢复，快速切换后重启读取最后一次选择',async()=>{
   let disk
   // 每次启动使用独立浏览器存储，只共享设置接口保存的数据。
@@ -3369,20 +3407,24 @@ test('项目排序跨端口恢复，快速切换后重启读取最后一次选�
   assert.equal((await boot('recent')).projectSort.value,'manual')
 })
 
-test('启动按侧栏首项选中项目，保留明确指定的项目和后续用户选择',()=>{
+test('启动恢复有效会话，明确指定项目优先，空项目不创建草稿',()=>{
   const old = {...panel().vm.active, ID:42, Project:'old'}
   const first = {ID:'first', Name:'Beta'}
   const previous = {ID:'old', Name:'Alpha'}
-  for (const [mode, Select, expected] of [['manual','','first'],['name','','old'],['manual','old','old']]) {
+  for (const [mode, Select, Selected, expected] of [['manual','',42,'old'],['manual','first',42,'first'],['manual','',99,'first'],['name','',0,'old']]) {
     const Projects = [first, previous]
     const {vm,window} = panel(undefined, undefined, (vm,win) => {
       vm.globalSettings.workbench.projectSort = mode
-      win.receiveWorkspace({State:{Projects,Select}, Chats:mode==='manual'?[old]:[], Selected:mode==='manual'?42:0})
+      win.receiveWorkspace({State:{Projects,Select}, Chats:[old], Selected})
     })
-    assert.equal(vm.active.Project, expected)
-    if (!Select) assert.equal(vm.groupedProjects[0].projects[0].ID, expected)
+    assert.equal(vm.project.ID, expected)
+    assert.equal(vm.current,expected==='old'?42:0)
     window.receiveWorkspace({State:{Projects:[previous,first]}, Chats:[old], Selected:42})
-    assert.equal(vm.active.Project, expected)
+    assert.equal(vm.project.ID, expected)
+    assert.equal(vm.visible('first').length,0)
+    vm.newSession('first')
+    assert.equal(vm.active.Project,'first')
+    assert.equal(vm.visible('first').length,1)
   }
 })
 
@@ -3556,7 +3598,7 @@ test('服务总览极简顶栏、脚本默认折叠、渐进日志按钮、更�
   vm.openServiceCardContextMenu({clientX:80,clientY:120}, vm.projects[0], vm.taskMap.p[0])
   const cardMenuB = Array.from(vm.ctxMenu.items.filter(i=>!i.divider), i=>i.label)
   assert.deepEqual(cardMenuA, cardMenuB)
-  assert.deepEqual(cardMenuA, ['打开项目目录', '用默认编辑器打开', '打开外部终端', '同步项目脚本', '项目设置…'])
+  assert.deepEqual(cardMenuA, ['打开项目目录', '用默认编辑器打开', '打开外部终端', '同步项目脚本', '在侧边栏显示', '项目设置…'])
   vm.closePopovers()
 
   // 3. 运行态顶栏显示运行数与资源，运行行单行展示端口与轻量指标，无重复日志按钮。
@@ -5048,6 +5090,7 @@ test('顶栏合并输出按钮记忆上次模式并保留错误红点',async()=>
     State:{Projects:[{ID:'p',Name:'项目'}],Select:''},
     Models:[],Notice:'',ModelError:'',Selected:0,
   })
+  vm.newSession('p')
   window.receiveDesktop({Tasks:{p:[{ID:'t1',Name:'服务',HasError:true,Info:{}}]}})
   assert.equal(vm.dockMode,'terminal')
   assert.equal(vm.dock,false)
@@ -9199,7 +9242,7 @@ test('侧栏项目行移除重复启动和三个点按钮，保留顶栏与服�
 
   vm.openProjectContextMenu({ clientX: 60, clientY: 80 }, { ID: 'p', Name: 'RuoYi-Vue3' })
   const menuLabels = vm.ctxMenu.items.filter(i => !i.divider).map(i => i.label)
-  assert.ok(menuLabels.includes('启动 启动前端') && menuLabels.includes('项目设置…'))
+  assert.deepEqual(Array.from(menuLabels), ['打开项目目录', '复制绝对路径', '用默认编辑器打开', '从侧边栏隐藏', '项目设置…'])
 
   vm.servicesOpen = true
   const overviewHtml = await renderPanel(vm)

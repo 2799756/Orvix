@@ -194,6 +194,40 @@ func TestSQLiteMigration(t *testing.T) {
 	}
 }
 
+// TestWorkspaceStartupSelection 校验重启恢复与失效会话过滤。
+func TestWorkspaceStartupSelection(t *testing.T) {
+	dir := t.TempDir()
+	dirs := map[string]string{"p": dir}
+	s := &chatSession{ID: 42, Project: "p", Dir: dir, Status: "已完成"}
+	s.append(chatMessage{Body: "历史", User: true})
+	store := &chatStore{file: filepath.Join(dir, "agent-sessions.json"), items: []*chatSession{s}, limit: 3}
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := store.startupSelection(dirs); err != nil || id != 0 {
+		t.Fatal(id, err)
+	}
+	if err := store.rememberSelection(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	store.db.Close()
+	loaded, err := loadChats(store.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loaded.db.Close()
+	if id, err := loaded.startupSelection(dirs); err != nil || id != 42 {
+		t.Fatal(id, err)
+	}
+	if loaded.canResume(43, dirs) || loaded.canResume(42, map[string]string{"p": t.TempDir()}) {
+		t.Fatal("不应恢复草稿或目录已变更的会话")
+	}
+	loaded.find(42).Status = "已归档"
+	if id, err := loaded.startupSelection(dirs); err != nil || id != 0 {
+		t.Fatal(id, err)
+	}
+}
+
 // TestDeleteIdleSession 校验直接删除只能作用于确认时的空闲轮次。
 func TestDeleteIdleSession(t *testing.T) {
 	s := &chatSession{ID: 7, SendID: 4, Status: "等待中"}

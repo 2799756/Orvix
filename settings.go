@@ -52,17 +52,18 @@ type globalSettings struct {
 		Density  string `json:"density"`
 	} `json:"appearance"`
 	Workbench struct {
-		ProjectSort    string `json:"projectSort,omitempty"`
-		SidebarOpen    bool   `json:"sidebarOpen"`
-		SidebarWidth   int    `json:"sidebarWidth"`
-		DockOpen       bool   `json:"dockOpen"`
-		DockHeight     int    `json:"dockHeight"`
-		FileDrawerOpen bool   `json:"fileDrawerOpen"`
-		WindowW        int    `json:"windowW"`
-		WindowH        int    `json:"windowH"`
-		WindowX        int    `json:"windowX"`
-		WindowY        int    `json:"windowY"`
-		RememberLayout bool   `json:"rememberLayout"`
+		ProjectSort      string   `json:"projectSort,omitempty"`
+		HiddenProjectIDs []string `json:"hiddenProjectIDs,omitempty"`
+		SidebarOpen      bool     `json:"sidebarOpen"`
+		SidebarWidth     int      `json:"sidebarWidth"`
+		DockOpen         bool     `json:"dockOpen"`
+		DockHeight       int      `json:"dockHeight"`
+		FileDrawerOpen   bool     `json:"fileDrawerOpen"`
+		WindowW          int      `json:"windowW"`
+		WindowH          int      `json:"windowH"`
+		WindowX          int      `json:"windowX"`
+		WindowY          int      `json:"windowY"`
+		RememberLayout   bool     `json:"rememberLayout"`
 	} `json:"workbench"`
 	Agent struct {
 		CLIPaths          map[string]string   `json:"cliPaths,omitempty"`
