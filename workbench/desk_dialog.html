@@ -1,4 +1,4 @@
-<dialog v-if="desk.mode || mark.src" class="deskDialog" :class="{deskArt:mark.src}" tabindex="-1" @vue:mounted="$event.el.showModal(); if (!$event.el.querySelector('[autofocus]')) $event.el.focus()" @mousedown.stop @click.stop @contextmenu.stop @keydown.stop="mark.keydown" @cancel.prevent="!mark.saving && (mark.close(),desk.mode='')" @keydown.ctrl.z="mark.src && !mark.saving && $event.target.tagName!=='INPUT' && ($event.preventDefault(),mark.undo())">
+<dialog v-if="desk.mode || mark.src" class="deskDialog" :closedby="desk.mode==='stash' && !mark.src ? 'any' : null" :class="{deskArt:mark.src}" tabindex="-1" @vue:mounted="$event.el.showModal(); if (!$event.el.querySelector('[autofocus]')) $event.el.focus()" @mousedown.stop @click.stop @contextmenu.stop @keydown.stop="mark.keydown" @cancel.prevent="!mark.saving && (mark.close(),desk.mode='')" @keydown.ctrl.z="mark.src && !mark.saving && $event.target.tagName!=='INPUT' && ($event.preventDefault(),mark.undo())">
   <header>
     <strong>{{mark.src?(mark.page?'网页多点批注':'图片预览'):desk.mode==='stash'?'暂存草稿':'引用其他对话'}}</strong>
     <template v-if="mark.src">

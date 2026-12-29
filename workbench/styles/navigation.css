@@ -45,6 +45,7 @@
 
 @container settingsDialog (max-width: 590px) {
   .settingsSection { display: none; }
+  .globalSettingsLayout .settingsTabBtn { flex: 0 0 24%; justify-content: center; min-height: 30px; padding: 4px; }
 }
 @container settingsDialog (max-width: 760px) {
   .settingsSearch { max-width: none; }

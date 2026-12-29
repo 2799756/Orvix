@@ -294,6 +294,12 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    return s.Project===standaloneChat||state.projects.value.some(p=>p.ID===s.Project)?s.Project:''
  })
  const entries=computed<Stash[]>(()=>stashProject.value?stashStore.lists.get(stashProject.value)||[]:[])
+ watch(()=>entries.value.length,count=>{
+   if(!count&&mode.value==='stash'){
+     mode.value=''
+     if(!markup.src)nextTick(()=>editor.value?.focus())
+   }
+ })
  const saving=ref(false),error=ref('')
  function setStashRows(project:string,rows:Stash[]){
    stashStore.versions.set(project,(stashStore.versions.get(project)||0)+1)

@@ -176,13 +176,21 @@ button.sideSectionHead:hover { color: var(--ink); background: var(--surface-hove
   padding: 5px 6px 5px 10px; border-radius: var(--radius-row); text-align: left;
   min-height: calc(var(--row-h) + 1px);
 }
-.sessionDone { display: inline-flex; flex: none; color: var(--muted); }
-.sessionDone svg { width: 12.5px; height: 12.5px; }
-.sessionRow:has(.sessionPin) .sessionDone[data-unread="false"] { display: none; }
-.sessionRow .sessionDone[data-unread="true"] { display: inline-flex; color: var(--action-fill); }
-.sessionDone[data-unread="true"] circle { fill: currentColor; }
-.sessionDone[data-unread="true"] path { stroke: var(--action-fg); stroke-width: 2; }
-.sessionDone[data-unread="true"] ~ .sessionTitle { color: var(--ink); font-weight: var(--fw-semibold); }
+.sessionIdentity { position: relative; flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
+.sessionDone { display: inline-flex; color: var(--muted); }
+.sessionIdentity:has(.sessionModel) .sessionDone[data-unread="false"] {
+  position: absolute; width: 0; height: 0; overflow: hidden;
+}
+.sessionDone[data-unread="true"] { width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
+.sessionDone[data-unread="true"] svg { display: none; }
+.sessionIdentity:has(.sessionModel) :is(.sessionDot, .sessionDone[data-unread="true"]) {
+  position: absolute; z-index: 1; right: -2px; bottom: -2px;
+  box-shadow: 0 0 0 1.5px var(--side);
+}
+.sessionItem.active .sessionIdentity:has(.sessionModel) :is(.sessionDot, .sessionDone[data-unread="true"]) {
+  box-shadow: 0 0 0 1.5px var(--side-active-bg);
+}
+.sessionIdentity:has(.sessionDone[data-unread="true"]) + .sessionTitle { color: var(--ink); font-weight: var(--fw-semibold); }
 .sessionDot { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); flex: none; }
 .sessionDot[data-status="进行中"] { background: var(--green); box-shadow: 0 0 0 2.5px var(--green-soft); }
 .sessionDot[data-status="等待中"], .sessionDot[data-status="待确认"] { background: var(--amber); }

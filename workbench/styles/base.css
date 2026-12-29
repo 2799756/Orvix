@@ -2,17 +2,19 @@
   color-scheme: light dark;
 
   /* 主区与侧栏采用 macOS Sequoia 纯净中性色（零彩色背景干扰），卡片/按钮/浮层叠加 Liquid Glass 镜面层次。 */
-  --bg: light-dark(#ffffff, #202125);
+  --bg: light-dark(#fafbfc, #202125);
+  --bg-chat: light-dark(#fcfcfc, #1b1e22);
   --bg-subtle: light-dark(#f5f5f7, #242427);
+  --side-limit: clamp(180px, 31vw, 280px);
   --side: light-dark(#f6f7f9, #191a1e);
   --surface: light-dark(#ffffff, #27272b);
   --surface-2: light-dark(#ececf0, #313137);
   --surface-hover: light-dark(rgb(0 0 0 / 4.5%), rgb(255 255 255 / 6.5%));
   --selected: light-dark(rgb(0 122 255 / 13%), rgb(10 132 255 / 32%));
   --input-bg: light-dark(#ffffff, #1e1e22);
-  --bubble-bg: light-dark(#eff4fc, #29364a);
+  --bubble-bg: light-dark(#f0f1f3, #2c2f34);
   --composer-bg: light-dark(#ffffff, #2a2a2f);
-  --composer-sheen: linear-gradient(light-dark(rgb(255 255 255 / 78%), rgb(255 255 255 / 7%)), transparent 18px);
+  --composer-sheen: linear-gradient(light-dark(rgb(255 255 255 / 38%), rgb(255 255 255 / 3%)), transparent 12px);
   --send-disabled-bg: light-dark(#e5e5ea, #3a3a40);
   --send-disabled-fg: light-dark(#8e8e93, #8e8e93);
   --popover-bg: light-dark(#fcfcfd, #2b2b30);
@@ -46,11 +48,11 @@
   --ctrl-grad-hover: linear-gradient(light-dark(#ffffff, #3d3d45), light-dark(#f2f2f5, #34343c));
   --kbd-bg: linear-gradient(light-dark(#ffffff, #37373e), light-dark(#f3f3f6, #2d2d33));
 
-  --ink: light-dark(#1d1d1f, #f8f8fc);
-  --ink-body: light-dark(#222226, rgb(255 255 255 / 92%));
+  --ink: light-dark(#1d1d1f, #e8e9ee);
+  --ink-body: light-dark(#222226, #dcdee5);
   --ink-2: light-dark(#44444a, rgb(244 244 249 / 78%));
   --muted: light-dark(#606671, #afb4bf);
-  --muted-soft: light-dark(#717680, #9a9faa);
+  --muted-soft: light-dark(#646a75, #a2a8b4);
   --brand: var(--blue);
   --brand-soft: var(--blue-soft);
 
@@ -70,12 +72,12 @@
   --notice-bg: light-dark(#eff6ff, var(--blue-soft));
   --notice-fg: light-dark(#0066cc, var(--blue));
   --notice-border: color-mix(in srgb, var(--notice-fg) 22%, transparent);
-  --green: light-dark(#1a7f37, #32d74b);
+  --green: light-dark(#1a7f37, #63c988);
   --green-soft: light-dark(rgb(40 199 89 / 12%), rgb(50 215 75 / 16%));
-  --amber: light-dark(#ad5300, #ff9f0a);
+  --amber: light-dark(#ad5300, #e9ac57);
   --amber-soft: light-dark(rgb(255 149 0 / 12%), rgb(255 159 10 / 16%));
   --star: light-dark(#d48806, #e5b34c);
-  --red: light-dark(#cf222e, #ff6961);
+  --red: light-dark(#cf222e, #f18a84);
   --red-soft: light-dark(rgb(255 59 48 / 10%), rgb(255 105 97 / 15%));
   --purple: light-dark(#8250df, #bf8bff);
   --purple-soft: light-dark(rgb(130 80 223 / 11%), rgb(191 139 255 / 16%));
@@ -126,7 +128,7 @@
   --shadow-tool: 0 1px 4px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 24%)), inset 0 0 0 1px var(--line), inset 0 1px 0 var(--rim-light);
   --shadow-segment: 0 1px 3px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 34%)), 0 0 0 0.5px light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 8%)), inset 0 1px 0 var(--rim-light);
   --shadow-card: 0 2px 8px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 24%)), 0 8px 22px light-dark(rgb(0 0 0 / 4.5%), rgb(0 0 0 / 20%)), inset 0 1px 0 var(--rim-light);
-  --shadow-composer: 0 4px 18px light-dark(rgb(20 40 75 / 6%), rgb(0 0 0 / 22%)), 0 1px 3px light-dark(rgb(20 40 75 / 5%), rgb(0 0 0 / 18%));
+  --shadow-composer: 0 2px 10px light-dark(rgb(20 40 75 / 6%), rgb(0 0 0 / 16%));
   --shadow-pop: 0 14px 38px light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 52%)), 0 2px 6px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 28%)), inset 0 1px 0 var(--glass-rim);
   --shadow-modal: 0 24px 64px light-dark(rgb(0 0 0 / 18%), rgb(0 0 0 / 62%)), 0 4px 14px light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 32%)), inset 0 1px 0 var(--glass-rim);
   --shadow-inset: inset 0 1px 2px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 24%));
@@ -157,12 +159,12 @@
   --fs-label: 13.5px;
   --fs-control: 13px;
   --fs-sm: 12.5px;
-  --fs-xs: 11.5px;
-  --fs-2xs: 10.5px;
+  --fs-xs: 12px;
+  --fs-2xs: 11px;
   --fs-msg: 15px;
   --fs-code: 13px;
   --lh-heading: 1.36;
-  --lh-msg: 1.625;
+  --lh-msg: 1.7;
   --lh-code: 1.375;
   --row-h: 31px;
   --pad-main: 22px;
@@ -213,7 +215,7 @@
 :root[data-theme=light] { color-scheme: light; }
 :root[data-font-size=sm] {
   --fs-title: 15px; --fs-base: 13px; --fs-label: 12.5px; --fs-control: 12px;
-  --fs-sm: 11.5px; --fs-xs: 10.5px; --fs-2xs: 10px; --fs-msg: 13.5px; --fs-code: 12px;
+  --fs-sm: 11.5px; --fs-xs: 11px; --fs-2xs: 10px; --fs-msg: 13.5px; --fs-code: 12px;
 }
 :root[data-font-size=lg] {
   --fs-title: 17.5px; --fs-base: 15px; --fs-label: 14.5px; --fs-control: 14px;
@@ -562,7 +564,7 @@ select option { background: var(--surface); color: var(--ink); }
 .projectTree .popAnchor:has(> .menuPopover) { anchor-name: --side-menu; }
 .projectTree .menuPopover {
   position: fixed; position-anchor: --side-menu; right: auto;
-  left: min(36vw, var(--side-w, 256px)); top: 15vh;
+  left: min(var(--side-limit), var(--side-w, 256px)); top: 15vh;
   left: anchor(right); top: clamp(48px, anchor(top), calc(100vh - 342px));
   width: 214px; max-height: min(330px, 80vh); overflow: auto; overscroll-behavior: contain;
 }

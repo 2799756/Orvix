@@ -10,7 +10,7 @@
 .chatCanvas > .isAgent { padding: .125rem .25rem; }
 .chatCanvas > .isAgent > :is(.mdBody, .replyTools, .typingRow) { padding-inline-start: 0; }
 .chatCanvas > .isAgent > :is(.replyHead, .workProcess, .taskProgress, .testResult) { margin-inline-start: 0; }
-.chatMain:has(.chatCanvas) { background: light-dark(#fcfcfc, var(--bg)); }
+.chatMain:has(.chatCanvas) { background: var(--bg-chat); }
 .treeResult { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: var(--fs-sm); }
 .treeResult > span { overflow-wrap: anywhere; }
 .metaRow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -95,11 +95,11 @@
 .sentImages { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .sentImages + .userBubble { margin-top: 4px; }
 .userBubble {
-  padding: 11px 16px;
+  padding: 8px 13px;
   background: var(--bubble-bg);
-  border-radius: 16px 16px 6px 16px;
+  border-radius: var(--radius-md);
 }
-.userText { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-msg); line-height: 1.66; letter-spacing: .002em; color: var(--ink); }
+.userText { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-base); line-height: 1.66; letter-spacing: .002em; color: var(--ink); }
 .promptToggle { display: block; margin-top: 6px; padding: 2px 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--blue); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
 .promptToggle:hover { text-decoration: underline; }
 .steerBadge {
@@ -129,7 +129,7 @@ button.replyToggle:active:not(:disabled) { transform: none; }
   content: ""; width: 11.5px; height: 11.5px; border: 1.35px solid currentColor; border-radius: 50%; box-sizing: border-box;
   background: linear-gradient(currentColor, currentColor) center 25%/1px 3.8px no-repeat, linear-gradient(currentColor, currentColor) 66% 55%/2.8px 1px no-repeat;
 }
-.replyTime.live { color: var(--blue); }
+.replyTime.live { color: var(--muted-soft); }
 
 /* 执行状态行光纤彗星流光推进线 */
 .replyHead:has(.workTrack)::after { display: none; }
@@ -201,7 +201,7 @@ button.replyToggle:active:not(:disabled) { transform: none; }
 .mdBody, .fontPreviewSample {
   font-family: var(--custom-sans, "Orvix Inter", "Segoe UI"), "Microsoft YaHei UI", system-ui, sans-serif;
   font-size: var(--fs-base); font-weight: 400; line-height: var(--lh-msg); letter-spacing: normal;
-  color: light-dark(#2f2f31, color-mix(in srgb, var(--ink) 90%, transparent));
+  color: light-dark(#2f2f31, color-mix(in srgb, var(--ink) 88%, transparent));
 }
 .mdBody { padding-left: 32px; overflow-wrap: anywhere; }
 .mdGap, .mdJoin { display: inline-block; width: .18em; white-space: pre; }

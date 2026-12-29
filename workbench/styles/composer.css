@@ -294,12 +294,12 @@
 .agentPopover {
   --popover-bg: var(--modal-bg);
   position: fixed; width: min(404px, calc(100vw - 16px));
-  height: min(384px, 74vh); max-height: min(384px, 74vh);
   display: flex; flex-direction: column; overflow: hidden; z-index: 60;
   color: var(--ink); font-size: var(--fs-base);
   transform-origin: bottom left;
 }
 .pickerMainView, .pickerPermView {
+  max-height: min(384px, 74vh);
   min-width: 0; min-height: 0; flex: 1;
   display: flex; flex-direction: column; overflow: hidden;
 }

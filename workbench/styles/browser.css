@@ -39,10 +39,14 @@
     max-width: 48vw;
   }
 }
-.demoPane .browserTabBar strong {
-  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.demoPane .browserTabBar { justify-content: flex-start; gap: 4px; }
+.demoTitle {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  height: 28px; padding: 0 4px; border-radius: var(--radius-sm);
   font-size: var(--fs-control); font-weight: 500;
 }
+.demoTitle:hover { background: var(--surface-hover); }
+.demoPane .browserTabBar .iconBtn { flex: none; }
 .demoPane iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: white; }
 @media (max-width: 820px) {
   .layoutSplit:has(.demoPane) .browserPane.demoPane {
@@ -401,6 +405,7 @@
   flex-direction: column;
   overflow: hidden;
 }
+.browserViewport.empty { background: var(--bg-chat); }
 .browserViewport.empty,
 .browserViewport.resizing {
   align-items: center;

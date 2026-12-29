@@ -85,8 +85,8 @@
 .quotaMiniFill.low { background: var(--amber); }
 
 .settingGroupCard {
-  padding: 15px 18px; border-radius: 14px; border: 1px solid var(--glass-border);
-  background: var(--surface); box-shadow: var(--shadow-sm);
+  padding: 15px 18px; border-radius: var(--radius-md); border: 1px solid var(--line);
+  background: var(--surface);
   display: flex; flex-direction: column; gap: 11px;
 }
 .settingRow {

@@ -249,6 +249,10 @@
 .deskSides:has(>section:nth-of-type(2)) .composerInput { min-height:30px; max-height:68px }
 
 @container stageOuter (max-width:680px) {
+  .deskSplit>.chatMain .composerFooter { padding-block:4px 6px }
+  .deskSplit>.chatMain .composerCard:not(.fullscreen) { padding:7px 10px }
+  .deskSplit>.chatMain .composerCard:not(.fullscreen) .composerInput { min-height:30px; max-height:68px }
+  .deskSplit .composerCard:not(.fullscreen) .composerBar { margin-top:4px; padding-top:0 }
   .deskDropHint { top:auto; left:8px; width:auto; height:calc(44% - 16px) }
   .deskBelow { display:inline }
   .deskRight { display:none }

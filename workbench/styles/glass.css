@@ -23,9 +23,8 @@
     /* 小面积内容卡片与独立按钮保留轻玻璃镜面描边与微抬升，排除已嵌入顶栏大胶囊内的运行按钮。 */
     :is(.serviceProjectCard, .settingGroupCard, .agentHubCard, .taskCard, .planCard) {
       background: color-mix(in srgb, var(--surface) 94%, transparent);
-      background-image: var(--sheen);
-      border-color: var(--glass-border);
-      box-shadow: var(--shadow-sm);
+      border-color: var(--line);
+      box-shadow: none;
     }
     :is(.serviceProjectCard, .agentHubCard, .taskCard):is(:hover, :focus-within) {
       border-color: color-mix(in srgb, var(--action-fill) 22%, var(--glass-border));

@@ -97,7 +97,7 @@
 .sessionRow .sessionModel { margin-inline: 0; }
 .sessionRow .sessionModel svg { width: 11.5px; height: 11.5px; }
 @container sidebar (max-width: 240px) {
-  .sessionRow .sessionDone, .sessionRow .sessionSubTag:not([data-status]) { display: none; }
+  .sessionRow .sessionSubTag:not([data-status]) { display: none; }
 }
 
 .fileDrawer .fileTreeRow { min-height: 28px; border-radius: var(--radius-sm); font-size: var(--fs-control); }
@@ -115,25 +115,14 @@
 .workHeading svg, .workHeading small { flex: none; }
 .workIcon { width: 16px; height: 16px; opacity: .94; }
 .workSteps summary { cursor: pointer; }
-summary.workHeading { list-style: none; width: fit-content; max-width: 100%; padding: 3px 8px 3px 4px; border-radius: 8px; transition: background-color .14s ease, color .14s ease; }
-summary.workHeading:hover { color: var(--ink); background: var(--surface-hover); }
+summary.workHeading { list-style: none; width: fit-content; max-width: 100%; padding: 3px 8px 3px 4px; border-radius: 8px; transition: background-color .14s ease; }
+summary.workHeading:hover { background: var(--surface-hover); }
 .workChevron { width: 13px; height: 13px; opacity: .7; transition: transform .18s var(--ease-apple); }
 .workSteps[open] .workChevron { transform: rotate(90deg); }
-.workSteps[data-status=running] .workHeading { color: var(--blue); font-weight: 500; }
-.workSteps[data-status=waiting] .workHeading { color: var(--amber); font-weight: 500; }
-.workSteps[data-status=failed] .workHeading { color: var(--red); font-weight: 500; }
-@media (prefers-reduced-motion: no-preference) {
-  .workSteps[data-status=running] > .workHeading .workIcon,
-  .workStep:has(.workStepStatus[data-status=running]) .workIcon { animation: pulse 1.2s infinite; }
-}
 .workTree { margin-inline-start: 18px; }
 .workProcess > .workSteps:last-child { margin-bottom: 0; }
 .workStep { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 9px; align-items: start; padding: 4px 0; line-height: 20px; }
 .workStep .workIcon { margin-top: 2px; }
-.workStep details > summary { color: inherit; }
-.workStep:has(.workStepStatus[data-status="running"]) .workIcon { color: var(--blue); }
-.workStep:has(.workStepStatus[data-status="failed"]) .workIcon { color: var(--red); }
-.workStep:has(.workStepStatus[data-status="waiting"]) .workIcon { color: var(--amber); }
 .workStep small { white-space: nowrap; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 @media (hover: hover) {
   .workStep:not(:hover, :focus-within) .stepDuration { opacity: 0; }
@@ -212,6 +201,11 @@ summary.workHeading:hover { color: var(--ink); background: var(--surface-hover);
     .dockPanel:not(.expanded):has(.shellBar,.logSearchBar) { min-height: 35vh; }
     .workspaceStage:has(+ .dockPanel:not(.expanded)) .chatScrollWrap { overflow: clip; }
     .workspaceStage:has(+ .dockPanel:not(.expanded)) .composerFooter { padding-block: 4px 6px; }
+    .workspaceStage:has(+ .dockPanel:not(.expanded)) .composerCard:not(.fullscreen) {
+      padding-block: 7px;
+      .composerInput { min-height: 30px; }
+      .composerBar { margin-top: 4px; padding-top: 0; }
+    }
   }
   .composerFooter .composerCard:not(.fullscreen) .composerInput { max-height: 15vh; }
 }
