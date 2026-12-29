@@ -27,8 +27,7 @@ type agyAccount struct {
 
 // 预览只保留在内存中，刷新时替换快照，避免修改已发送的数据。
 type agyAccountDetails struct {
-	Models                 []string
-	Image                  bool
+	agyCatalog
 	Limits                 []allowance
 	Loading                bool
 	ModelError, QuotaError string
@@ -41,7 +40,7 @@ func (d *agyAccountDetails) query(ctx context.Context, dir, id string) (string, 
 		return actual, err
 	}
 	if cat, e := fetchAgyModels(ctx); e == nil && cat != nil {
-		d.Models, d.Image = cat.Models, cat.Image
+		d.agyCatalog = *cat
 	} else {
 		d.ModelError = "暂时无法获取模型，请刷新重试"
 	}

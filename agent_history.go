@@ -37,6 +37,7 @@ type chatMessage struct {
 	Maintenance   bool   `json:",omitempty"`
 	HadTasks      bool   `json:",omitempty"`
 	Steer         bool   `json:",omitempty"`
+	BeforeReply   string `json:",omitempty"` // 引导前的模型输出，仅供展示，不拼入用户输入。
 	Fallback      string `json:",omitempty"`
 }
 
@@ -150,6 +151,8 @@ type chatSession struct {
 	Parked                                        []parkedThread  `json:",omitempty"`
 	NativeProgress                                *nativeProgress `json:",omitempty"`
 	stream                                        *strings.Builder
+	replyItem                                     string
+	PartialBefore                                 int `json:",omitempty"` // 正在续写的正文位于第几条消息之前，从 1 开始。
 	lazy, saved                                   bool
 	Previous                                      string
 	Detached                                      bool
@@ -346,7 +349,7 @@ func (s *chatSession) append(m chatMessage) {
 			msg.setImages(nil)
 			msg.Label += "（图片已清理）"
 		}
-		size += len(s.Messages[i].Body)
+		size += len(s.Messages[i].Body) + len(msg.BeforeReply)
 		for _, task := range msg.Tasks {
 			size += len(task.Step) + 48
 		}
@@ -355,6 +358,7 @@ func (s *chatSession) append(m chatMessage) {
 		}
 		if i < len(s.Messages)-1 && (size > 2<<20 || len(s.Messages)-i > 200) {
 			s.trimNativeProgress(i + 1)
+			s.PartialBefore = max(0, s.PartialBefore-i-1)
 			s.Messages = append([]chatMessage(nil), s.Messages[i+1:]...)
 			break
 		}
@@ -543,6 +547,10 @@ func (store *chatStore) update(e agentEvent) {
 				msg.UploadedFiles, msg.AttachedFiles = r.files, r.paths
 				msg.setImages(r.images)
 				s.append(msg)
+				// turn/steer 只确认收到了引导，同一条消息仍可能继续生成。
+				if s.replyItem != "" && s.Partial != "" && s.PartialBefore == 0 {
+					s.PartialBefore = len(s.Messages)
+				}
 			}
 			s.saved = false
 		}
@@ -589,13 +597,22 @@ func (store *chatStore) update(e agentEvent) {
 		if e.testPassed {
 			s.testsPassed = true
 		}
+		i := slices.IndexFunc(s.Activities, func(v agentActivity) bool { return v.ID == a.ID })
+		if e.Agent == "Codex" && (a.Kind == "reply" || a.Kind == "commentary") && i < 0 && a.ID != s.replyItem {
+			// Codex 发来另一条消息时再分段，兼容只提供完成帧的消息。
+			if n := s.PartialBefore; n > 0 && n <= len(s.Messages) && s.Messages[n-1].Steer {
+				s.Messages[n-1].BeforeReply = s.Partial
+				s.Partial, s.stream, s.PartialBefore = "", nil, 0
+			}
+			s.replyItem = a.ID
+		}
 		if a.Kind == "commentary" {
+			s.replyItem, s.PartialBefore = "", 0
 			s.Partial, s.stream = "", nil
 			a.Detail = commentaryText(a.Detail)
 		} else {
 			a.Detail = activityText(a.Detail, 2048)
 		}
-		i := slices.IndexFunc(s.Activities, func(v agentActivity) bool { return v.ID == a.ID })
 		if i >= 0 {
 			s.Activities[i] = a
 		} else {
@@ -711,6 +728,7 @@ func (store *chatStore) update(e agentEvent) {
 		}
 		s.stream = nil
 		s.Partial = ""
+		s.replyItem, s.PartialBefore = "", 0
 	}
 	hasAnswer := !e.Failed && e.Stage != "已停止" && e.Stage != "超时" && strings.TrimSpace(e.Body) != ""
 	if e.Body != "" || e.Done {

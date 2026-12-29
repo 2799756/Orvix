@@ -472,17 +472,26 @@
               </details>
 
               <button v-if="historyOffset" class="textBtn" :disabled="fetchingHistory" @click="loadOlder">{{ fetchingHistory ? '正在加载更早消息…' : historyError ? historyError+' · 重试' : '查看更早消息（还有 '+historyOffset+' 条）' }}</button>
-              <template v-for="{m, i, showHead, approvals, groups, hasProcess, files, time, preview, prior, card} in replyRows" :key="active.ID+'-'+i">
-              <article v-if="(m.User && (time || card)) || prior?.length" class="msgItem isAgent">
-                <div v-if="time" class="replyHead"><small class="replyTime">{{ time }}</small></div>
-                <div v-if="prior?.length" class="workProcess">
-                  <template v-for="group in workGroups(prior)" :key="group.key">
+              <template v-for="{m, i, showHead, approvals, groups, hasProcess, files, time, preview, prior, priorExpanded, card} in replyRows" :key="active.ID+'-'+i">
+              <article v-if="(m.User && (time || card || m.BeforeReply || active.PartialBefore===i+1)) || prior?.length" class="msgItem isAgent">
+                <div v-if="time || prior?.length" class="replyHead">
+                  <small v-if="time" class="replyTime">{{ time }}</small>
+                  <button v-if="prior?.length" type="button" class="iconBtn xs replyToggle"
+                    :aria-expanded="priorExpanded" :aria-label="priorExpanded ? '收起执行过程' : '展开执行过程'"
+                    @click="toggleProcess(i)">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+                  </button>
+                </div>
+                <div v-if="priorExpanded && prior?.length" class="workProcess">
+                  <template v-for="group in prior" :key="group.key">
                     <!-- include:work_steps.html -->
                   </template>
                 </div>
                 <template v-if="card" v-for="list in [card]">
                   <!-- include:task_list.html -->
                 </template>
+                <component v-if="active.PartialBefore===i+1" :is="StreamBody" :blocks="partialHTML"/>
+                <div v-else-if="m.BeforeReply" class="mdBody" v-html="historyHTML({Body:m.BeforeReply})"></div>
               </article>
               <template v-if="approvals && m.Label==='权限审批'">
                 <!-- include:approval_history.html -->
@@ -638,7 +647,7 @@
                 <template v-for="list in [{tasks:liveTasks,live:busy(active)}]" :key="'tasks-'+active.ID">
                   <!-- include:task_list.html -->
                 </template>
-                <component v-if="active.Partial && !liveNote" :is="StreamBody" :blocks="partialHTML"/>
+                <component v-if="active.Partial && !active.PartialBefore && !liveNote" :is="StreamBody" :blocks="partialHTML"/>
               </article>
               <!-- 权限审批卡 -->
               </component>

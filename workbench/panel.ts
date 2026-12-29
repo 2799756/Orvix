@@ -354,11 +354,11 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
     .map(a => a === liveNote.value ? {...a, Detail: state.active.value?.Partial || ''} : a)))
   // 同一轮更新保留折叠状态，切换会话或开始新一轮时恢复展开。
   const liveExpanded = ref(true)
-  // 整轮重新展开时只显示分组摘要。
-  const hasLiveProcess = computed(() => liveGroups.value.length > 0 ||
-    Array.from(timeline.value.before.values()).some(items => workGroups(items).length > 0))
+  const collapsedLiveSegments = ref(new Set<number>())
+  const hasLiveProcess = computed(() => liveGroups.value.length > 0)
   watch([state.current, () => state.active.value?.Started], () => {
     liveExpanded.value = true
+    collapsedLiveSegments.value.clear()
   }, {flush:'sync'})
   // 等待用户时，标题与进度条使用同一个状态来源。
   const waitingStatus = computed(() => {
@@ -480,9 +480,10 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
   const expandedPrompts = ref(new Set<number>())
   const expandedProcesses = ref(new Set<number>())
   watch(state.current, () => expandedProcesses.value.clear(), {flush:'sync'})
-  // 完成后默认收起，按回复独立展开整轮过程，正文始终可见。
+  // 运行中的分段默认展开，完成后默认收起，均按分段末尾的消息索引切换。
   function toggleProcess(i:number) {
-    if (!expandedProcesses.value.delete(i)) expandedProcesses.value.add(i)
+    const toggled = timeline.value.before.has(i) ? collapsedLiveSegments.value : expandedProcesses.value
+    if (!toggled.delete(i)) toggled.add(i)
   }
   watch(state.current, () => expandedPrompts.value.clear(), {flush:'sync'})
   // 按消息独立切换正文，保留原文供复制和重发。
@@ -501,7 +502,7 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
   const replyRows = computed(() => {
     const rows = chat.historyRows.value
     const visible = new Set(rows.map(row => row.i))
-    const before = new Map<number, Activity[]>()
+    const before = new Map<number, ReturnType<typeof workGroups>>()
     // 引导只切分执行过程，任务卡留在首次展示它的分段。
     const cards = new Map<number, {tasks:Message['Tasks'], live:boolean}>()
     const liveIndex = timeline.value.taskIndex
@@ -512,18 +513,19 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
       const segment = row.m.Activities?.length || row.m.Tasks?.length ? splitTimeline(row.i, row.m.Activities, visible) : undefined
       if (row.m.Tasks?.length) cards.set(segment?.taskIndex ?? row.i, {tasks:row.m.Tasks, live:false})
       const groups = workGroups(segment?.live)
-      let hasProcess = groups.length > 0 || row.m.Verification?.Status === 'failed'
-      segment?.before.forEach((items, i) => {
-        if (workGroups(items).length) hasProcess = true
-        if (expandedProcesses.value.has(row.i)) before.set(i, items)
-      })
+      const hasProcess = groups.length > 0 || row.m.Verification?.Status === 'failed'
+      segment?.before.forEach((items, i) => before.set(i, workGroups(items)))
       return {
         ...row, time:segmentTime(row.m, row.i), groups, hasProcess,
         preview:row.m.User ? promptPreview(row.m.Body) : undefined,
         files:row.m.User ? row.m.Label?.match(/ · 附件 (.+)$/)?.[1].replace(/ · Fast 请求$/, '') : undefined
       }
     })
-    return replies.map(row => ({...row, card:cards.get(row.i), prior:before.get(row.i) || (liveExpanded.value ? timeline.value.before.get(row.i) : undefined)}))
+    return replies.map(row => {
+      const live = timeline.value.before.get(row.i)
+      return {...row, card:cards.get(row.i), prior:live ? workGroups(live) : before.get(row.i),
+        priorExpanded:live ? !collapsedLiveSegments.value.has(row.i) : expandedProcesses.value.has(row.i)}
+    })
   })
   return {
     liveTasks:computed(() => replyRows.value.some(row => row.card?.live) ? undefined : state.active.value?.Tasks),

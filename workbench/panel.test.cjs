@@ -1306,12 +1306,13 @@ test('运行中 Enter 排队、Ctrl + Enter 立即补充，不受点击偏好影
 
 test('引导前后的进度说明在运行和完成后均保持顺序',async()=>{
   const {vm,push}=panel()
+  const render=async()=> (await renderPanel(vm)).replaceAll('<span class="mdGap"></span>','')
   const events=[1,3,5].map(n=>({ID:String(n),Kind:'commentary',Detail:'进度'+n,StartedAt:n,Status:'done'}))
   const messages=[{At:0,Label:'你',User:true,Body:'初始问题'},...[2,4].map(n=>({At:n,Label:'你 · 引导',User:true,Body:'补充'+n}))]
   for(const live of [true,false]){
     push([{...vm.active,Status:live?'进行中':'已完成',Activities:live?events:[],Messages:live?messages:[...messages,{Label:'Codex',Body:'完成',Activities:events}]}])
-    if(!live) vm.toggleProcess(3)
-    const html=await renderPanel(vm)
+    if(!live) for(const i of [1,2,3]) vm.toggleProcess(i)
+    const html=await render()
     const offsets=['进度1','补充2','进度3','补充4','进度5'].map(text=>html.indexOf(text))
     assert.equal((html.match(/class="steerBadge"/g)||[]).length,2)
     assert.match(html,/引导<\/span>补充2/)
@@ -1321,10 +1322,20 @@ test('引导前后的进度说明在运行和完成后均保持顺序',async()=>
     assert.match(html,/replyToggle.*收起执行过程/s)
     if(live) vm.liveExpanded=false
     else vm.toggleProcess(3)
-    const folded=await renderPanel(vm)
+    assert.match(await render(),/进度1.*进度3/s)
+    vm.toggleProcess(1)
+    const middle=await render()
+    assert.match(middle,/进度3/)
+    assert.doesNotMatch(middle,/进度[15]/)
+    vm.toggleProcess(2)
+    const folded=await render()
     assert.doesNotMatch(folded,/进度[135]/)
     assert.match(folded,/补充2.*补充4.*展开执行过程/s)
   }
+  push([{...vm.active,Status:'已完成',Activities:[],Messages:[...messages,{Label:'Codex',Body:'完成',Activities:events.slice(0,1)}]}])
+  assert.equal(((await renderPanel(vm)).match(/class="iconBtn xs replyToggle"/g)||[]).length,1)
+  vm.toggleProcess(1)
+  assert.match(await render(),/进度1.*补充2/s)
 })
 
 test('引导前已有任务进度时原位更新，完成后仍在第一条引导上方',async()=>{
@@ -9058,7 +9069,22 @@ test('外置账户切换胶囊 Antigravity 多账号并行切换、历史会话�
   assert.equal(vm.agyCurrent, accAId)
   assert.equal(vm.draft.agy, 'gemini-flash')
   assert.equal(vm.agentPopover, true)
+  assert.deepEqual(Array.from(vm.pickerRows, r=>r.id), [])
+  await vue.nextTick()
+  assert.ok(actions.some(x=>x.Action==='agyAccountDetails' && x.AgyAccount.ID===accBId))
+  const other = Details => window.receiveWorkspace({...basePacket, Chats:[runningAgy], Stars:['Antigravity|gemini-pro','Antigravity|gemini-extra'],
+    AgyAccounts:[accA,{...accB,Details},accNoSnap]})
+  other({ModelError:'读取失败'})
+  assert.equal(vm.pickerRows.length,0)
+  vm.refreshPickerModels()
+  assert.ok(actions.some(x=>x.Action==='agyAccountDetails' && x.AgyAccount.ID===accBId && x.Force))
+  other({Models:['gemini-flash','gemini-extra'],Efforts:{'gemini-flash':['low']}})
+  assert.deepEqual(Array.from(vm.pickerRows,r=>r.id).sort(),['gemini-extra','gemini-flash'])
+  assert.deepEqual(Array.from(vm.pickerEffortLevels),['low'])
+  vm.openPickerFavorites()
+  assert.deepEqual(Array.from(vm.pickerRows,r=>r.id),['gemini-extra'])
   vm.selectComposerAccount('Antigravity', accAId)
+  assert.deepEqual(Array.from(vm.pickerRows,r=>r.id).sort(),['gemini-flash','gemini-pro'])
   assert.equal(vm.current, draftId)
   assert.equal(vm.draft.text, '保留我的草稿')
   assert.equal(vm.active.AgyProfile, accAId)

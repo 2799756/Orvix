@@ -353,8 +353,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   const modelSearch=ref<Record<string,string>>({})
   const {globalSettings,persistSettings}=settings
   // 旧 agy 将推理等级拼在模型 id 末尾，仅拆分当前目录明确支持的组合。
-  function modelSelection(agent:string, model='', effort='') {
-    const catalog=state.agyCatalog.value
+  function modelSelection(agent:string, model='', effort='', catalog:Partial<NonNullable<typeof state.agyCatalog.value>> | null | undefined=state.agyCatalog.value) {
     if(agent!=='Antigravity' || !catalog?.Models?.length) return {model,effort}
     const i=model.lastIndexOf('-')
     if(i>0 && !catalog.Models.includes(model)){

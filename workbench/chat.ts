@@ -1229,7 +1229,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (keepOpen) {
       pickerFavoritesOnly.value = false
       agentPopover.value = true
-      if (!agy.value.length) void command('agyModels')
+      if (id === agyCurrent.value && !agy.value.length) void command('agyModels')
       focusPicker()
       return
     }
@@ -1434,10 +1434,36 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const pickerFavoritesOnly = ref(false)
   const pickerRoot = ref<HTMLElement>()
   const pickerTrigger = ref<HTMLButtonElement>()
-  // 汇总 Agent 管理中全部提供商已收藏的模型，供收藏视图与默认展开判断复用。
+  // 对话可独立绑定副号，跨助手收藏则使用点击时将切换到的账号。
+  const pickerAgyId = computed(() => activeLead.value === 'Antigravity' ? activeProfileFor('Antigravity') : pickerAgyTarget.value)
+  function catalogForAgy(id = pickerAgyId.value) {
+    return !id || id === agyCurrent.value ? state.agyCatalog.value : agyAccounts.value.find(a => a.ID === id)?.Details
+  }
+  const pickerAgyDetails = computed(() => agyAccounts.value.find(a => a.ID === pickerAgyId.value && a.ID !== agyCurrent.value)?.Details)
+  function requestPickerAgy(force = false) {
+    const id = pickerAgyId.value
+    if (missing.value.includes('Antigravity')) return
+    if (id && id !== agyCurrent.value) {
+      if (agyAccounts.value.some(a => a.ID === id && a.SignedIn))
+        void command('agyAccountDetails', 0, undefined, undefined, undefined, { AgyAccount: { ID: id }, Force: force })
+    } else if (force || !agy.value.length) {
+      void command('agyModels', 0, undefined, undefined, undefined, { Force: force })
+    }
+  }
+  watch(() => agentPopover.value ? pickerAgyId.value : '', id => {
+    if (id && id !== agyCurrent.value) requestPickerAgy()
+  })
+  function pickerModels(agent:string) {
+    if (agent !== 'Antigravity') return usage.modelGroups(agent, '').flatMap(g => g.items)
+    const catalog = catalogForAgy()
+    return (catalog?.Models || []).map(id => ({...usage.modelInfo(agent,id), image:!!catalog?.Image}))
+  }
+  function pickerEfforts(agent:string, id:string) {
+    return agent === 'Antigravity' ? catalogForAgy()?.Efforts?.[id] || [] : usage.effortOptions(agent,id)
+  }
   const pickerFavoriteRows = computed(() =>
     agents.flatMap(agent =>
-      usage.modelGroups(agent, '').flatMap(g => g.items)
+      pickerModels(agent)
         .filter(m => usage.favorite(agent, m.id) && (agent !== 'Antigravity' || pickerAgyTarget.value || !agyAccounts.value.some(a => a.PickerHidden)))
         .map(m => ({ ...m, agent }))
     )
@@ -1447,10 +1473,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (pickerFavoritesOnly.value) return sortedModels([...pickerFavoriteRows.value])
     const lead = activeLead.value
     if (!lead || !agents.includes(lead)) return []
-    const rows = usage.modelGroups(lead, '').flatMap(g => g.items)
+    const rows = pickerModels(lead)
       .map(m => ({ ...m, agent: lead }))
     const eff = effectiveModel(lead)
-    if (eff && !rows.some(r => r.id === eff)) {
+    if (lead !== 'Antigravity' && eff && !rows.some(r => r.id === eff)) {
       rows.unshift({ ...usage.modelInfo(lead, eff), agent: lead })
     }
     return sortedModels(rows)
@@ -1461,7 +1487,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   function isDefaultModel(row: PickerModel) {
     const pref = globalSettings.value.agent
     if (row.agent !== pref.defaultLead) return false
-    if (row.agent === 'Antigravity') return row.id === agentDefaults('', row.agent).model
+    if (row.agent === 'Antigravity') return row.id === agentDefaults('', row.agent, pickerAgyId.value).model
     return row.id === (usage.globalDefault(row.agent).model || cliDefaultModel(row.agent))
   }
   // 在目录变化后保留既有顺序，新发现的模型排在已排序项之后。
@@ -1658,7 +1684,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       changeModel(agent)
       const remembered = globalSettings.value.agent.modelEfforts?.[agent + '|' + id]
       const effort = remembered || prevEffort
-      if (effort && usage.effortOptions(agent, id).includes(effort)) {
+      if (effort && pickerEfforts(agent, id).includes(effort)) {
         draft.value[agent === 'Codex' ? 'effort' : agent === 'Claude Code' ? 'ce' : 'ae'] = effort
       }
     }
@@ -1688,14 +1714,14 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
   // 读取用户在本地 CLI 配置中显式声明的默认模型（Codex config.toml/config/read、Claude settings.json、Antigravity ACP）。
   function configuredCliModel(agent: string, name?: string): string {
-    if (agent === 'Antigravity') return state.agyCatalog.value?.DefaultModel || ''
+    if (agent === 'Antigravity') return catalogForAgy(name)?.DefaultModel || ''
     const target = name || activeProfileFor(agent)
     if (!target) return ''
     return instances.health[target]?.DefaultModel || state.cliDefaults.value[target]?.Model || ''
   }
   // 读取用户在本地 CLI 配置中显式声明的默认推理强度。
   function configuredCliEffort(agent: string, name?: string): string {
-    if (agent === 'Antigravity') return state.agyCatalog.value?.DefaultEffort || ''
+    if (agent === 'Antigravity') return catalogForAgy(name)?.DefaultEffort || ''
     const target = name || activeProfileFor(agent)
     if (!target) return ''
     return instances.health[target]?.DefaultEffort || state.cliDefaults.value[target]?.Effort || ''
@@ -1709,12 +1735,12 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       return (catalog.find(m => m.IsDefault) || catalog[0])?.Model || ''
     }
     if (agent === 'Claude Code') return 'sonnet'
-    if (agent === 'Antigravity') return agy.value[0] || ''
+    if (agent === 'Antigravity') return catalogForAgy(name)?.Models?.[0] || ''
     return ''
   }
   // 解析指定 Agent 与模型的真实默认推理强度：优先 CLI 配置，其次模型声明，最后居中档位。
   function cliDefaultEffort(agent: string, modelId: string, name?: string): string {
-    const levels = usage.effortOptions(agent, modelId)
+    const levels = pickerEfforts(agent, modelId)
     if (!levels.length) return ''
     const configured = configuredCliEffort(agent, name)
     if (configured && levels.includes(configured)) return configured
@@ -1734,7 +1760,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   function effectiveEffort(agent: string): string {
     if (!agent || agent === 'API') return ''
     const modelId = effectiveModel(agent)
-    const levels = usage.effortOptions(agent, modelId)
+    const levels = pickerEfforts(agent, modelId)
     if (!levels.length) return ''
     const explicit = activeEffort(agent)
     if (explicit && levels.includes(explicit)) return explicit
@@ -1750,7 +1776,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const pickerEffortLevels = computed(() => {
     const lead = activeLead.value
     if (!lead || lead === 'API') return []
-    return usage.effortOptions(lead, pickerEffortModelId.value)
+    return pickerEfforts(lead, pickerEffortModelId.value)
   })
   // 当前滑块高亮所在索引：直接对应当前实际生效的推理强度档位。
   const pickerEffortIndex = computed(() => {
@@ -1871,7 +1897,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       void command('models', 0, { Profile: instances.selected }, undefined, undefined, { Force: true })
     }
     if ((favorites || activeLead.value === 'Antigravity') && !missing.value.includes('Antigravity')) {
-      void command('agyModels', 0, undefined, undefined, undefined, { Force: true })
+      requestPickerAgy(true)
     }
     if (typeof document !== 'undefined' && typeof window.setTimeout === 'function') {
       pickerRefreshing.value = true
@@ -2398,8 +2424,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   // 仅从当前 Google 账号的目录中选收藏，优先使用收藏页的拖放顺序。
-  function favoriteAgyModel() {
-    const available = agy.value.filter(id => usage.favorite('Antigravity', id))
+  function favoriteAgyModel(models = agy.value) {
+    const available = models.filter(id => usage.favorite('Antigravity', id))
     const order = globalSettings.value.agent.modelOrder?.favorites || []
     for (const key of order) {
       const match = available.find(id => key === 'Antigravity|' + id)
@@ -2412,13 +2438,17 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   function agentDefaults(id:string, agent:string, name?:string) {
     const p=projects.value.find(p=>p.ID===id)
     const account=agent==='Antigravity' ? (name ? agyAccounts.value.find(a=>a.ID===name) : agyAccount.value) : name ? instances.config(name) : undefined
-    const project=usage.modelSelection(agent,p?.DefaultModels?.[agent],p?.DefaultEfforts?.[agent])
-    const profile=usage.modelSelection(agent,account?.Model,account?.Effort)
-    const global=usage.globalDefault(agent)
+    if (agent==='Antigravity') name = name || agyCurrent.value
+    const catalog = agent==='Antigravity' ? catalogForAgy(name) || null : null
+    const available = catalog?.Models || []
+    const pref = globalSettings.value.agent
+    const project=usage.modelSelection(agent,p?.DefaultModels?.[agent],p?.DefaultEfforts?.[agent],catalog)
+    const profile=usage.modelSelection(agent,account?.Model,account?.Effort,catalog)
+    const global=usage.modelSelection(agent,pref.defaultModels[agent],pref.defaultEfforts[agent],catalog)
     // 先兼容旧版带强度的模型名，再排除当前账号已下架的默认项及其强度，不改写历史会话。
-    if (agent==='Antigravity' && agy.value.length) {
+    if (available.length) {
       for (const selection of [project, profile, global]) {
-        if (selection.model && !agy.value.includes(selection.model)) {
+        if (selection.model && !available.includes(selection.model)) {
           selection.model=''
           selection.effort=''
         }
@@ -2426,21 +2456,20 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     const cliModel=configuredCliModel(agent, name)
     const cliEffort=configuredCliEffort(agent, name)
-    const favorite=agent==='Antigravity' ? favoriteAgyModel() : ''
+    const favorite=agent==='Antigravity' ? favoriteAgyModel(available) : ''
     const hasExplicitModel=!!(project.model || profile.model || global.model || (favorite && favorite!==cliModel))
     // 显式拖到首位后优先采用该模型，保留项目专属覆盖及未排序账号的原有规则。
-    const pref = globalSettings.value.agent
     const pinned = pref.defaultLead === agent && pref.modelOrder && global.model
     let model=project.model || pinned || profile.model || global.model || favorite || cliModel
     let effort=project.effort || (profile.model===model && profile.effort) || ((!project.model && !profile.model && (!global.model || global.model===model)) && global.effort) || (!hasExplicitModel && cliEffort) || ''
     const resolved = model || cliDefaultModel(agent, name)
     const remembered = globalSettings.value.agent.modelEfforts?.[agent + '|' + resolved]
-    const waitingForCatalog = agent === 'Antigravity' && !state.agyCatalog.value?.Models?.length
-    if (!project.effort && remembered && (waitingForCatalog || usage.effortOptions(agent, resolved).includes(remembered))) {
+    const waitingForCatalog = agent === 'Antigravity' && !available.length
+    if (!project.effort && remembered && (waitingForCatalog || (agent==='Antigravity' ? catalog?.Efforts?.[resolved] : usage.effortOptions(agent, resolved))?.includes(remembered))) {
       model = resolved
       effort = remembered
     }
-    if(agent==='Antigravity')return usage.modelSelection(agent,model,effort)
+    if(agent==='Antigravity')return usage.modelSelection(agent,model,effort,catalog)
     if(agent==='Codex' && effort){
       const catalog=catalogForCodex(name)
       if(!model && catalog?.length) model=(catalog.find(m=>m.IsDefault) || catalog[0]).Model
@@ -2805,19 +2834,26 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         s.AgyModel=model
         s.AgyEffort=effort
       }
+    }
+    if (!packet.AgyPreview && (AgyCatalog?.Models?.length || agyAccounts.value.some(a=>a.Details?.Models?.length))) {
       const blanks = new Map(empty.value.map(s=>[s.ID,s]))
-      const favorite = favoriteAgyModel()
       for(const [key,d] of Object.entries(drafts.value)) {
         const blank=blanks.get(Number(key))
-        const bound=blank?.AgyProfile || Chats.find(s=>s.ID===Number(key))?.AgyProfile
-        if(bound && bound!==agyCurrent.value)continue
+        const session=blank || Chats.find(s=>s.ID===Number(key))
+        const switching=d.pendingSwitch?.lead==='Antigravity'
+        const bound=(switching && d.pendingSwitch?.agyProfile) || session?.AgyProfile || agyCurrent.value
+        const catalog=catalogForAgy(bound)
+        if (!catalog?.Models?.length) continue
+        const favorite=favoriteAgyModel(catalog.Models)
         // 启动时目录可能晚于草稿到达，失效的旧置顶也需要按新目录重新选择。
-        let selection=usage.modelSelection('Antigravity',d.agy,d.ae)
-        const unavailable=selection.model && !agy.value.includes(selection.model)
-        if (blank && (unavailable || (!d.agy && !d.ae && favorite))) {
-          selection=agentDefaults(blank.Project,'Antigravity')
-          blank.AgyModel=selection.model
-          blank.AgyEffort=selection.effort
+        let selection=usage.modelSelection('Antigravity',d.agy,d.ae,catalog)
+        const unavailable=selection.model && !catalog.Models.includes(selection.model)
+        if (session && (blank || switching) && (unavailable || (!d.agy && !d.ae && favorite))) {
+          selection=agentDefaults(session.Project,'Antigravity',bound)
+          if (blank) {
+            blank.AgyModel=selection.model
+            blank.AgyEffort=selection.effort
+          }
         }
         d.agy=selection.model
         d.ae=selection.effort
@@ -5421,7 +5457,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     secretRequests,secretHosts,secretBind,secretEligible,
     secretRequest,secretReview,secretChoice,secretInput,secretSave,secretResponse,secretHost,secretMatches,secretSending,resolveSecret,
     automationDefaults, modelFastTier, modelGroups:usage.modelGroups, effortOptions:usage.effortOptions,
-    controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerFavoritesOnly, openPickerFavorites, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickModel, effectiveModel, effectiveEffort, effectiveFast, toggleFast, effortDragging, effortTrackEl, pickerEffortLevels, pickerEffortIndex, pickerEffortTier, pickerRefreshing, modelDrag, startModelDrag, hoverModelDrag, finishModelDrag, moveModel, isDefaultModel, setEffort, onEffortPointerDown, onEffortPointerMove, onEffortPointerUp, pickEffort, refreshPickerModels, modelKeysDown},
+    controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerFavoritesOnly, openPickerFavorites, pickerRoot, pickerTrigger, pickerStyle, pickerAgyDetails, pickerRows, pickModel, effectiveModel, effectiveEffort, effectiveFast, toggleFast, effortDragging, effortTrackEl, pickerEffortLevels, pickerEffortIndex, pickerEffortTier, pickerRefreshing, modelDrag, startModelDrag, hoverModelDrag, finishModelDrag, moveModel, isDefaultModel, setEffort, onEffortPointerDown, onEffortPointerMove, onEffortPointerUp, pickEffort, refreshPickerModels, modelKeysDown},
     treeStage, treeFailure, treeFailures, cancelTreeSetup, mainWriting, pendingView, maxAttachments, detached, running, queued, worktreeLabel, worktreeHint, liveTaskCards, sharedFileNotice, dismissSharedFile,
     instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, collaboratorSwitchableAgents, cliSeq, cancelAgyLogin, agyLoginCanceling,
     closePopovers, currentAccount, accountSwitchGroups, accountReplacement, selectComposerAccount, localSwitchCreatesDraft,

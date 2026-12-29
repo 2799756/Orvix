@@ -6,6 +6,8 @@ const runBrowser = require('node:util').promisify(require('node:child_process').
 const {pathToFileURL} = require('node:url')
 
 const scenarios = {
+  steer: '引导确认后立即显示新回复，运行和完成时各段独立折叠',
+  steerOnlyBefore: '窄窗引导后只有正文时，只有引导前的时长可展开',
   fold: '长代码折叠复用预览，展开后追加内容不丢焦点，历史消息可完整展开',
   new: '聊天浏览器：分片列表逐步更新后仍能停止、保留草稿并新建会话',
   table: '聊天浏览器：完成前逐帧核对表格、链接和末句',
@@ -110,7 +112,7 @@ async function checkDraft(){
 }
 
 async function checkStream(scenario) {
-  const narrow=scenario==='narrow'
+  const narrow=scenario==='narrow'||scenario==='steerOnlyBefore'
   const exe = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)']].filter(Boolean)
     .flatMap(root => ['Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe'].map(p => path.join(root,p)))
     .find(p => fs.existsSync(p))
@@ -139,6 +141,82 @@ async function checkStream(scenario) {
     await wait()
   }
   async function check(){
+    if (${scenario.startsWith('steer')}) {
+      const onlyBefore=${scenario==='steerOnlyBefore'}
+      const start=session.Started-182000
+      session.Started=start
+      session.Messages[0].At=start
+      session.Messages[0].Body='检查对话功能'
+      session.CanSteer=true
+      session.Activities=[{ID:'a',Kind:'commentary',Detail:'检查已有功能',StartedAt:start+1000,Status:'done'}]
+      await push()
+      const old=onlyBefore?'已检查输入框。':'旧回复'.repeat(1500)
+      receiveDelta(21,old)
+      await wait()
+      const editor=reachable(q('.composerInput'),'输入框')
+      editor.focus()
+      editor.value='只看当前项目'
+      editor.dispatchEvent(new Event('input',{bubbles:true}))
+      await wait()
+      editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,cancelable:true}))
+      await wait()
+      const cmd=commands.find(c=>c.Action==='steer')
+      if(!cmd)throw Error('未发送引导')
+      session.SteerID=cmd.FollowID
+      session.Messages.push({User:true,Steer:true,Label:'你',Body:cmd.Request.Prompt,At:start+156000})
+      session.Partial=old
+      session.PartialBefore=2
+      await push()
+      receiveDelta(21,'接着检查。')
+      await wait()
+      const canvas=q('.chatCanvas')
+      reachable(q('.steerBadge'),'确认后引导')
+      if(!canvas.innerText.includes(old+'接着检查。')||canvas.innerText.indexOf('接着检查。')>canvas.innerText.indexOf('只看当前项目'))throw Error('原回复续写位置异常')
+      session.Messages[1].BeforeReply=old+'接着检查。'
+      session.Partial=''
+      session.PartialBefore=0
+      session.Activities.push({ID:'b',Kind:onlyBefore?'reply':'commentary',Detail:'核对当前项目',StartedAt:start+160000,Status:'done'})
+      await push()
+      receiveDelta(21,'继续检查输入框和附件。')
+      await wait()
+      reachable(q('.steerBadge'),'引导')
+      if(!canvas.innerText.includes('继续检查')||canvas.innerText.split(old).length!==2||editor.value||document.activeElement!==editor)throw Error('追加后正文或焦点异常')
+      const toggle=async i=>{
+        const button=canvas.querySelectorAll('.replyToggle')[i]
+        button.scrollIntoView({block:'center'})
+        await wait()
+        reachable(button,'分段按钮').click()
+        await wait()
+      }
+      const verify=(a,b)=>{
+        if(canvas.innerText.includes('检查已有功能')!==a||canvas.innerText.includes('核对当前项目')!==b)throw Error('分段联动')
+      }
+      if(!onlyBefore)await toggle(1)
+      verify(true,false)
+      await toggle(0)
+      verify(false,false)
+      session.Status='已完成'
+      session.Messages.push({Label:'Codex',Body:'继续检查输入框和附件。',Activities:session.Activities,At:start+182000})
+      session.Activities=[]
+      await push()
+      verify(false,false)
+      if(canvas.innerText.split(old).length!==2)throw Error('完成后旧回复缺失或重复')
+      if(onlyBefore){
+        if(canvas.querySelectorAll('.replyToggle').length!==1)throw Error('纯正文不应展示空按钮')
+        await toggle(0)
+        verify(true,false)
+        document.title='OK'
+        return
+      }
+      await toggle(1)
+      verify(false,true)
+      await toggle(0)
+      verify(true,true)
+      await toggle(1)
+      verify(true,false)
+      document.title='OK'
+      return
+    }
     if (${scenario==='fold'}) {
       await push()
       const rows=Array.from({length:1000},(_,i)=>JSON.stringify({i,text:'<test>'}))

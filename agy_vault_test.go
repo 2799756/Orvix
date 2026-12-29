@@ -127,7 +127,8 @@ func TestAgyWorkspaceLoopCommands(t *testing.T) {
 	origModels, origLimits := fetchAgyModels, fetchAgyLimits
 	defer func() { fetchAgyModels, fetchAgyLimits = origModels, origLimits }()
 	fetchAgyModels = func(ctx context.Context) (*agyCatalog, error) {
-		return &agyCatalog{Models: []string{filepath.Base(agyContextHome(ctx))}}, nil
+		id := filepath.Base(agyContextHome(ctx))
+		return &agyCatalog{Models: []string{id}, DefaultModel: id, Efforts: map[string][]string{id: {"high"}}}, nil
 	}
 	fetchAgyLimits = func(ctx context.Context, _ string) ([]allowance, error) {
 		return []allowance{{Agent: "Antigravity", Name: filepath.Base(agyContextHome(ctx)), Remaining: 37}}, nil
@@ -209,7 +210,7 @@ func TestAgyWorkspaceLoopCommands(t *testing.T) {
 		for _, acc := range p.AgyAccounts {
 			if acc.ID == a && acc.Details != nil && !acc.Details.Loading {
 				d := acc.Details
-				if len(d.Models) != 1 || d.Models[0] != a || len(d.Limits) != 1 || d.Limits[0].Name != a {
+				if len(d.Models) != 1 || d.Models[0] != a || d.DefaultModel != a || len(d.Efforts[a]) != 1 || len(d.Limits) != 1 || d.Limits[0].Name != a {
 					t.Fatal("副号模型或额度归属错误")
 				}
 				return true

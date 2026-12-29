@@ -258,6 +258,9 @@ func TestSteerQueuedFollow(t *testing.T) {
 	store := &chatStore{items: []*chatSession{s}, jobs: agentSessions{10: job}}
 	dirs := map[string]string{"p": dir}
 	cmd := chatCommand{Action: "steer", ID: 10, SendID: 5, FollowID: 8, QueuedID: 7}
+	first := beginActivity("a", "reply", "生成回复")
+	store.update(agentEvent{ID: 10, Agent: "Codex", ActivityItem: &first})
+	store.update(agentEvent{ID: 10, Delta: "旧回复"})
 	for _, problem := range []string{"失败", ""} {
 		if err := store.handle(cmd, dirs); err != nil {
 			t.Fatal(err)
@@ -267,10 +270,42 @@ func TestSteerQueuedFollow(t *testing.T) {
 			t.Fatal("追加内容或队列异常")
 		}
 		store.update(agentEvent{ID: 10, steering: &steerResult{steerInput: input, ready: true, problem: problem}})
+		if problem != "" && (s.Partial != "旧回复" || len(s.Messages) != 0) {
+			t.Fatal("引导失败不应改动原回复")
+		}
 		cmd.FollowID++
+	}
+	if s.Partial != "旧回复" || s.PartialBefore != 1 {
+		t.Fatal("引导回执不能丢弃已生成的正文")
+	}
+	store.update(agentEvent{ID: 10, Delta: "续写"})
+	if s.Partial != "旧回复续写" {
+		t.Fatal("同一条回复应继续接收增量")
+	}
+	second := beginActivity("b", "reply", "生成回复")
+	store.update(agentEvent{ID: 10, Agent: "Codex", ActivityItem: &second})
+	store.update(agentEvent{ID: 10, Delta: "新回复"})
+	view := store.snapshot(dirs, 10)[0]
+	if view.Partial != "新回复" || view.PartialBefore != 0 || len(view.Messages) != 1 || !view.Messages[0].Steer || view.Messages[0].Body != "刚排队" || view.Messages[0].BeforeReply != "旧回复续写" {
+		t.Fatal("运行中应立即看到引导及独立的新回复", view.Partial)
 	}
 	if len(s.Follows) != 1 || s.Follows[0].ID != 6 || store.handle(cmd, dirs) == nil {
 		t.Fatal("追加成功后未正确移除或仍能重复追加")
+	}
+	store.update(agentEvent{ID: 10, Agent: "Codex", Stage: "回答", Done: true, Body: "新回复"})
+	store.file, store.limit = filepath.Join(dir, "agent-sessions.json"), 3
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	store.db.Close()
+	loaded, err := loadChats(store.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loaded.db.Close()
+	rows := loaded.snapshot(dirs, 10)
+	if len(rows) != 1 || len(rows[0].Messages) != 2 || rows[0].Messages[0].BeforeReply != "旧回复续写" || rows[0].Messages[0].Body != "刚排队" || rows[0].Messages[1].Body != "新回复" {
+		t.Fatal("重载后引导前后的正文应分别保留")
 	}
 }
 

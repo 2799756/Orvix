@@ -360,6 +360,7 @@ func writeSession(tx *sql.Tx, s *chatSession, key string) error {
 	meta.Messages = nil
 	meta.Interaction = nil
 	meta.CanSteer = false
+	meta.PartialBefore = 0
 	meta.Approval, meta.ApprovalID, meta.Partial = "", "", ""
 	header, err := json.Marshal(meta)
 	if err != nil {

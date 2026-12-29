@@ -209,7 +209,9 @@
                         </button>
                       </div>
                       <div v-if="!pickerRows.length" class="pickerEmptyState">
-                        <p>{{ pickerFavoritesOnly ? '暂无收藏模型' : (activeLead==='Antigravity' && agyChecking ? '正在读取 Antigravity 模型…' : '暂无可用模型') }}</p>
+                        <p v-if="pickerFavoritesOnly">暂无收藏模型</p>
+                        <p v-else-if="activeLead==='Antigravity' && (pickerAgyDetails ? pickerAgyDetails.Loading : agyChecking)">正在读取 Antigravity 模型…</p>
+                        <p v-else>{{ (activeLead==='Antigravity' && pickerAgyDetails?.ModelError) || '暂无可用模型' }}</p>
                         <button v-if="pickerFavoritesOnly" type="button" class="subtleBtn xs" @click="openAgentHubFromPicker()">前往 Agent 管理收藏…</button>
                       </div>
                     </div>

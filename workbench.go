@@ -1738,7 +1738,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				}
 				pending := &agyAccountDetails{Loading: true}
 				if old != nil {
-					pending.Models, pending.Image, pending.Limits = old.Models, old.Image, old.Limits
+					pending.agyCatalog, pending.Limits = old.agyCatalog, old.Limits
 				}
 				packet.AgyAccounts = slices.Clone(packet.AgyAccounts)
 				packet.AgyAccounts[idx].Details = pending
