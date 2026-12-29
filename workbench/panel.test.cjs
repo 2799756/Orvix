@@ -4889,7 +4889,7 @@ test('进行中回车携带文件只追加一次，输入法确认不入队',()=
  assert.equal(actions.filter(a=>a.Action==='enqueueFollow').length,1)
 })
 
-test('历史对话只匹配已保存的标题，支持多词和回车打开归档对话', () => {
+test('历史对话按已保存的标题匹配，支持多词和回车打开归档对话', () => {
   const {vm, push} = panel()
   vm.togglePalette()
   assert.equal(vm.hits.length, 0)
@@ -4906,6 +4906,50 @@ test('历史对话只匹配已保存的标题，支持多词和回车打开归�
   assert.equal(vm.current, 42)
   assert.equal(vm.filter, '已归档')
   assert.equal(vm.palette, false)
+})
+
+test('历史搜索展示正文片段并定位归档对话中的多词命中',async()=>{
+  const {vm,push}=panel(async url=>new Response(JSON.stringify(url.startsWith('/api/chat/search')?[{ID:42,Snippet:'Portal 登录'}]:{})))
+  push([{...vm.active,ID:42,Title:'旧记录',Status:'已归档',Messages:[{Body:'前文',User:true},{Body:'Portal 登录',Label:'Codex'}]}])
+  vm.togglePalette()
+  vm.search='登录 portal'
+  await new Promise(resolve=>setTimeout(resolve,350))
+  assert.equal(vm.hits.length,1)
+  assert.match((await renderPanel(vm)).split('class="paletteList"')[1],/<mark>Portal<\/mark>.*?<mark>登录<\/mark>/)
+  vm.paletteKey({key:'Enter',preventDefault(){}})
+  await vue.nextTick()
+  assert.equal(vm.current,42)
+  assert.equal(vm.highlightJump,1)
+  assert.equal(vm.filter,'已归档')
+})
+
+test('历史搜索忽略旧请求，失败后重试并定位到最早一页',async()=>{
+  let release,failed=true
+  const delay=()=>new Promise(resolve=>setTimeout(resolve,280))
+  const {vm,push}=panel(async path=>{
+    if(path.startsWith('/api/chat/history'))return historyResponse(path)
+    if(!path.startsWith('/api/chat/search'))return new Response('{}')
+    if(path.endsWith('old'))await new Promise(resolve=>{release=resolve})
+    else if(failed)throw Error('断开')
+    return new Response(JSON.stringify([{ID:42,Key:'a',Snippet:'a 消息 0'}]))
+  })
+  push([{...vm.active,ID:42,Title:'记录',Status:'已完成',HistoryKey:'a',HistoryCount:125,Messages:null}])
+  vm.togglePalette()
+  vm.search='old'
+  await delay()
+  vm.search='消息 0'
+  release()
+  await delay()
+  assert.equal(vm.searchFailed,true)
+  assert.equal(vm.hits.length,0)
+  failed=false
+  vm.searchRetry++
+  await delay()
+  vm.paletteKey({key:'Enter',preventDefault(){}})
+  await new Promise(setImmediate)
+  assert.equal(vm.highlightJump,0)
+  assert.equal(vm.active.Messages.length,125)
+  assert.equal(vm.searchFailed,false)
 })
 
 // 验证键盘高亮与读屏指向同一条历史记录。
@@ -6813,7 +6857,10 @@ test('历史分页翻页中查找和搜索中换版均会补齐早期匹配',asy
 
 test('历史分页退出查找停止补页，读取失败不循环重试',async()=>{
   const calls=[]
-  const {vm,push}=panel(path=>new Promise((resolve,reject)=>calls.push({path,resolve,reject})))
+  const {vm,push}=panel(path=>{
+    if(!path.startsWith('/api/chat/history?'))return waveResponse([])
+    return new Promise((resolve,reject)=>calls.push({path,resolve,reject}))
+  })
   const row={...vm.active,Status:'已完成',HistoryKey:'a',HistoryCount:125,Messages:null}
   push([{...row}])
   const finish=async()=>{const req=calls.at(-1);req.resolve(historyResponse(req.path));await new Promise(setImmediate)}

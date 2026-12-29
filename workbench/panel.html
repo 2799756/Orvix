@@ -1396,7 +1396,7 @@
     <section class="paletteCard">
       <div class="paletteInputRow">
         <svg class="searchSm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.6"/><path d="m10.8 10.8 3 3"/></svg>
-        <input ref="paletteInput" v-model="search" @input="pick = 0" placeholder="搜索历史对话标题…" aria-label="搜索历史对话标题"
+        <input ref="paletteInput" v-model="search" @input="pick = 0" placeholder="搜索对话标题或正文…" aria-label="搜索对话标题或正文"
                role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="historyResults"
                :aria-activedescendant="hits[pick] ? 'historyHit-'+hits[pick].id : undefined">
         <button class="iconBtn sm" type="button" aria-label="关闭历史搜索" title="关闭 (Esc)" @click="togglePalette" @keydown.enter.stop>
@@ -1408,10 +1408,13 @@
                 :id="'historyHit-'+hit.id" role="option" :aria-selected="i === pick" tabindex="-1"
                 @mousedown.prevent @click="palette = false; hit.run()">
           <span v-if="hit.group" class="paletteGroup">{{ hit.group }}</span>
-          <span class="paletteLabel" :title="hit.label"><template v-for="(part, j) in hit.parts" :key="j"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
+          <span class="paletteContent"><span class="paletteLabel" :title="hit.label"><template v-for="(part, j) in hit.parts" :key="j"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
+            <span v-if="hit.snippet" class="paletteSnippet">{{ hit.user ? '你' : 'AI' }} · <template v-for="(part,j) in hit.snippet" :key="j"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
+          </span>
         </button>
       </div>
-      <p v-if="!hits.length" class="sideEmpty" role="status">未找到匹配的历史对话</p>
+      <p v-if="searchFailed" class="sideEmpty" role="status">正文搜索失败 <button type="button" @keydown.enter.stop @click="searchRetry++; paletteInput?.focus()">重试</button></p>
+      <p v-else-if="!hits.length" class="sideEmpty" role="status">{{ searchingBody ? '正在搜索正文…' : '未找到匹配的历史对话' }}</p>
       <footer class="paletteFoot">
         <span><kbd class="kbd">↑</kbd><kbd class="kbd">↓</kbd> 选择</span>
         <span><kbd class="kbd">Enter</kbd> 打开</span>

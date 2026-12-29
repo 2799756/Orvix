@@ -1988,6 +1988,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   const messageQuery=ref('')
+  const keywordFind=ref(false)
+  watch(messageQuery,()=>{keywordFind.value=false},{flush:'sync'})
   const findOpen=ref(false), findField=ref<HTMLInputElement>()
   // 搜索栏只在请求时打开，关闭后恢复完整列表。
   function toggleFind(open:boolean){
@@ -2194,9 +2196,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const partialHTML = computed(() => replyStream(pageHidden.value ? '' : active.value?.Partial || '', current.value))
   const matchingMessages=computed(()=>{
     const needle=messageQuery.value.trim().toLowerCase()
+    const terms=keywordFind.value?needle.split(/\s+/):[needle]
     const rows: {m: NonNullable<Session['Messages']>[number]; i: number}[] = []
     active.value?.Messages?.forEach((m,i) => {
-      if (!needle || m.Body.toLowerCase().includes(needle)) rows.push({m,i:i+messageOffset.value})
+      const body=needle && m.Body.toLowerCase()
+      if (!needle || terms.every(term=>body.includes(term))) rows.push({m,i:i+messageOffset.value})
     })
     return rows
   })
@@ -3499,7 +3503,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   watch(messageQuery,()=>{highlightJump.value=-1},{flush:'sync'})
   const matchIndex=computed(()=>matchingMessages.value.findIndex(row=>row.i===highlightJump.value))
   // 等历史补页结束后定位首条命中，避免每到一页就滚动一次。
-  watch([findOpen,messageQuery,fetchingHistory,messageOffset,onlyMatches,()=>active.value?.HistoryKey],()=>{
+  watch([findOpen,messageQuery,()=>!!active.value?.Messages?.length,fetchingHistory,messageOffset,onlyMatches,()=>active.value?.HistoryKey],()=>{
     if(!findOpen.value || !messageQuery.value.trim() || fetchingHistory.value || messageOffset.value)return
     if(matchIndex.value<0)jumpMessage(1)
     else if(onlyMatches.value)jumpMessage(0)
@@ -4205,7 +4209,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const search = ref('')
   const pick = ref(0)
   const paletteInput = ref<HTMLInputElement>()
-  // 缓存主对话历史标题和项目名，输入时只匹配标题，排除挂载子线程。
+  // 缓存主对话标题和项目名，正文搜索返回前即可显示标题命中。
   const historyTitles = computed(() => saved.value.filter(item => !item.ParentID).map(item => ({
     item, text: (item.Title || '').toLowerCase(),
   })))
@@ -4228,20 +4232,60 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     return parts
   }
 
+  type BodyHit = {ID:number; Key:string; Snippet:string; User:boolean}
+  const bodyHits=ref<BodyHit[]>([]), searchingBody=ref(false), searchFailed=ref(false)
+  const searchRetry=ref(0)
+  watch([palette,search,searchRetry],([open,value],_,cleanup)=>{
+    bodyHits.value=[]
+    searchFailed.value=false
+    searchingBody.value=!!(open && value.trim())
+    if(!searchingBody.value)return
+    const controller=new AbortController()
+    const timer=window.setTimeout(async()=>{
+      try{
+        const result=await apiRequest<BodyHit[]>('/api/chat/search?q='+encodeURIComponent(value.trim()),'GET',undefined,controller.signal)
+        if(!Array.isArray(result))throw new Error('正文搜索响应无效')
+        if(!controller.signal.aborted)bodyHits.value=result
+      }catch{
+        if(!controller.signal.aborted)searchFailed.value=true
+      }finally{
+        if(!controller.signal.aborted)searchingBody.value=false
+      }
+    },200)
+    cleanup(()=>{window.clearTimeout(timer);controller.abort()})
+  },{flush:'sync'})
+
   const hits = computed(() => {
     const terms = [...new Set(search.value.toLowerCase().split(/\s+/).filter(Boolean))]
     const items = []
-    for (const {item, text} of historyTitles.value) {
-      if (!terms.every(term => text.includes(term))) continue
+    const bodies=new Map(bodyHits.value.map(hit=>[hit.ID,hit]))
+    const queryText=search.value.trim()
+    const titles=[], contents=[]
+    for(const row of historyTitles.value){
+      if(terms.every(term=>row.text.includes(term)))titles.push(row)
+      else if(bodies.has(row.item.ID))contents.push(row)
+      if(titles.length===50)break
+    }
+    for (const {item, text} of [...titles,...contents]) {
+      const hit=bodies.get(item.ID)
+      const body=hit && (hit.Key||'')===(item.HistoryKey||'') ? hit : undefined
+      if(!body && !terms.every(term=>text.includes(term)))continue
       const label = item.Title || '未命名对话'
       items.push({
         id: item.ID, label, parts: titleParts(label, text, terms),
+        snippet: body && titleParts(body.Snippet,body.Snippet.toLowerCase(),terms), user: body?.User,
         group: projectNames.value.get(item.Project),
         run: () => {
           query.value = ''
           filter.value = item.Status === '已归档' ? '已归档' : '全部'
           collapsed.value[item.Project] = false
           select(item)
+          if(body){
+            toggleFind(false)
+            messageQuery.value=queryText
+            keywordFind.value=true
+            toggleFind(true)
+          }
         },
       })
       if (items.length === 50) break
@@ -5250,7 +5294,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     // 先持久化需求与会话的关联，再发送，避免重复点击造成重复计费。
     reserveSession: () => ++serial, setPreferenceRecorder,
     ensureDraft, choose, send, keydown, promptSuggestion, unavailable, accountIssue, diagnosisNotice, palette, search,
-    pick, paletteInput, hits, togglePalette, paletteKey, forkAt,
+    pick, paletteInput, hits, searchingBody, searchFailed, searchRetry, togglePalette, paletteKey, forkAt,
     previewImages, previewIndex, stepPreview, previewContextMenu, previewImg, previewZoom, previewAdding, addPreview, openHistoryImages,
     treeIndex, treeError, treeSteps, treeStep, treeRemaining, selectTreeConflict, reviewTree,
     treeOpening, treeFilesVisible, treeRows, goTreeStep, nextTreePending, chooseTreeSide, treeMergeKey,

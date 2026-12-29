@@ -247,6 +247,18 @@ func TestDeleteIdleSession(t *testing.T) {
 	}
 }
 
+func TestSearchHistory(t *testing.T) {
+	msgs := []chatMessage{{Body: "Portal"}, {Body: "登录", User: true}, {Body: "登录 Portal", User: true}, {Body: "Portal 登录"}}
+	d := &dashboard{latest: workspacePacket{Chats: []chatSession{
+		{ID: 1, Messages: msgs}, {ID: 2, ParentID: 1, Messages: msgs}, {ID: 3, Detached: true, Messages: msgs}, {ID: 4, Messages: msgs[:2]}, {ID: 5, Messages: msgs[3:]},
+	}}}
+	result, err := d.api(httptest.NewRequest("GET", "/api/chat/search?q=portal+登录", nil))
+	hits, ok := result.([]historyHit)
+	if err != nil || !ok || len(hits) != 2 || hits[0].ID != 1 || !hits[0].User || hits[0].Snippet != "登录 Portal" || hits[1].ID != 5 || hits[1].User {
+		t.Fatal(result, err)
+	}
+}
+
 // TestHistoryPage 验证索引读取、分页边界、版本隔离及实时状态回退。
 func TestHistoryPage(t *testing.T) {
 	dir := t.TempDir()
@@ -270,6 +282,10 @@ func TestHistoryPage(t *testing.T) {
 		t.Fatal("选中不应加载全部历史", err)
 	}
 	d := &dashboard{history: loaded.db, latest: workspacePacket{Chats: list, Selected: 42}}
+	hits, err := d.searchHistory(httptest.NewRequest("GET", "/api/chat/search?q=消息", nil))
+	if err != nil || len(hits) != 1 || hits[0].ID != 42 || hits[0].Snippet != "消息" || !loaded.find(42).lazy {
+		t.Fatal(hits, err)
+	}
 	key := list[0].HistoryKey
 	read := func(key, before string) (historyWindow, error) {
 		return d.historyPage(httptest.NewRequest("GET", "/api/chat/history?id=42&key="+key+"&before="+before, nil))

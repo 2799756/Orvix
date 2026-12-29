@@ -1,10 +1,13 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 )
 
 const historyPageSize = 60
@@ -17,6 +20,12 @@ type historyWindow struct {
 	Start, Total int
 	Messages     []chatMessage
 }
+
+// 正文搜索与分页共用会话归属和版本条件。
+const historySessionFilter = ` WHERE s.id=? AND s.project=? AND s.dir=? AND s.message_count=?
+ AND coalesce(json_extract(s.header,'$.LastMessageAt'),0)=?
+ AND (json_extract(s.header,'$.HistoryKey') IS NULL OR json_extract(s.header,'$.HistoryKey')=?)
+`
 
 // historyPage 仅从已发布会话定位数据库记录，按消息主键读取指定位置之前的一页。
 func (d *dashboard) historyPage(r *http.Request) (historyWindow, error) {
@@ -45,10 +54,7 @@ func (d *dashboard) historyPage(r *http.Request) (historyWindow, error) {
 		return page, fmt.Errorf("历史消息位置无效")
 	}
 	page.Key, page.Total, page.Start = s.HistoryKey, s.HistoryCount, max(0, end-historyPageSize)
-	rows, err := db.QueryContext(r.Context(), `SELECT m.seq,m.data FROM sessions s JOIN messages m ON m.session_id=s.id
- WHERE s.id=? AND s.project=? AND s.dir=? AND s.message_count=?
- AND coalesce(json_extract(s.header,'$.LastMessageAt'),0)=?
- AND (json_extract(s.header,'$.HistoryKey') IS NULL OR json_extract(s.header,'$.HistoryKey')=?)
+	rows, err := db.QueryContext(r.Context(), `SELECT m.seq,m.data FROM sessions s JOIN messages m ON m.session_id=s.id`+historySessionFilter+`
  AND m.seq>=? AND m.seq<? ORDER BY m.seq`, s.ID, s.Project, s.historyDir, s.HistoryCount, s.LastMessageAt, s.HistoryKey, page.Start, end)
 	if err != nil {
 		return page, fmt.Errorf("读取历史消息失败：%w", err)
@@ -74,4 +80,102 @@ func (d *dashboard) historyPage(r *http.Request) (historyWindow, error) {
 		return page, fmt.Errorf("历史消息已变更或缺失，请重新加载")
 	}
 	return page, nil
+}
+
+type historyHit struct {
+	ID           int
+	Key, Snippet string
+	User         bool
+}
+
+// 每个主会话只返回首条匹配的上下文，顺序与会话内查找一致。
+func (d *dashboard) searchHistory(r *http.Request) ([]historyHit, error) {
+	terms := strings.Fields(strings.ToLower(r.URL.Query().Get("q")))
+	hits := []historyHit{}
+	if len(terms) == 0 {
+		return hits, nil
+	}
+	if len(terms) > 64 {
+		return nil, fmt.Errorf("关键词过多")
+	}
+	d.mu.Lock()
+	db, chats := d.history, d.latest.Chats
+	d.mu.Unlock()
+	for i := range chats {
+		s := &chats[i]
+		if s.ParentID != 0 || s.Detached {
+			continue
+		}
+		if err := r.Context().Err(); err != nil {
+			return nil, err
+		}
+		hit := historyHit{ID: s.ID, Key: s.HistoryKey}
+		if s.HistoryKey != "" {
+			if db == nil || s.historyDir == "" {
+				return nil, fmt.Errorf("历史库不可用")
+			}
+			if err := hit.searchStored(r, db, s, terms); err != nil {
+				return nil, err
+			}
+		} else {
+			for _, m := range s.Messages {
+				if hit.match(m.Body, m.User, terms) {
+					break
+				}
+			}
+		}
+		if hit.Snippet != "" {
+			hits = append(hits, hit)
+		}
+		if len(hits) == 50 {
+			break
+		}
+	}
+	return hits, nil
+}
+
+// 按会话释放数据库连接，避免一次搜索持续占用写入通道。
+func (h *historyHit) searchStored(r *http.Request, db *sql.DB, s *chatSession, terms []string) error {
+	rows, err := db.QueryContext(r.Context(), `SELECT json_extract(m.data,'$.Body'),json_extract(m.data,'$.User')
+ FROM sessions s JOIN messages m ON m.session_id=s.id`+historySessionFilter+`
+ ORDER BY m.seq`, s.ID, s.Project, s.historyDir, s.HistoryCount, s.LastMessageAt, s.HistoryKey)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var body string
+		var user bool
+		if err := rows.Scan(&body, &user); err != nil {
+			return err
+		}
+		if h.match(body, user, terms) {
+			break
+		}
+	}
+	return rows.Err()
+}
+
+func (h *historyHit) match(body string, user bool, terms []string) bool {
+	lower := strings.ToLower(body)
+	first := len(lower)
+	for _, term := range terms {
+		i := strings.Index(lower, term)
+		if i < 0 {
+			return false
+		}
+		first = min(first, i)
+	}
+	start := max(0, utf8.RuneCountInString(lower[:first])-12)
+	chars := []rune(body)
+	end := min(len(chars), start+96)
+	h.Snippet = string(chars[start:end])
+	if start > 0 {
+		h.Snippet = "…" + h.Snippet
+	}
+	if end < len(chars) {
+		h.Snippet += "…"
+	}
+	h.User = user
+	return true
 }

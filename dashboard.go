@@ -830,6 +830,8 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 	ok := object{"ok": true}
 	if r.Method == "GET" {
 		switch r.URL.Path {
+		case "/api/chat/search":
+			return d.searchHistory(r)
 		case "/api/chat/history":
 			return d.historyPage(r)
 		case "/api/browser/state":
