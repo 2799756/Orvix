@@ -100,7 +100,7 @@ func TestRemoteTailBridge(t *testing.T) {
 }
 
 func TestRemoteTailProcess(t *testing.T) {
-	path := filepath.Join("build", "orvix-tail-windows-"+runtime.GOARCH+".exe")
+	path := filepath.Join("build", "cache", "orvix-tail-windows-"+runtime.GOARCH+".exe")
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		t.Skip("build the optional component first")
 	}

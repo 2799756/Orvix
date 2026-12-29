@@ -672,7 +672,12 @@ func TestParallelOrvixBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"workbench/assets/ui.css", "workbench/assets/ui.js", "build/Orvix.exe", "build/WebView2Loader.dll", "build/run/Orvix.exe", "build/run/WebView2Loader.dll", "build/components/orvix-linux-arm64.gz", "build/orvix-tail-windows-amd64.exe", "build/workbench.tsbuildinfo", "workbench/assets/mobile.js", "workbench/assets/ui.css.gz"} {
+	for _, name := range []string{
+		"workbench/assets/ui.css", "workbench/assets/ui.js", "build/Orvix.exe", "build/WebView2Loader.dll",
+		"build/run/Orvix.exe", "build/run/WebView2Loader.dll", "build/components/orvix-linux-arm64.gz",
+		"build/orvix-tail-windows-amd64.exe", "build/workbench.tsbuildinfo", "workbench/assets/mobile.js", "workbench/assets/ui.css.gz",
+		"build/cache/workbench.tsbuildinfo", "build/cache/workbench.sha256", "build/cache/orvix-linux-arm64", "build/cache/orvix-tail-windows-amd64.exe",
+	} {
 		writePreviewFixture(t, tree.Path, name, "generated")
 	}
 

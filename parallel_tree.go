@@ -118,6 +118,8 @@ func orvixBuildFile(dir, name string) bool {
 		"workbench/assets/mobile-sw.js", "workbench/assets/mobile-icon.png", "workbench/assets/manifest.webmanifest",
 		"workbench/assets/ui.js.gz", "workbench/assets/ui.css.gz", "workbench/assets/heic.js.gz",
 		"build/workbench.tsbuildinfo", "build/orvix-linux-arm64", "build/components/orvix-linux-arm64.gz",
+		"build/cache/workbench.tsbuildinfo", "build/cache/workbench.sha256", "build/cache/orvix-linux-arm64",
+		"build/cache/orvix-tail-windows-amd64.exe", "build/cache/orvix-tail-windows-arm64.exe",
 		"build/orvix-tail-windows-amd64.exe", "build/orvix-tail-windows-arm64.exe",
 		"build/components/orvix-tail-windows-amd64.exe.gz", "build/components/orvix-tail-windows-arm64.exe.gz",
 		"workbench/assets/heic.js", "workbench/assets/ui.css", "workbench/assets/ui.js",
@@ -174,7 +176,7 @@ func parallelIgnoredNotice(ctx context.Context, root, dir string) (string, error
 			return
 		}
 		// Git 会折叠整个忽略目录，仅展开已知层级，未知内容仍阻止清理。
-		if orvix && (name == "build/" || name == "build/run/" || name == "build/components/") {
+		if orvix && (name == "build/" || name == "build/run/" || name == "build/components/" || name == "build/cache/") {
 			path := filepath.Join(dir, name)
 			if info, e := os.Lstat(path); e == nil && info.IsDir() {
 				if entries, e := os.ReadDir(path); e == nil {

@@ -2,12 +2,10 @@
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath (Join-Path $PSScriptRoot 'workbench')
 try {
-    & .\node_modules\.bin\tsc.cmd --noEmit --incremental --tsBuildInfoFile ../build/workbench.tsbuildinfo
-    if ($LASTEXITCODE) { throw 'Workbench type check failed' }
-    node.exe build.cjs
+    node.exe local-build.cjs
     if ($LASTEXITCODE) { throw 'Workbench build failed' }
     Set-Location -LiteralPath $PSScriptRoot
-    $components = & "$PSScriptRoot/pack-remote.ps1"
+    $components = & "$PSScriptRoot/pack-remote.ps1" -ReuseComponents
     & .\.tools\go\bin\go.exe build -trimpath -ldflags "-s -w -H windowsgui $components" -o build/Orvix.exe .
     if ($LASTEXITCODE) { throw 'Build failed. If build/Orvix.exe is running, exit it and retry.' }
     $run = 'build/run/Orvix.exe'
