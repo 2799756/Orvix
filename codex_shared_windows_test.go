@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -201,5 +202,106 @@ func TestCodexAPIResourceChoice(t *testing.T) {
 	}
 	if _, err := s.addCodexProvider(codexProviderInput{Key: "sk-test", ResourceHome: "relative"}); err == nil {
 		t.Fatal("relative path accepted")
+	}
+}
+
+func TestCodexOverlay(t *testing.T) {
+	dir, home, shared := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, item := range []struct{ dir, name, data string }{{home, "auth.json", "private"}, {shared, "auth.json", "default"}, {home, "config.toml", "private config"}, {shared, "config.toml", "shared config"}, {shared, "AGENTS.md", "instructions"}} {
+		if err := os.WriteFile(filepath.Join(item.dir, item.name), []byte(item.data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := chatStore{file: filepath.Join(dir, "history.json"), jobs: agentSessions{}}
+	p := agentProfile{Name: "Codex4", Home: home, ConfigHome: shared}
+	if err := s.profileChange("addProfile", p); err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := loadProfiles(filepath.Join(dir, "codex-profiles.json"))
+	if err != nil || len(profiles) != 1 || profiles[0].Home != home || profiles[0].ConfigHome != shared {
+		t.Fatalf("双目录未保存 %v %v", profiles, err)
+	}
+	pair := withInstances(t.Context(), home, "", shared).Value(instanceContext{}).(instanceHomes)
+	if env := pair.codexEnv([]string{"CODEX_SQLITE_HOME=old", "CODEX_HOME=old", "OPENAI_API_KEY=old"}); !slices.Equal(env, []string{"CODEX_HOME=" + home, "CODEX_SQLITE_HOME=" + shared}) {
+		t.Fatal("双目录环境错误")
+	}
+	for range 2 {
+		if err := prepareCodexOverlay(home, shared); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range codexOverlayDirs {
+		a, err := os.Stat(filepath.Join(home, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.Stat(filepath.Join(shared, name))
+		if err != nil || !os.SameFile(a, b) {
+			t.Fatal(name)
+		}
+	}
+	for name, want := range map[string]string{"auth.json": "private", "config.toml": "private config"} {
+		got, err := os.ReadFile(filepath.Join(home, name))
+		if err != nil || string(got) != want {
+			t.Fatal(name)
+		}
+	}
+	if checkCodexOverlay(home, home) == nil || checkCodexOverlay(home, t.TempDir()) == nil {
+		t.Fatal("未拦截目录冲突")
+	}
+	other := t.TempDir()
+	if err := os.Link(filepath.Join(shared, "auth.json"), filepath.Join(other, "auth.json")); err != nil {
+		t.Fatal(err)
+	}
+	if checkCodexOverlay(other, shared) == nil {
+		t.Fatal("未拦截共享凭证")
+	}
+}
+func TestCodexOverlayEdit(t *testing.T) {
+	dir, home, shared := t.TempDir(), t.TempDir(), t.TempDir()
+	s := chatStore{file: filepath.Join(dir, "history.json"), jobs: agentSessions{}}
+	p := agentProfile{Name: "external", Home: home, ConfigHome: shared}
+	if err := s.profileChange("addProfile", p); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareCodexOverlay(home, shared); err != nil {
+		t.Fatal(err)
+	}
+	s.jobs[1] = &agentJob{profile: p.Name}
+	p.ConfigHome = t.TempDir()
+	if s.profileChange("saveProfile", p) == nil {
+		t.Fatal("运行中允许切换目录")
+	}
+	delete(s.jobs, 1)
+	p.ConfigHome = home
+	if s.profileChange("saveProfile", p) == nil {
+		t.Fatal("accepted invalid config")
+	}
+	if err := checkCodexOverlay(home, shared); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range codexOverlayDirs {
+		if _, err := os.Stat(filepath.Join(home, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.ConfigHome = t.TempDir()
+	if err := s.profileChange("saveProfile", p); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareCodexOverlay(home, p.ConfigHome); err != nil {
+		t.Fatal(err)
+	}
+	p.Home = t.TempDir()
+	if err := s.profileChange("saveProfile", p); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := loadProfiles(filepath.Join(dir, "codex-profiles.json"))
+	if err != nil || len(saved) != 1 || saved[0].Home != p.Home || saved[0].ConfigHome != p.ConfigHome {
+		t.Fatal(saved, err)
+	}
+	p.Home = p.ConfigHome
+	if s.profileChange("saveProfile", p) == nil {
+		t.Fatal("accepted overlapping paths")
 	}
 }

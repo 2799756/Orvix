@@ -142,7 +142,7 @@ func profileAuth(parent context.Context, dir string, p agentProfile, logout bool
 		return runAccountAuth(withInstances(parent, "", p.Home), dir, []string{"claude.exe", "auth", action}, !logout)
 	}
 	drainAgents("Codex", p.Home)
-	return runAccountAuth(withInstances(parent, p.Home, ""), dir, []string{"codex.exe", action}, !logout)
+	return runAccountAuth(withInstances(parent, p.Home, "", p.ConfigHome), dir, []string{"codex.exe", action}, !logout)
 }
 
 // runAccountAuth 在受控进程中执行账号登录或退出，非交互退出自动隔离到隐藏桌面。

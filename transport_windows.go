@@ -67,14 +67,20 @@ func managedAgentTransport(ctx context.Context, args []string, dir string, serve
 			if err != nil {
 				return "", err
 			}
-			if shared != pair.codex {
+			if pair.config != "" {
+				if err := prepareCodexOverlay(pair.codex, pair.config); err != nil {
+					return "", fmt.Errorf("准备 Codex 双目录失败：%w", err)
+				}
+			} else if shared != pair.codex {
 				if err := prepareCodexLoginHome(pair.codex, shared); err != nil {
 					return "", fmt.Errorf("准备 Codex 公共资源失败：%w", err)
 				}
+			}
+			if pair.config != "" || shared != pair.codex {
 				// 独立登录始终使用当前账号目录中的凭据，不继承公共密钥环设置。
 				args = append([]string{exe, "-c", `cli_auth_credentials_store="file"`}, args[1:]...)
 			}
-			env = profileEnv(env, pair.codex)
+			env = pair.codexEnv(env)
 			env, _, err = applyCodexEnvKey(pair.codex, readCodexEnvTarget(pair.codex), env)
 			if err != nil {
 				return "", err
@@ -224,7 +230,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	if q.timeout == 0 {
 		q.timeout = defaultIdleMinutes
 	}
-	ctx, cancelCause := context.WithCancelCause(withInstances(context.Background(), q.codex.Home, q.claude.Home))
+	ctx, cancelCause := context.WithCancelCause(withInstances(context.Background(), q.codex.Home, q.claude.Home, q.codex.ConfigHome))
 	cancel := func() { cancelCause(context.Canceled) }
 	job := &agentJob{profile: q.codex.Name, claude: q.claude.Name, parallel: q.parallel, project: q.Project, dir: dir, cancel: cancel, decisions: make(chan string, 1)}
 	if (q.Lead == "Codex" || q.Lead == "Antigravity") && q.Helper == "" && !q.Compact {
@@ -727,7 +733,16 @@ func withInteractiveDesktop(ctx context.Context) context.Context {
 }
 
 type instanceContext struct{}
-type instanceHomes struct{ codex, claude string }
+type instanceHomes struct{ codex, claude, config string }
+
+func (pair instanceHomes) codexEnv(base []string) []string {
+	env := profileEnv(base, pair.codex)
+	if pair.config != "" {
+		env = append(env, "CODEX_SQLITE_HOME="+pair.config)
+	}
+	return env
+}
+
 type extraEnvContext struct{}
 
 // withExtraEnv 仅向当前子进程注入临时环境变量（如本次内置浏览器 MCP 令牌）。
@@ -736,6 +751,10 @@ func withExtraEnv(ctx context.Context, env []string) context.Context {
 }
 
 // withInstances 将实例目录限定在独立进程树，避免并发任务串用。
-func withInstances(ctx context.Context, codex, claude string) context.Context {
-	return context.WithValue(ctx, instanceContext{}, instanceHomes{codex, claude})
+func withInstances(ctx context.Context, codex, claude string, config ...string) context.Context {
+	pair := instanceHomes{codex: codex, claude: claude}
+	if len(config) > 0 {
+		pair.config = config[0]
+	}
+	return context.WithValue(ctx, instanceContext{}, pair)
 }

@@ -66,9 +66,12 @@ func probeFallbackLogin(err error) string {
 
 // probeCodex 通过指定实例的应用服务器查询状态，补齐托管标记并在超时或配置异常时返回脱敏错误。
 func probeCodex(ctx context.Context, dir, home string) (agentHealth, error) {
+	return probeCodexWithConfig(ctx, dir, home, "")
+}
+func probeCodexWithConfig(ctx context.Context, dir, home, config string) (agentHealth, error) {
 	var health agentHealth
 	managed := isManagedCodexHome(dir, home)
-	_, err := agentTransport(withInstances(ctx, home, ""), agentArgs("Codex"), dir, true, func(r, w *os.File) (string, error) {
+	_, err := agentTransport(withInstances(ctx, home, "", config), agentArgs("Codex"), dir, true, func(r, w *os.File) (string, error) {
 		var err error
 		health, err = readCodexHealth(r, w)
 		return "", err

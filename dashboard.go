@@ -955,7 +955,7 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 			return nil, err
 		}
 		var chosen agentProfile
-		if q.Kind == "export" {
+		if q.Kind == "export" || q.Kind == "openHome" || q.Kind == "openConfigHome" {
 			d.mu.Lock()
 			for _, p := range d.latest.Configs {
 				if p.Name == q.Name {
@@ -967,6 +967,16 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 			if chosen.Name == "" {
 				return nil, fmt.Errorf("实例已被移除")
 			}
+		}
+		if q.Kind == "openHome" || q.Kind == "openConfigHome" {
+			dir := chosen.Home
+			if q.Kind == "openConfigHome" {
+				dir = chosen.ConfigHome
+			}
+			if err := validateCodexResourceDir(dir); err != nil {
+				return nil, err
+			}
+			return ok, d.app.OpenDir(dir)
 		}
 		path, err := requestAgentDialog(r.Context(), q.Kind)
 		if err != nil {

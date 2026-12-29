@@ -547,6 +547,16 @@ function setup() {
     services.showContextMenu(e.clientX, e.clientY, items, Short)
   }
   // 在右键位置显示对应文件的操作菜单。
+  function openAccountFolderMenu(e: MouseEvent, Name: string, field: string, path: string) {
+    services.showContextMenu(e.clientX, e.clientY, [
+      { label: '打开文件夹', run: async () => {
+        try { await api.apiRequest('/api/dialog/instance', 'POST', { Name, Kind: 'open' + field }) }
+        catch { api.showToast('无法打开文件夹，请检查目录是否存在') }
+      } },
+      { label: '复制路径', run: () => api.copyPlainText(path, '已复制目录路径') },
+    ], path)
+  }
+
   function openGitFileMenu(e:MouseEvent,path:string){
     const r=git.review.value
     if(!r || r.Busy || git.waiting.value)return
@@ -692,7 +702,7 @@ function setup() {
   const bindings = {
     ...state, ...services, ...settings, ...remoteControl, ...workspaces, ...usage, ...git, ...controls, ...chatBindings, ...browser,
     mountSelectLabel, revealModalTab, toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
-    openGitFileMenu, openGitCommitMenu, ...hub, standaloneChat, workflow, automation, desk, sessionDrag:desk, mark:desk.markup,
+    openAccountFolderMenu, openGitFileMenu, openGitCommitMenu, ...hub, standaloneChat, workflow, automation, desk, sessionDrag:desk, mark:desk.markup,
     quotaOverview, refreshQuotaAll, refreshQuotaAccount, runQuotaAction,
     ...createChatView(state,chat),
     groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),

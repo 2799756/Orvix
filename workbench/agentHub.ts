@@ -206,7 +206,7 @@ export function createAgentHub(
 
   // 新建账号相关表单状态（挂载已有目录、新建 Codex API/中转站）。
   const mountOpen = ref(false)
-  const mountForm = ref({ Label: '', Home: '' })
+  const mountForm = ref({ Label: '', Home: '', AccountHome: '' })
   let pendingCloseMount = false
   let pendingSelectProfile: { provider: LocalProvider; id: string } | null = null
 
@@ -1349,6 +1349,10 @@ export function createAgentHub(
   watch(() => instances.saving, (saving, prev) => {
     if (!prev || saving) return
     if (!instances.feedback) {
+      if (savingFolders) {
+        folderDraft.value = undefined
+        api?.showToast("已更新文件夹")
+      }
       if (pendingCloseMount) {
         mountOpen.value = false
         api?.showToast('已导入配置目录')
@@ -1360,6 +1364,7 @@ export function createAgentHub(
         }
       }
     }
+    savingFolders = false
     pendingCloseMount = false
     pendingSelectProfile = null
   }, { flush: 'sync' })
@@ -1894,15 +1899,47 @@ export function createAgentHub(
       }
       hubView.value = { kind: 'add', provider: prov, mode: 'mount' }
     }
-    mountForm.value = { Label: '', Home: '' }
+    mountForm.value = { Label: '', Home: '', AccountHome: '' }
     mountOpen.value = true
+    await nextTick()
+    hubRoot.value?.querySelector('[aria-label="导入配置目录"]')?.scrollIntoView({ block: 'nearest' })
   }
 
-  // 选择已有本地配置目录填入导入表单。
-  async function pickMountFolder() {
+  const folderDraft = ref<{ Home: string; ConfigHome: string }>()
+  const folderFields = ['ConfigHome', 'Home'] as const
+  const folderPaths = computed(() => {
+    const p = selectedAccount.value?.p
+    return folderFields.flatMap(field => {
+      const path = p?.[field]
+      if (!path) return []
+      const label = field === 'ConfigHome' || !p.ConfigHome ? '配置文件夹' : '账户文件夹'
+      return [{ field, path, label, name: path.split(/[\\/]/).filter(Boolean).pop() || path }]
+    })
+  })
+  watch([() => selectedAccount.value?.id, agentHubOpen], () => { folderDraft.value = undefined })
+
+  async function pickProfileFolder(field: typeof folderFields[number]) {
+    const draft = folderDraft.value
+    if (!draft || hubBusy.value) return
+    const res = await requestInstanceDialog({ Kind: 'folder' })
+    if (draft === folderDraft.value && res?.Folder) draft[field] = res.Folder
+  }
+
+  let savingFolders = false
+  async function saveFolders() {
+    const p = selectedAccount.value?.p
+    const draft = folderDraft.value
+    if (!p || !draft?.Home || !draft.ConfigHome || hubLocked.value) return
+    savingFolders = true
+    await instances.changeProfile('saveProfile', { ...p, ...draft })
+    if (!instances.saving) savingFolders = false
+  }
+
+  async function pickMountFolder(field: 'Home' | 'AccountHome' = 'Home') {
+    const draft = mountForm.value
     if (hubLocked.value) return
     const res = await requestInstanceDialog({ Kind: 'folder' })
-    if (res?.Folder) mountForm.value.Home = res.Folder
+    if (res?.Folder && mountOpen.value && draft === mountForm.value) draft[field] = res.Folder
   }
 
   // 关闭「导入已有目录」表单，返回添加方式选择卡片。
@@ -1919,6 +1956,7 @@ export function createAgentHub(
     const prov: LocalProvider = hubViewProvider.value === 'Claude Code' ? 'Claude Code' : 'Codex'
     const claude = prov === 'Claude Code'
     const home = mountForm.value.Home.trim()
+    const account = claude ? '' : mountForm.value.AccountHome.trim()
     if (!home) {
       instances.feedback = '请选择已有的配置目录'
       return
@@ -1926,7 +1964,8 @@ export function createAgentHub(
     const name = instances.nextAccountId(claude)
     const p: Profile = {
       Name: name,
-      Home: home,
+      Home: account || home,
+      ConfigHome: account ? home : undefined,
       Label: mountForm.value.Label.trim(),
       Color: claude ? '#bf6342' : '#365bce',
       Role: '',
@@ -2142,7 +2181,7 @@ export function createAgentHub(
     codexProviderBaseChanged, codexProviderNeedKey, codexProviderFilteredModels, codexProviderNoticeOk, codexModelMenuOpen,
     openCodexProviderForm, pickCodexResourceFolder, applyCodexPreset, onCodexBaseInput, onCodexProviderModelInput, pickCodexProviderModel,
     probeCodexProviderForm, probeCodexAccountRow, submitCodexProviderForm, closeCodexProviderForm,
-    mountOpen, mountForm, openMountForm, pickMountFolder, closeMountForm, submitMountForm,
+    mountOpen, mountForm, folderFields, folderPaths, folderDraft, pickProfileFolder, saveFolders, openMountForm, pickMountFolder, closeMountForm, submitMountForm,
 
     // Antigravity
     agyLimits, agySourceInfo, selectedAgyId, selectedAgyAccount, agySelectedIsCurrent,

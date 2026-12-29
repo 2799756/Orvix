@@ -403,6 +403,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				}
 				if !p.Claude && homes.codex == "" {
 					homes.codex = p.Home
+					homes.config = p.ConfigHome
 				}
 			}
 		}
@@ -425,7 +426,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		}
 	}()
 	profileContext := func(h instanceHomes) (context.Context, context.CancelFunc) {
-		return context.WithCancel(withInstances(loopCtx, h.codex, h.claude))
+		return context.WithCancel(withInstances(loopCtx, h.codex, h.claude, h.config))
 	}
 	profileCtx, cancelProfiles := profileContext(base)
 	helper := newCodexHelper(profileCtx, 30*time.Second, startCodexProbe(dir))
@@ -526,7 +527,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 			ctx, cancel := context.WithTimeout(probeCtx, 20*time.Second)
 			defer cancel()
-			probe := probeCodex
+			probe := func(ctx context.Context, dir, home string) (agentHealth, error) {
+				return probeCodexWithConfig(ctx, dir, home, p.ConfigHome)
+			}
 			if p.Claude {
 				probe = probeClaude
 			}
@@ -632,7 +635,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				return
 			}
 			home = p.Home
-			parent = withInstances(loopCtx, home, "")
+			parent = withInstances(loopCtx, home, "", p.ConfigHome)
 			fetch = func(ctx context.Context) ([]codexModel, error) { return listCodexModels(ctx, dir) }
 		}
 		if queries[name] != nil || health[name].Authenticating {
@@ -1544,12 +1547,17 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					packet.ChangeError = packet.ClaudeError
 				}
 				if packet.ChangeError == "" {
-					if health[cmd.Config.Name].Checking {
+					foldersChanged := cmd.Action == "saveProfile" && slices.ContainsFunc(store.profiles, func(p agentProfile) bool {
+						return p.Name == cmd.Config.Name && (p.Home != cmd.Config.Home || p.ConfigHome != cmd.Config.ConfigHome)
+					})
+					if foldersChanged && health[cmd.Config.Name].Authenticating {
+						packet.ChangeError = "请等待账号登录完成"
+					} else if health[cmd.Config.Name].Checking {
 						packet.ChangeError = "正在检测，请稍后重试"
 					} else if e := store.profileChange(cmd.Action, cmd.Config); e != nil {
 						packet.ChangeError = e.Error()
 					} else {
-						if cmd.Action == "removeProfile" || cmd.Config.Disabled {
+						if cmd.Action == "removeProfile" || cmd.Config.Disabled || foldersChanged {
 							delete(health, cmd.Config.Name)
 							clearCatalog(cmd.Config.Name)
 							if !cmd.Config.Claude {

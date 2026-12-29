@@ -132,10 +132,17 @@
       </div>
       <div class="inlineActionGrid">
         <div class="configField wide">
-          <span>已有配置目录</span>
+          <span>{{ hubView.provider === 'Codex' ? '配置文件夹' : '已有配置目录' }}</span>
           <div class="inlinePathRow">
-            <input type="text" readonly :value="mountForm.Home" placeholder="选择配置目录" aria-label="已有配置目录路径">
+            <input type="text" v-model.trim="mountForm.Home" :readonly="hubView.provider !== 'Codex'" placeholder="选择配置目录" aria-label="已有配置目录路径">
             <button type="button" :disabled="hubBusy" @click="pickMountFolder()">选择文件夹…</button>
+          </div>
+        </div>
+        <div v-if="hubView.provider === 'Codex'" class="configField wide">
+          <span>账户文件夹（可选）</span>
+          <div class="inlinePathRow">
+            <input type="text" v-model.trim="mountForm.AccountHome" placeholder="留空使用配置文件夹中的登录信息" aria-label="账户文件夹">
+            <button type="button" :disabled="hubBusy" @click="pickMountFolder('AccountHome')">选择文件夹…</button>
           </div>
         </div>
         <label class="configField wide">
@@ -176,7 +183,6 @@
            class="detailStatusRow accountMeta">
         <span v-if="selectedAccount.plan && !selectedAccount.disabled && !selectedAccount.missing && selectedAccount.authBadge?.kind !== 'chatgpt'" class="quotaPlan">{{ selectedAccount.plan }}</span>
         <span v-if="selectedAccount.p.Role" class="accountBadge roleTag" title="已配置账号角色指令">角色指令</span>
-        <span v-if="selectedAccount.running" class="accountBadge">运行中 {{ selectedAccount.running }}/{{ selectedAccount.p.Limit || 3 }}</span>
         <span v-if="instances.codexProviderBusy && instances.codexProbeTarget === selectedAccount.id" class="codexProbeBadge checking" role="status">检查连通中…</span>
         <span v-else-if="selectedAccount.probeStatus" class="codexProbeBadge" :class="selectedAccount.probeStatus.status" :title="selectedAccount.probeStatus.detail">
           {{ selectedAccount.probeStatus.label }}
@@ -230,11 +236,32 @@
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
         </button>
       </div>
-      <!-- 底部极轻 1 行只读配置目录（无嵌套边框） -->
-      <div v-if="selectedAccount.p.Home" class="detailHomeLine">
+      <div v-if="selectedAccount.p.ConfigHome || (!selectedAccount.p.Claude && selectedAccount.managed === false)" class="accountFolders">
+        <div v-if="!folderDraft" class="detailHomeLine">
+          <span class="detailHomeLabel">文件夹</span>
+          <template v-for="(item, index) in folderPaths" :key="item.field">
+            <span v-if="index">/</span>
+            <code class="detailHomePath" :title="item.label + ' · ' + item.path" @contextmenu.prevent.stop="openAccountFolderMenu($event, selectedAccount.id, item.field, item.path)">{{ item.name }}</code>
+          </template>
+          <button type="button" class="textBtn detailHomeCopy" :disabled="hubLocked" @click="folderDraft = {ConfigHome: selectedAccount.p.ConfigHome || '', Home: selectedAccount.p.Home}">{{ selectedAccount.p.ConfigHome ? '编辑' : '关联配置文件夹' }}</button>
+        </div>
+        <form v-else class="folderEditor" @submit.prevent="saveFolders">
+          <label v-for="field in folderFields" :key="field" class="configField">
+            <span>{{ field === 'Home' ? '账户文件夹' : '配置文件夹' }}</span>
+            <div class="inlinePathRow">
+              <input v-model.trim="folderDraft[field]" required :disabled="hubBusy" :aria-label="field === 'Home' ? '账户文件夹' : '配置文件夹'">
+              <button type="button" :disabled="hubBusy" @click="pickProfileFolder(field)">选择文件夹…</button>
+            </div>
+          </label>
+          <div class="folderActions">
+            <button type="button" class="textBtn" :disabled="hubBusy" @click="folderDraft = undefined">取消</button>
+            <button type="submit" class="primary" :disabled="hubLocked || !folderDraft.Home || !folderDraft.ConfigHome || (folderDraft.Home === selectedAccount.p.Home && folderDraft.ConfigHome === selectedAccount.p.ConfigHome)">保存</button>
+          </div>
+        </form>
+      </div>
+      <div v-else-if="selectedAccount.p.Home" class="detailHomeLine">
         <span class="detailHomeLabel">配置目录</span>
         <code class="detailHomePath" :title="selectedAccount.p.Home">{{ selectedAccount.p.Home }}</code>
-        <span v-if="!selectedAccount.p.Claude && selectedAccount.managed === false" class="unmanagedTag">外部目录 · 只读</span>
         <button type="button" class="textBtn detailHomeCopy" @click="copyPlainText(selectedAccount.p.Home, '已复制目录路径')">复制</button>
       </div>
       <section v-if="editingProvider?.EnvBinding && editingProvider.Profile === selectedAccount.id" class="importedKeyCard" aria-label="导入账号密钥">

@@ -162,8 +162,9 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
   // 添加或重新启用账号后检测登录，改名和切换默认值不会启动授权。
   async function changeProfile(Action:'addLoginProfile'|'addProfile'|'saveProfile'|'defaultProfile'|'removeProfile', Config:Profile) {
     if (saving.value) return
-    const enabling=Action==='saveProfile' && !Config.Disabled && config(Config.Name)?.Disabled
-    afterSave = Action==='addLoginProfile' || Action==='addProfile' || enabling
+    const previous=config(Config.Name)
+    const recheck=Action==='saveProfile' && !Config.Disabled && (previous?.Disabled || Config.Home!==previous?.Home || Config.ConfigHome!==previous?.ConfigHome)
+    afterSave = Action==='addLoginProfile' || Action==='addProfile' || recheck
       ? {name:Config.Name, claude:!!Config.Claude, login:Action==='addLoginProfile'} : undefined
     saving.value = ++serial
     feedback.value = ''

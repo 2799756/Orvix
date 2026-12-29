@@ -323,6 +323,7 @@ export type Draft = {
   write: boolean
 }
 export type Profile = {
+  ConfigHome?:string
   Claude?:boolean
   Name:string; Home:string; Label:string; Color:string; Role:string; Model:string; Effort:string
   Disabled:boolean; Limit:number; Timeout:number

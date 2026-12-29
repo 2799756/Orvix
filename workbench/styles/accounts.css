@@ -554,6 +554,10 @@
 .accountQuota { font-size: var(--fs-xs); color: var(--muted); }
 
 /* ============ 概览卡只读配置目录、自动换号条与托管接口配置卡 ============ */
+.accountFolders { min-width: 0; }
+.accountFolders .detailHomePath { cursor: context-menu; }
+.folderEditor { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.folderActions { display: flex; justify-content: flex-end; gap: 8px; }
 .detailHomeLine {
   display: flex; align-items: center; gap: 8px; min-width: 0;
   font-size: var(--fs-xs); color: var(--muted);

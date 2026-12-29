@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -335,4 +337,140 @@ func syncCodexAPIResources(home, shared string) error {
 		return fmt.Errorf("共享配置与账号配置冲突")
 	}
 	return atomicWrite(path, out.Bytes())
+}
+
+// 外部账号沿用 T3 的目录联接。只共享明确的 Codex 资源，不遍历备份或凭证目录。
+var codexOverlayDirs = []string{"sessions", "archived_sessions", "sqlite", "shell_snapshots", "worktrees", "skills", "plugins", "cache", "logs", "mcp-oauth-locks", "thread-writer-locks"}
+
+func checkCodexOverlay(home, shared string) error {
+	for _, dir := range []string{home, shared} {
+		if err := validateCodexResourceDir(dir); err != nil {
+			return err
+		}
+	}
+	a, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return err
+	}
+	b, err := filepath.EvalSymlinks(shared)
+	if err != nil {
+		return err
+	}
+	a = strings.ToLower(filepath.Clean(a)) + "\\"
+	b = strings.ToLower(filepath.Clean(b)) + "\\"
+	if strings.HasPrefix(a, b) || strings.HasPrefix(b, a) {
+		return fmt.Errorf("配置文件夹与账户文件夹不能相同或互相包含")
+	}
+	for _, name := range []string{"auth.json", "auth.lock"} {
+		path := filepath.Join(home, name)
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("账户文件夹中的 %s 必须是独立文件", name)
+		}
+		if other, e := os.Stat(filepath.Join(shared, name)); e == nil && os.SameFile(info, other) {
+			return fmt.Errorf("两个目录不能共用 %s", name)
+		}
+	}
+	for _, name := range codexOverlayDirs {
+		dst := filepath.Join(home, name)
+		if _, e := os.Lstat(dst); os.IsNotExist(e) {
+			continue
+		} else if e != nil {
+			return e
+		}
+		target, e := os.Stat(filepath.Join(shared, name))
+		current, err := os.Stat(dst)
+		if e != nil || err != nil || !target.IsDir() || !os.SameFile(current, target) {
+			return fmt.Errorf("账户文件夹中的 %s 已被占用，请选择空目录或匹配的 T3 账户文件夹", name)
+		}
+	}
+	return nil
+}
+
+func prepareCodexOverlay(home, shared string) error {
+	codexShareMu.Lock()
+	defer codexShareMu.Unlock()
+	if err := checkCodexOverlay(home, shared); err != nil {
+		return err
+	}
+	for _, name := range codexOverlayDirs {
+		src := filepath.Join(shared, name)
+		if err := os.MkdirAll(src, 0700); err != nil {
+			return err
+		}
+		if err := linkCodexDirectory(src, filepath.Join(home, name)); err != nil {
+			return err
+		}
+	}
+	// Windows 上已有的本地配置优先，尤其不能替换账户自带的中转站。
+	for _, name := range []string{"config.toml", "AGENTS.md", "rules", "prompts"} {
+		src, dst := filepath.Join(shared, name), filepath.Join(home, name)
+		if _, err := os.Lstat(dst); err == nil {
+			continue
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		info, err := os.Stat(src)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			err = linkCodexDirectory(src, dst)
+		} else {
+			err = os.Symlink(src, dst)
+			// 与 T3 一致，Windows 未开放文件符号链接时跳过可选指令文件。
+			if name == "AGENTS.md" && errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD) {
+				continue
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("共享 %s 失败，请启用 Windows 开发者模式或使用已有独立配置的账户目录：%w", name, err)
+		}
+	}
+	return nil
+}
+
+// 更换公共目录时只解除指向旧资源的链接，保存失败时恢复。
+func detachCodexLinks(p agentProfile) (func() error, error) {
+	var undo []func() error
+	restore := func() error {
+		var err error
+		for _, fn := range undo {
+			err = errors.Join(err, fn())
+		}
+		return err
+	}
+	for _, name := range append(slices.Clone(codexOverlayDirs), "config.toml", "AGENTS.md", "rules", "prompts") {
+		dst := filepath.Join(p.Home, name)
+		target, err := os.Readlink(dst)
+		if err != nil || !strings.EqualFold(filepath.Clean(target), filepath.Join(p.ConfigHome, name)) {
+			continue
+		}
+		dir := slices.Contains(codexOverlayDirs, name) || name == "rules" || name == "prompts"
+		if resolved, e := os.Stat(dst); e == nil {
+			dir = resolved.IsDir()
+		}
+		if err = os.Remove(dst); err != nil {
+			return nil, errors.Join(err, restore())
+		}
+		undo = append(undo, func() error {
+			if dir {
+				if err := os.Symlink(target, dst); err == nil {
+					return nil
+				}
+				return createCodexJunction(target, dst)
+			}
+			return os.Symlink(target, dst)
+		})
+	}
+	return restore, nil
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 type agentProfile struct {
 	Claude                            bool `json:",omitempty"`
 	Name, Home                        string
+	ConfigHome                        string `json:",omitempty"`
 	Label, Color, Role, Model, Effort string
 	Limit, Timeout                    int
 	IdleTimeoutMode                   bool `json:",omitempty"`
@@ -159,7 +161,7 @@ func (s *chatStore) addLoginProfile(p agentProfile) error {
 }
 
 // profileChange 单次只更新一个实例，保存成功后再替换内存快照。
-func (s *chatStore) profileChange(action string, p agentProfile) error {
+func (s *chatStore) profileChange(action string, p agentProfile) (result error) {
 	if action == "addLoginProfile" {
 		return s.addLoginProfile(p)
 	}
@@ -171,8 +173,21 @@ func (s *chatStore) profileChange(action string, p agentProfile) error {
 	if i >= 0 && next[i].Claude != p.Claude {
 		return fmt.Errorf("不能更改实例类型")
 	}
+	binding := action == "addProfile" && p.ConfigHome != "" || action == "saveProfile" && (next[i].ConfigHome != p.ConfigHome || !strings.EqualFold(next[i].Home, p.Home))
+	if binding {
+		if p.Claude || isManagedCodexHome(filepath.Dir(s.file), p.Home) || i >= 0 && isManagedCodexHome(filepath.Dir(s.file), next[i].Home) {
+			return fmt.Errorf("请使用独立的外部 Codex 账户文件夹")
+		}
+		if s.running(p.Name) > 0 {
+			return fmt.Errorf("请先结束该实例的任务")
+		}
+		if p.ConfigHome == "" {
+			return fmt.Errorf("请选择配置文件夹")
+		}
+		p.ConfigHome = filepath.Clean(p.ConfigHome)
+	}
 	for _, q := range s.queue {
-		if (q.codex.Name == p.Name || q.claude.Name == p.Name) && (action == "removeProfile" || p.Disabled) {
+		if (q.codex.Name == p.Name || q.claude.Name == p.Name) && (action == "removeProfile" || p.Disabled || binding) {
 			return fmt.Errorf("请先结束排队任务")
 		}
 	}
@@ -183,9 +198,6 @@ func (s *chatStore) profileChange(action string, p agentProfile) error {
 		}
 		next = append(next, p)
 	case "saveProfile":
-		if !strings.EqualFold(next[i].Home, p.Home) {
-			return fmt.Errorf("请新建实例以使用另一个配置目录")
-		}
 		if p.Disabled && s.running(p.Name) > 0 {
 			return fmt.Errorf("请先结束该实例的任务")
 		}
@@ -210,6 +222,24 @@ func (s *chatStore) profileChange(action string, p agentProfile) error {
 	}
 	if (action == "addProfile" || action == "saveProfile") && !p.Disabled {
 		if _, err := next.resolve(p.Name); err != nil {
+			return err
+		}
+	}
+	if binding {
+		codexShareMu.Lock()
+		defer codexShareMu.Unlock()
+		if i >= 0 && next[i].ConfigHome != s.profiles[i].ConfigHome && strings.EqualFold(next[i].Home, s.profiles[i].Home) && s.profiles[i].ConfigHome != "" {
+			restore, err := detachCodexLinks(s.profiles[i])
+			if err != nil {
+				return err
+			}
+			defer func() {
+				if result != nil {
+					result = errors.Join(result, restore())
+				}
+			}()
+		}
+		if err := checkCodexOverlay(p.Home, p.ConfigHome); err != nil {
 			return err
 		}
 	}
