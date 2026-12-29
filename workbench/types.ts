@@ -230,6 +230,7 @@ export type Session = {
   Pinned?: boolean; LastMessageAt?: number
   TreeIssue?: string; TreeWaiting?: boolean; TreeApplied?: boolean
   Finish?: {At:number;Millis:number;Checking:boolean}; TreeApplying?: boolean
+  Automation?: {Mode:'auto'|'read'; Fast:boolean; Isolated:boolean}
   DevelopmentMode?: string; Parallel?: {Auto?:boolean;Path:string;Branch:string;Base:string;Start:string}
   WorktreeDir?: string; Compactions?: { At: number; Before: number; After: number; Saved: number }[]
   Activities?: Activity[]

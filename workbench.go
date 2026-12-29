@@ -1205,7 +1205,12 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		case <-alarm.C:
 			now := time.Now()
 			alarm.Reset(time.Until(now.Truncate(time.Minute).Add(time.Minute)))
-			if e := book.tick(now, runAutomation); e != nil {
+			if e := book.tick(now, func(a *automation) error {
+				if a.Inspection && (len(store.jobs) > 0 || len(store.queue) > 0 || len(store.treeQueue) > 0) {
+					return errInspectionBusy
+				}
+				return runAutomation(a)
+			}); e != nil {
 				warn(e)
 			}
 			if !saveAfterSchedule {

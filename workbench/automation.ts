@@ -7,7 +7,8 @@ import type { createServices } from './services'
 import type { createSettings } from './settings'
 
 type Task = {
-  ID:number; Project:string; Name:string; Prompt:string; Lead:string; Write:boolean
+  ID:number; Project:string; Name:string; Prompt:string; Lead:string; Write:boolean; Inspection?:boolean
+  Model?:string; Effort?:string; FastTier?:string
   Frequency:string; Clock:string; Weekday:number; Paused:boolean
   Next:number; Last:number; Session:number; Error:string
 }
@@ -33,16 +34,51 @@ export function createAutomation(state:PanelState, api:ReturnType<typeof createA
   const leads=['Codex','Claude Code','Antigravity']
   const days=['周日','周一','周二','周三','周四','周五','周六']
   const periods:Record<string,string>={daily:'每天',weekdays:'周一至周五',weekly:'每周',hourly:'每小时'}
+  const models=computed(()=>{
+    const d=draft.value
+    if(!d)return []
+    const rows=chat.modelGroups(d.Lead,'').flatMap(g=>g.items).map(m=>({id:m.id,label:m.label}))
+    if(d.Model&&!rows.some(m=>m.id===d.Model))rows.unshift({id:d.Model,label:d.Model})
+    return rows
+  })
+  const efforts=computed(()=>{
+    const d=draft.value
+    return d?.Model?chat.effortOptions(d.Lead,d.Model):[]
+  })
+  const fastTier=computed(()=>{
+    const d=draft.value
+    return d?.Lead==='Codex'&&d.Model?chat.modelFastTier(d.Model):''
+  })
+  function selectModel(reset=false){
+    const d=draft.value
+    if(!d)return
+    const pref=chat.automationDefaults(d.Project,d.Lead)
+    if(reset)d.Model=pref.model
+    const remembered=settings.globalSettings.value.agent.modelEfforts?.[d.Lead+'|'+d.Model]
+    const level=d.Model===pref.model?pref.effort:remembered
+    d.Effort=level&&efforts.value.includes(level)?level:''
+    const fast=d.Model===pref.model?pref.fast:settings.globalSettings.value.agent.modelFast?.[d.Model||'']
+    d.FastTier=fast?fastTier.value:''
+  }
+  watch(()=>draft.value?.Lead,lead=>{
+    if(lead==='Codex'&&!state.models.value.length)void state.command('models',0)
+    if(lead==='Antigravity'&&!state.agy.value.length)void state.command('agyModels',0)
+  })
   function open(){
     services.expanded.value=false
     services.workspaceView.value='automation'
   }
   function edit(t?:Task){
     const lead=settings.globalSettings.value.agent.defaultLead
-    draft.value=t?{...t}:{ID:0,Name:'',Project:state.project.value?.ID||state.projects.value[0]?.ID||'',Prompt:'',Lead:leads.includes(lead)?lead:leads[0],Write:false,Frequency:'daily',Clock:'09:00',Weekday:1,Paused:false,Next:0,Last:0,Session:0,Error:''}
+    draft.value=t?{Model:'',Effort:'',FastTier:'',...t}:{ID:0,Model:'',Effort:'',FastTier:'',Name:'',Project:state.project.value?.ID||state.projects.value[0]?.ID||'',Prompt:'',Lead:leads.includes(lead)?lead:leads[0],Write:false,Frequency:'daily',Clock:'09:00',Weekday:1,Paused:false,Next:0,Last:0,Session:0,Error:''}
     error.value=''
     nextTick(()=>document.querySelector<HTMLInputElement>('.automationBoard input[type=text]')?.focus())
     document.querySelector('.automationBoard .planBody')?.scrollTo(0,0)
+  }
+  function inspect(){
+    edit()
+    Object.assign(draft.value!,{Inspection:true,Name:'智能巡检',Prompt:'检查近期改动及关联功能，优先找出影响实际使用的问题。',Frequency:'manual',Clock:'22:00',Write:true})
+    selectModel(true)
   }
   // 写操作互斥，后台读取不锁定编辑器，过期的响应不能覆盖刚保存的任务。
   let generation=0
@@ -56,7 +92,7 @@ export function createAutomation(state:PanelState, api:ReturnType<typeof createA
       tasks.value=result||[]
       ready.value=true
       readError.value=''
-      if(Op==='save'){
+      if(Op==='save'||Op==='inspect'){
         draft.value=undefined
         search.value=''
         stage.value='全部'
@@ -103,9 +139,10 @@ export function createAutomation(state:PanelState, api:ReturnType<typeof createA
     }}])
   }
   function schedule(t:Task){
+    if(t.Frequency==='manual')return '手动巡检'
     if(t.Frequency==='hourly')return '每小时第 '+t.Clock.slice(3)+' 分钟'
     return (t.Frequency==='weekly'?days[t.Weekday]:periods[t.Frequency])+' '+t.Clock
   }
   function time(ms:number){return new Date(ms).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})}
-  return reactive({visible,tasks,rows,search,stage,stages,projects,promptBytes,draft,busy,ready,error,readError,days,leads,periods,open,edit,request,session,jump,menu,schedule,time})
+  return reactive({visible,tasks,rows,search,stage,stages,projects,promptBytes,draft,busy,ready,error,readError,days,leads,periods,models,efforts,fastTier,selectModel,open,edit,inspect,request,session,jump,menu,schedule,time})
 }

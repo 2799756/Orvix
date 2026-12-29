@@ -215,6 +215,30 @@ test('需求管理检索覆盖验收项并同步计数，读取失败可原地�
   assert.equal(vm.workflow.stages[0].count,1)
 })
 
+test('自动化任务工作树续聊沿用自动权限和 Fast，普通工作树保持审核',()=>{
+  const {vm,window,actions}=panel()
+  const task={...vm.active,ID:86,Lead:'Codex',WorktreeDir:'D:/isolated',Model:'m',Write:true,Automation:{Mode:'auto',Fast:true,Isolated:true}}
+  const ordinary={...task,ID:87,Automation:undefined}
+  const read={...task,ID:88,Write:false,Automation:{Mode:'read',Fast:false,Isolated:true}}
+  window.receiveWorkspace({Chats:[task,ordinary,read],State:{Projects:[{ID:'p',Name:'项目'}]},Models:[{Model:'m',ServiceTiers:[{ID:'priority'}]}]})
+  vm.select(task)
+  assert.equal(vm.selectedPermission.id,'auto')
+  assert.equal(vm.effectiveFast,true)
+  vm.draft.text='继续巡检'
+  vm.send(vm.active)
+  const q=actions.findLast(c=>c.Action==='send').Request
+  assert.equal(q.Model,'m')
+  assert.equal(q.FastTier,'priority')
+  assert.equal(q.Permission,'auto')
+  assert.equal(q.Write,true)
+  assert.equal(q.Review,false)
+  vm.select(ordinary)
+  assert.equal(vm.selectedPermission.id,'review')
+  vm.select(read)
+  assert.equal(vm.selectedPermission.id,'read')
+  assert.equal(vm.effectiveFast,false)
+})
+
 test('自动化任务保存不发送，失败保留草稿，手动执行不重复提交',async()=>{
   let fail=true, runs=0
   const {vm,actions,sandbox}=panel(async(url,opts)=>{

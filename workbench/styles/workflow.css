@@ -196,6 +196,7 @@
   .planBoard .planHeader { padding-block:8px; padding-left:12px; gap:6px }
   .planHeader select { max-width:100% }
   .planBoard nav { gap:12px }
+  .planBoard .planTools { gap:6px; padding-bottom:8px }
   .planTools input[type="search"] { flex:1; min-width:100px }
   .planBoard .planInfo { gap:5px; flex-wrap:wrap }
   .planInfo .planTitle { flex-basis:50% }

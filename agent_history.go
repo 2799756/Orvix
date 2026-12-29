@@ -84,9 +84,10 @@ type turnFinish struct {
 }
 
 type chatSession struct {
-	AgyChild                                      string `json:",omitempty"`
-	agySession                                    string // 原生子代理日志关联，仅用于运行中和工作台快照。
-	deskObserved                                  bool   // 桌面分屏正在查看的会话，不包含远程订阅。
+	Automation                                    *automationSession `json:",omitempty"`
+	AgyChild                                      string             `json:",omitempty"`
+	agySession                                    string             // 原生子代理日志关联，仅用于运行中和工作台快照。
+	deskObserved                                  bool               // 桌面分屏正在查看的会话，不包含远程订阅。
 	remoteRoundID                                 string
 	RemoteWritable                                bool `json:",omitempty"` // 仅允许手机接续受限写入轮次，旧历史无法确认权限时保持只读。
 	remoteMode                                    string
@@ -1409,6 +1410,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		s.Verification, s.testsPassed = nil, false
 	}
 	s.planning = q.Plan
+	s.Automation = nil
 	s.fullAccess = q.Write && q.Permission == "full"
 	s.remoteTurn = q.remote
 	s.remoteMode = q.remoteMode

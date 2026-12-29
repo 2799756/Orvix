@@ -13,5 +13,8 @@
     <select v-if="workflow.visible && projects.length" aria-label="需求所属项目" :value="workflow.project" :disabled="workflow.dirty || workflow.busy" @change="workflow.load($event.target.value)">
       <option v-for="p in projects" :key="p.ID" :value="p.ID">{{p.Name}}</option>
     </select>
-    <button v-if="automation.visible && projects.length && automation.ready && !automation.draft" class="planPrimary" @click="automation.edit()">新建任务</button>
+    <template v-if="automation.visible && projects.length && automation.ready && !automation.draft">
+      <button class="planSecondary" @click="automation.inspect()">智能巡检</button>
+      <button class="planPrimary" @click="automation.edit()">新建任务</button>
+    </template>
   </header>

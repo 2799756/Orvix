@@ -136,3 +136,104 @@ func TestAutomationInvalid(t *testing.T) {
 		t.Fatal("修复文件后重试仍然失败", err)
 	}
 }
+
+func TestAutomationInspection(t *testing.T) {
+	dir := worktreeFixture(t)
+	writePreviewFixture(t, dir, "src/base.go", "pending")
+	file := filepath.Join(t.TempDir(), "history.json")
+	now := time.Now()
+	book := loadAutomations(file, now)
+	p := &workspacePacket{State: workspaceState{dirs: map[string]string{"p": dir}}, Selected: 42}
+	store := &chatStore{items: []*chatSession{
+		{ID: 1, Project: "p", Dir: dir, Title: "会话恢复", LastMessageAt: now.UnixMilli()},
+		{ID: 2, Project: "other", Dir: dir, Title: "其他项目", LastMessageAt: now.UnixMilli()},
+		{ID: 3, Project: "p", Dir: dir, Title: "过期标题", LastMessageAt: now.AddDate(0, 0, -9).UnixMilli()},
+	}}
+	run := func(a *automation) error { return a.enqueue(now, store, p, true) }
+	p.Models = []codexModel{{Model: "m", AdditionalSpeedTiers: []string{"fast"}, SupportedReasoningEfforts: []struct{ ReasoningEffort string }{{"high"}}}}
+	task := automation{Project: "p", Lead: "Codex", Model: "m", Effort: "high", FastTier: "priority", Name: "巡检", Inspection: true, Prompt: "检查草稿", Write: true, Clock: "22:00", Frequency: "manual"}
+	if err := book.change(&automationCommand{Op: "inspect", Task: task}, now, p.State.dirs, run); err != nil {
+		t.Fatal(err)
+	}
+	book = loadAutomations(file, now)
+	if len(book.Tasks) != 1 || book.Tasks[0].Next != 0 || !book.Tasks[0].Inspection || len(store.queue) != 1 || p.Selected != 42 {
+		t.Fatal(book)
+	}
+	q := store.queue[0]
+	s := store.find(book.Tasks[0].Session)
+	saved := book.Tasks[0]
+	if q.Model != "m" || q.Effort != "high" || q.FastTier != "priority" || q.Permission != "auto" || q.Review || s.Automation == nil || s.Automation.Mode != "auto" || !s.Automation.Isolated || !s.Automation.Fast || saved.Model != q.Model || saved.Effort != q.Effort || saved.FastTier != q.FastTier {
+		t.Fatal("任务设置未同步", saved, s.Automation)
+	}
+	if s.Parallel == nil || s.Parallel.Auto || s.Dir == dir || !q.Write || !strings.Contains(q.Prompt, "会话恢复") || strings.Contains(q.Prompt, "其他项目") || strings.Contains(q.Prompt, "过期标题") {
+		t.Fatal(q.Prompt, s.Dir)
+	}
+	if data, err := os.ReadFile(filepath.Join(s.Dir, "src/base.go")); err != nil || string(data) != "pending" {
+		t.Fatal(err, string(data))
+	}
+	if err := run(&book.Tasks[0]); err == nil {
+		t.Fatal("重复启动")
+	}
+}
+
+func TestAutomationModel(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "history.json")
+	store, err := loadChats(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.db.Close()
+	a := automation{Lead: "Codex", Project: "p", Name: "测试", Dir: dir, Model: "m", FastTier: "priority", Prompt: "检查", Frequency: "daily", Clock: "12:00"}
+	p := &workspacePacket{State: workspaceState{dirs: map[string]string{"p": dir}}, Models: []codexModel{{Model: "m"}}}
+	if err := a.enqueue(time.Now(), store, p, true); err == nil || len(store.queue) != 0 {
+		t.Fatal("不支持 Fast 时仍入队")
+	}
+	a.Lead = "Claude Code"
+	if a.validate() == nil {
+		t.Fatal("跨 Agent 沿用 Fast")
+	}
+	a.Model, a.Effort, a.FastTier = "sonnet", "high", ""
+	if err := a.enqueue(time.Now(), store, p, true); err != nil {
+		t.Fatal(err)
+	}
+	q := store.queue[0]
+	if q.ClaudeModel != "sonnet" || q.ClaudeEffort != "high" || q.Write || q.Review {
+		t.Fatal("只读任务配置错误")
+	}
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	store.db.Close()
+	restored, err := loadChats(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.db.Close()
+	s := restored.find(a.Session)
+	if s == nil || s.Automation == nil || s.Automation.Mode != "read" || s.ClaudeModel != "sonnet" || s.ClaudeEffort != "high" {
+		t.Fatal("重启丢失设置")
+	}
+}
+
+func TestAutomationInspectionWait(t *testing.T) {
+	now := time.Now().Truncate(time.Minute)
+	book := loadAutomations(filepath.Join(t.TempDir(), "history.json"), now)
+	book.Tasks = []automation{{Inspection: true, Frequency: "daily", Clock: "22:00", Next: now.UnixMilli()}}
+	calls := 0
+	run := func(a *automation) error {
+		calls++
+		if calls == 1 {
+			return errInspectionBusy
+		}
+		return nil
+	}
+	for i := range 3 {
+		if err := book.tick(now.Add(time.Duration(i)*time.Minute), run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 2 || book.Tasks[0].Error != "" {
+		t.Fatal(calls, book)
+	}
+}

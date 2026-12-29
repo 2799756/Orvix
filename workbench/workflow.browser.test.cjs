@@ -29,7 +29,8 @@ test('需求管理浏览器走查',()=>{
     return new Response(JSON.stringify(url.startsWith('/api/plan?')?data:{}))
   }
   </script><script src="ui.js"></script><script>
-  const wait=()=>new Promise(resolve=>setTimeout(resolve,70))
+  const inspectUI=(${require("./inspectUI.cjs")})()
+  const wait=async()=>{await new Promise(resolve=>setTimeout(resolve,70));inspectUI()}
   const click=async name=>{
     const b=[...document.querySelectorAll('button')].find(b=>(b.textContent.trim()===name || b.getAttribute('aria-label')===name) && !b.disabled && b.getClientRects().length)
     if(!b)throw Error('找不到 '+name)

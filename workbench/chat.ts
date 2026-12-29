@@ -2291,6 +2291,12 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       effort: s.Effort,
       write: false,
     }
+    if(s.Automation && s.Automation.Isolated===!!s.WorktreeDir && !s.ParentID && s.Lead!=='API'){
+      const d=drafts.value[s.ID]
+      d.fast=s.Automation.Fast
+      applyPermission(d,s.Lead,s.Automation.Mode==='auto' && s.Write?'auto':'read')
+      return d
+    }
     // 已有会话只在第一次建立草稿时恢复明确保存的权限，工作树保持原有隔离规则。
     const mode=s.ParentID ? 'read' : globalSettings.value.agent.permissions?.[s.Lead]
     if(mode&&s.Lead!=='API'&&(s.ParentID||!s.WorktreeDir)&&saved.value.some(row=>row.ID===s.ID)){
@@ -3079,14 +3085,18 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // ============ 附件、@路径引用、/快捷命令与发送 ============
   const selectedModel = computed(() => models.value.find(m => m.Model === effectiveModel('Codex')))
   const solo = computed(() => activeLead.value === 'Codex' && team.value.length === 1)
-  const fastTier = computed(() => {
-    if (!solo.value) return ''
-    const m = selectedModel.value
-    return (
-      m?.ServiceTiers?.find(t => ['priority', 'fast'].includes(t.ID))?.ID ||
-      (m?.AdditionalSpeedTiers?.includes('fast') ? 'priority' : '')
-    )
-  })
+  function modelFastTier(id:string){
+    const m=models.value.find(m=>m.Model===id)
+    return m?.ServiceTiers?.find(t=>['priority','fast'].includes(t.ID))?.ID ||
+      (m?.AdditionalSpeedTiers?.includes('fast')?'priority':'')
+  }
+  const fastTier = computed(() => solo.value ? modelFastTier(effectiveModel('Codex')) : '')
+  function automationDefaults(project:string,lead:string){
+    const profile=lead==='Codex'?instances.profiles[0]:lead==='Claude Code'?instances.claudes[0]?.Name:undefined
+    const pref=agentDefaults(project,lead,profile)
+    const model=pref.model||cliDefaultModel(lead,profile)
+    return {model,effort:pref.effort,fast:lead==='Codex'&&defaultFastFor(profile,model)}
+  }
   // 当前会话优先使用本轮覆盖，其次读取模型记忆和旧版默认速度。
   const effectiveFast = computed(() => {
     if (!fastTier.value) return false
@@ -5274,6 +5284,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     secretNames,secretName,secretFilter,secretBusy,secretError,secretOpen,openSecrets,closeSecrets,changeSecret,
     secretRequests,secretHosts,secretBind,secretEligible,
     secretRequest,secretReview,secretChoice,secretInput,secretSave,secretResponse,secretHost,secretMatches,secretSending,resolveSecret,
+    automationDefaults, modelFastTier, modelGroups:usage.modelGroups, effortOptions:usage.effortOptions,
     controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerFavoritesOnly, openPickerFavorites, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickModel, effectiveModel, effectiveEffort, effectiveFast, toggleFast, effortDragging, effortTrackEl, pickerEffortLevels, pickerEffortIndex, pickerEffortTier, pickerRefreshing, modelDrag, startModelDrag, hoverModelDrag, finishModelDrag, moveModel, isDefaultModel, setEffort, onEffortPointerDown, onEffortPointerMove, onEffortPointerUp, pickEffort, refreshPickerModels, modelKeysDown},
     treeStage, treeFailure, treeFailures, cancelTreeSetup, mainWriting, pendingView, maxAttachments, detached, running, queued, worktreeLabel, worktreeHint, liveTaskCards, sharedFileNotice, dismissSharedFile,
     instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, collaboratorSwitchableAgents, cliSeq, cancelAgyLogin, agyLoginCanceling,
