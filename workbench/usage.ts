@@ -61,6 +61,25 @@ export function formatResetCountdown(resetMs: number, nowMs = Date.now()): strin
   return `${mins}分钟后`
 }
 
+// 精简底部状态栏中过长的官方额度窗口名（如 "Claude and GPT models weekly" → "Claude/GPT 周"），完整原名保留在悬浮提示与用量中心。
+export function compactQuotaName(name = ''): string {
+  const trimmed = String(name || '').trim().replace(/\s+/g, ' ')
+  if (!trimmed) return ''
+  let out = trimmed
+    .replace(/\s+and\s+/gi, '/')
+    .replace(/\s+models?\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (/^weekly$/i.test(out)) return '每周'
+  if (/^daily$/i.test(out)) return '每日'
+  if (/^monthly$/i.test(out)) return '每月'
+  out = out
+    .replace(/\s+weekly$/i, ' 周')
+    .replace(/\s+daily$/i, ' 日')
+    .replace(/\s+monthly$/i, ' 月')
+  return out || trimmed
+}
+
 // 从显式周期或窗口名称推导额度周期时长（分钟），无法识别时返回 0。
 export function parseQuotaWindowMins(name = '', explicit?: number): number {
   if (explicit && Number.isFinite(explicit) && explicit > 0) return Math.round(explicit)
@@ -78,6 +97,84 @@ export function parseQuotaWindowMins(name = '', explicit?: number): number {
   if (unit === 'd' || unit.startsWith('day') || unit === '天') return n * 1440
   if (unit === 'h' || unit.startsWith('hr') || unit.startsWith('hour') || unit === '小时') return n * 60
   return n
+}
+
+type CallDuration = { parts: { value: number; unit: string }[]; fullTitle: string }
+
+function durationTitle(ms: number): string {
+  return ms < 1000 ? `${ms} 毫秒` : `${ms / 1000} 秒`
+}
+
+// 列表最多显示两段，悬停可查原始精度。
+function formatCallDurationParts(ms?: number): CallDuration | null {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return null
+  const fullTitle = durationTitle(ms)
+  if (ms < 1000) return { parts: [{ value: ms, unit: '毫秒' }], fullTitle }
+  const seconds = Math.round(ms / 100) / 10
+  if (seconds < 60) return { parts: [{ value: seconds, unit: '秒' }], fullTitle }
+
+  const total = Math.round(ms / 1000)
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor(total / 60) % 60
+  const rest = total % 60
+  const parts = []
+  if (hours) parts.push({ value: hours, unit: '小时' })
+  if (minutes) parts.push({ value: minutes, unit: !hours && !rest ? '分钟' : '分' })
+  if (!hours && rest) parts.push({ value: rest, unit: '秒' })
+  return { parts, fullTitle }
+}
+
+export type RecentCallRowView = {
+  key: string
+  raw: Stat
+  clock: string
+  fullTime: string
+  timings: (CallDuration | null)[]
+  tps: string
+  tpsTitle: string
+  tokensText: string
+  tokensTitle: string
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+function localDateKey(d: Date): string {
+  return `${d.getFullYear()}/${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}`
+}
+
+function formatTokenBreakdownTitle(tokens: Stat['Tokens']): string {
+  if (!tokens) return '未上报 Token'
+  const segs = [`总计 ${tokens.totalTokens.toLocaleString()}`]
+  if (tokens.inputTokens > 0) segs.push(`输入 ${tokens.inputTokens.toLocaleString()}`)
+  if (tokens.outputTokens > 0) segs.push(`输出 ${tokens.outputTokens.toLocaleString()}`)
+  if (tokens.cachedInputTokens > 0) segs.push(`缓存 ${tokens.cachedInputTokens.toLocaleString()}`)
+  if (tokens.reasoningOutputTokens > 0) segs.push(`推理 ${tokens.reasoningOutputTokens.toLocaleString()}`)
+  return segs.join(' · ')
+}
+
+function buildRecentCallRows(calls: Stat[]): RecentCallRowView[] {
+  return calls.map((r, idx) => {
+    const d = new Date(r.At)
+    const valid = Number.isFinite(d.getTime())
+    const dateKey = valid ? localDateKey(d) : '未知日期'
+    const clock = valid ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}` : '—'
+    const fullTime = valid ? `${dateKey} ${clock}` : '—'
+
+    const tpsVal = r.OutputMillis && r.StreamTokens ? (r.StreamTokens * 1000) / r.OutputMillis : null
+    return {
+      key: `${r.At}-${r.Session ?? ''}-${idx}`,
+      raw: r,
+      clock,
+      fullTime,
+      timings: [formatCallDurationParts(r.FirstTextMillis || undefined), formatCallDurationParts(r.Millis)],
+      tps: tpsVal !== null ? tpsVal.toFixed(1) : '',
+      tpsTitle: r.OutputMillis && r.StreamTokens ? `${r.StreamTokens} 个 Token 用时 ${durationTitle(r.OutputMillis)}` : '无可计时的文本流',
+      tokensText: r.Tokens ? r.Tokens.totalTokens.toLocaleString() : '',
+      tokensTitle: formatTokenBreakdownTitle(r.Tokens),
+    }
+  })
 }
 
 // 将重置时间戳格式化为简洁本地时间（同年显示 M/D HH:mm，跨年补齐年份）。
@@ -328,7 +425,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
       const title=expired
         ? `${agent} · ${q.Name} 已到重置时间`+(time?`（${time}）`:'')+' · 点击查看或刷新'
         : `${agent} · ${q.Name} 余 ${remaining}%`+(countdown?` · ${countdown}重置`:'')+(time?`（${time}）`:'')
-      return {name:q.Name, remaining, time, countdown, expired, low, critical, title}
+      return {name:q.Name, shortName:compactQuotaName(q.Name), remaining, time, countdown, expired, low, critical, title}
     })
     const tokens=activeStats.value.reduce((sum,s)=>sum+(s.Tokens?.totalTokens??0),0)
     const liveWindows=windows.filter(q=>!q.expired)
@@ -1047,6 +1144,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   // 仅截取筛选后的最近调用，概览仍统计全部匹配记录。
   const recentCallLimit = 30
   const recentCalls = computed(() => filtered.value.slice(0, recentCallLimit))
+  const recentCallRows = computed(() => buildRecentCallRows(recentCalls.value))
   // 日期按本地午夜解析，避免 UTC 偏移导致跨日统计错误。
   const summary = computed(() => {
     if (scope.value !== 'current' && dailyBuckets.value.length) {
@@ -1155,7 +1253,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   return {
     snapshot, dailyBuckets, weekTokens, allTimeTokens, runningAgents, rows, limits, dashboard, usageTab, checking, range, provider,
     scope, modelFilter, providers, lastCall, topUsage, modelKeys,
-    filtered, recentCalls, recentCallLimit, totals, trend, trendMetric, showUsage, keyOf, favorite, modelSelection, globalDefault,
+    filtered, recentCalls, recentCallRows, recentCallLimit, totals, trend, trendMetric, showUsage, keyOf, favorite, modelSelection, globalDefault,
     pickerQuery,
     choices, modelInfo, diagnostics, missing, agentHubCards, agentHubOpen, openAgentHub, refreshAgentHub, modelGroups, modelSearch, rememberModel,
     effortOptions, projectDefaultModel, projectDefaultEffort, contextMeter, compactions,

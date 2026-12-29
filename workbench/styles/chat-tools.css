@@ -1,6 +1,6 @@
 /* ============ 对话辅助工具、活动轨迹、附件与灯箱 ============ */
 
-.replyStatus { font-size: var(--fs-sm); color: var(--blue); font-weight: 500; max-width: 18em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.replyStatus { font-size: var(--fs-sm); color: color-mix(in srgb, var(--muted-soft) 72%, var(--blue)); font-weight: 500; max-width: 18em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .approvalHistory { font-size: var(--fs-sm); color: var(--muted); display: flex; flex-direction: column; gap: 7px; margin-bottom: 8px; }
 .approvalHistory > div {
   padding: 9px 13px;
@@ -62,14 +62,18 @@
 .turnDot::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--muted); opacity: .5; transition: transform .13s ease, background-color .13s ease, opacity .13s ease; }
 .turnDot[aria-current]::before, .turnDot:hover::before, .turnDot:focus-visible::before { opacity: 1; background: var(--blue); transform: scale(1.6); }
 .turnDot:focus-visible { outline-offset: -2px; }
+.turnDot:hover, .turnRail:not(:has(.turnDot:hover)) .turnDot:focus-visible {
+  anchor-name: --turn-dot;
+  & .turnPreview { display: -webkit-box; }
+}
 .turnPreview {
-  display: none; position: absolute; right: calc(100% + 4px); top: 50%; transform: translateY(-50%);
+  display: none; position: absolute; position-anchor: --turn-dot; right: calc(100% + 4px); top: anchor(center); transform: translateY(-50%);
+  position-visibility: anchors-visible; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
   width: max-content; max-width: min(280px, 40vw); padding: 8px 11px;
   background: var(--popover-bg); background-image: var(--sheen); border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
   box-shadow: var(--shadow-pop); color: var(--ink); font-size: var(--fs-sm); line-height: 1.55;
   text-align: left; white-space: normal; overflow-wrap: anywhere; pointer-events: none;
 }
-.turnDot:is(:hover, :focus-visible) .turnPreview { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
 .scrollFloatBar {
   position: absolute; right: 50%; transform: translateX(50%); bottom: 12px; z-index: 15;
@@ -190,6 +194,25 @@
   min-width: 0;
 }
 .statusBarLeft { flex: 1 1 0; overflow: hidden; }
+.statusTPS {
+  flex: none;
+  padding-inline: 5px;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  color: var(--ink-body);
+}
+.statusBarLeft:has(.statusTPS) { container: liveStatus / inline-size; }
+@container liveStatus (max-width: 390px) {
+  .statusBarLeft .ctxMiniChip .ctxBarTrack, .statusGitSync { display: none; }
+}
+@container liveStatus (max-width: 300px) {
+  .ctxMiniChip > span:first-of-type { display: none; }
+  .appStatusBar .statusBarLeft button { padding-inline: 3px; }
+}
+@container liveStatus (max-width: 220px) {
+  .statusBarLeft .statusSep { display: none; }
+  .statusTPS { padding-inline: 0; }
+}
 .statusBarRight { flex: 0 0 auto; justify-content: flex-end; }
 .statusQuotaGroup { flex: 0 1 auto; max-width: 100%; }
 .statusSep {
@@ -307,6 +330,7 @@
   border-color: color-mix(in srgb, var(--red) 36%, transparent);
 }
 .usageWindow .quotaName { color: var(--ink-body); font-weight: var(--fw-medium); }
+.appStatusBar:has(.usageWindow:nth-child(3)) .quotaName { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 .usageWindow.expired .quotaName { color: var(--muted); font-weight: var(--fw-normal); }
 .usageWindow strong { color: color-mix(in srgb, var(--green) 88%, var(--ink)); font-weight: var(--fw-medium); white-space: nowrap; }
 .quotaRing {
@@ -333,8 +357,23 @@
 @media (prefers-reduced-motion: no-preference) {
   .appStatusBar .quotaRefresh.spinning svg { animation: spin 1s linear infinite; }
 }
-/* 三个及以上额度窗口直接平铺展示：超宽屏单行全显，常规宽度落到独立第二行保留倒计时，再窄时先收起倒计时并切为两列防截断。 */
-@container (max-width: 1760px) {
+/* 三个及以上额度窗口直接平铺展示：主流桌面宽度优先保持单行（先按宽度渐进隐藏倒计时、单位、历史总量与上下文进度条），仅在窄窗才折到第二行或切为 2×2 网格。 */
+@container (max-width: 1480px) {
+  .appStatusBar:has(.usageWindow:nth-child(3)) { padding-inline: 10px; gap: 6px; }
+  .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary { gap: 4px; }
+  .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary .quotaTime,
+  .appStatusBar:has(.usageWindow:nth-child(3)) .usageUnit { display: none; }
+}
+@container (max-width: 1140px) {
+  .appStatusBar:has(.usageWindow:nth-child(3)) .usageTotal,
+  .appStatusBar:has(.usageWindow:nth-child(3)) .statusGitSync,
+  .appStatusBar:has(.usageWindow:nth-child(3)) .ctxMiniChip .ctxBarTrack { display: none; }
+  .appStatusBar:has(.usageWindow:nth-child(3)) .usageWindow { padding: 0 7px; gap: 4px; }
+}
+@container (max-width: 1020px) {
+  .usageUnit { display: none; }
+}
+@container (max-width: 910px) {
   .appStatusBar:has(.usageWindow:nth-child(3)) .statusBarRight { display: contents; }
   .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSep { display: none; }
   .appStatusBar:has(.usageWindow:nth-child(3)) .statusQuotaGroup {
@@ -347,20 +386,21 @@
     height: auto;
     min-height: 22px;
     padding-block: 1px;
+    border-radius: var(--radius-sm);
+    overflow: visible;
     flex-wrap: wrap;
     justify-content: flex-end;
     row-gap: 4px;
-    column-gap: 5px;
+    column-gap: 4px;
   }
 }
-@container (max-width: 1240px) {
-  .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary { column-gap: 5px; }
-  .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary .quotaTime { display: none; }
+@container (max-width: 900px) {
+  .usageTotal, .statusGitSync { display: none; }
 }
-@container (max-width: 1020px) {
-  .usageUnit { display: none; }
+@container (max-width: 780px) {
+  .quotaSummary .quotaTime { display: none; }
 }
-@container (max-width: 920px) {
+@container (max-width: 660px) {
   .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary {
     display: grid;
     grid-template-columns: repeat(2, auto);
@@ -369,12 +409,6 @@
     gap: 4px 6px;
     padding-block: 2px;
   }
-}
-@container (max-width: 900px) {
-  .usageTotal, .statusGitSync { display: none; }
-}
-@container (max-width: 780px) {
-  .quotaSummary .quotaTime { display: none; }
 }
 @container (max-width: 600px) {
   .ctxMiniChip .ctxBarTrack, .usageDetails svg { display: none; }
@@ -386,13 +420,15 @@
   .usageWindow { padding: 0 7px; }
   .usageSession { display: none; }
   .usageSession + .usageToday::before { display: none; }
+}
+@container (max-width: 440px) {
+  .statusBarRight { flex: 0 1 auto; }
+}
+@container (max-width: 380px) {
   .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary {
     grid-template-columns: auto;
     gap: 4px 0;
   }
-}
-@container (max-width: 440px) {
-  .statusBarRight { flex: 0 1 auto; }
 }
 .ctxMiniChip:hover:not(:disabled) { color: var(--ink); }
 .ctxMiniChip.tier70 { background: var(--blue-soft); color: var(--blue); }
@@ -457,12 +493,9 @@
   overflow-wrap: anywhere;
   cursor: pointer;
   border-radius: var(--radius-xs);
-  color: var(--ink-body);
+  color: inherit;
 }
 .workStep summary .workIcon { flex: none; }
-.workStep details > summary:hover { color: var(--ink); }
-.workStep details[open] > summary { color: var(--ink); font-weight: 500; }
+.workStep details[open] > summary { font-weight: 500; }
 .workStep details > .activityDetail { margin: 5px 0 3px 25px; }
-.workStep .workStepStatus[data-status="failed"] { color: var(--red); font-weight: var(--fw-medium); }
-.workStep .workStepStatus[data-status="running"] { color: var(--blue); font-weight: var(--fw-medium); }
-.workStep .workStepStatus[data-status="waiting"] { color: var(--amber); font-weight: var(--fw-medium); }
+.workStep .workStepStatus { color: inherit; font-weight: var(--fw-medium); }

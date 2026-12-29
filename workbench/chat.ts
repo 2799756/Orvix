@@ -2629,10 +2629,42 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   // ============ 推送事件接收 ============
+  // 流式增量没有模型分词计数。仅统计收到的新文本，避免快照、历史回填和首包抬高速度。
+  const liveTPS = ref('0')
+  let sampleText: ((text:string)=>void) | undefined
+  if (!state.paneID) watch([current, () => active.value?.Started, () => active.value?.Status, pageHidden, servicesOpen], (_, __, cleanup) => {
+    if (pageHidden.value || servicesOpen.value || active.value?.Status !== '进行中') return
+    let timer: number | undefined
+    const interval = 2000
+    let start = 0, tokens = 0
+    function reset() {
+      window.clearInterval(timer)
+      timer = undefined
+      tokens = 0
+      liveTPS.value = '0'
+    }
+    function update() {
+      if (!tokens) return reset()
+      const now = performance.now()
+      liveTPS.value = (tokens * 1000 / (now - start)).toFixed(1)
+      start = now
+      tokens = 0
+    }
+    sampleText = text => {
+      if (timer === undefined) {
+        start = performance.now()
+        timer = window.setInterval(update, interval)
+        return
+      }
+      for (const char of text) tokens += /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(char) ? 1 : 0.25
+    }
+    cleanup(() => { sampleText = undefined; reset() })
+  }, {immediate:true})
   if(!state.paneID)window.receiveDelta = (id, text) => {
     const s = saved.value.find(s => s.ID === id)
     if (!s || s.Detached || !busy(s)) return
     s.Partial += text
+    if (current.value === id && text) sampleText?.(text)
     if (current.value === id && !pageHidden.value && !scrollLocked.value) scroll()
   }
 
@@ -5298,7 +5330,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     messageQuery, loadingHistory, historyDelayed, historyHTML, partialHTML, expandedReplies, toggleReplyDetails, historyRows, historyOffset, loadOlder, newerCount, loadNewer,
     messageOffset, historyError, fetchingHistory, prefetchHistory:paged.prefetch, cancelHistoryHover:paged.cancelHover, selectedSnapshot,
     matchingMessages, reuseMessage, select, markSessionViewed, reconcile, create, newSession, resetSession,
-    quickPrompt, changeModel, canCompact, canSwitchLocalHistory, contextChipTitle,
+    quickPrompt, changeModel, canCompact, canSwitchLocalHistory, contextChipTitle, liveTPS,
     localHistory, compact, confirmCompact, closeDraft, retryPrompt, resetAgent, selectLead,
     activeEffort, fastTier, canImage, attachment, attach, pasteImage,
     paths, cursor, commandHints, quoteOption, suffix, options, suggest,

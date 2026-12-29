@@ -309,12 +309,48 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .usageModal progress::-webkit-progress-value { background: var(--blue); border-radius: var(--radius-pill); }
 .usageContext { display: grid; gap: 8px; }
 .usageContext progress { width: 100%; height: 7px; accent-color: var(--blue); }
-.usageFailed { color: var(--amber); font-size: var(--fs-xs); font-weight: var(--fw-medium); }
+.usageHistoryHead {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap;
+}
+.usageHistoryTitle { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.usageHistoryTitle > strong { font-size: var(--fs-base); font-weight: var(--fw-semibold); color: var(--ink); letter-spacing: var(--ls-heading); }
 .usageHistory .tableCard { overflow-x: auto; }
-.usageHistory .dataTable { min-width: 510px; }
-.usageHistory .dataTable :is(th, td) { padding-inline: 6px; }
-.usageHistory .usageModelName { max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.usageHistory .dataTable :is(th, td):nth-last-child(-n+4) { text-align: right; white-space: nowrap; }
+.usageHistory .usageCallTable { table-layout: fixed; min-width: 560px; }
+.usageHistory .usageCallTable col.colTime { width: 104px; }
+.usageHistory .usageCallTable col.colModel { width: auto; }
+.usageHistory .usageCallTable col.colTtft { width: 114px; }
+.usageHistory .usageCallTable col.colDuration { width: 114px; }
+.usageHistory .usageCallTable col.colTps { width: 90px; }
+.usageHistory .usageCallTable col.colTokens { width: 132px; }
+.usageHistory .usageCallTable :is(th, td) { padding: 9.5px 10px; }
+.usageHistory .usageCallTable :is(th, td):first-child { padding-left: 16px; }
+.usageHistory .usageCallTable :is(th, td):last-child { padding-right: 16px; }
+.usageHistory .usageCallTable thead th {
+  padding-block: 9px;
+  border-bottom: 1px solid var(--line-strong);
+}
+.usageHistory .usageCallTable :is(th, td):nth-last-child(-n+4) { text-align: right; white-space: nowrap; }
+.usageHistory .usageCallTable tbody tr.usageCallRow td { transition: background-color .12s ease; }
+.usageHistory .usageCallTable tbody td.usageTimeCell { color: var(--ink-2); font-size: var(--fs-sm); white-space: nowrap; }
+.usageHistory .usageCallTable tbody tr.usageCallRow:hover td.usageTimeCell { color: var(--ink); }
+.usageModelCell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.usageHistory .agentIcon.sm {
+  filter: grayscale(1);
+  width: 22px; height: 22px; border-radius: var(--radius-xs);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.usageHistory .agentIcon.sm svg { width: 13px; height: 13px; }
+.usageHistory .agentIcon.sm[data-agent="Codex"] svg { width: 14px; height: 14px; }
+.usageHistory .usageModelName {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ink); font-weight: var(--fw-medium);
+}
+.usageMetricCell { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.usageDurPart + .usageDurPart { margin-left: 3px; }
+.usageMetricUnit { color: var(--muted-soft); font-size: var(--fs-xs); font-weight: var(--fw-normal); margin-left: 1px; }
+.usageDash { color: color-mix(in srgb, var(--muted) 42%, transparent); user-select: none; }
+.usageTokenVal { color: var(--ink); font-weight: var(--fw-semibold); line-height: 1.2; letter-spacing: -.008em; }
+:root[data-density=compact] .usageHistory .usageCallTable :is(th, td) { padding-block: 6.5px; }
 .quotaItem { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-control); margin-top: 13px; }
 .quotaItemHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .quotaWinLeft { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
@@ -438,6 +474,15 @@ textarea.textField { line-height: 1.58; resize: vertical; }
   .usageBreakdown { grid-template-columns: repeat(2, 1fr); }
   .usageModal .trendCard .rowBetween { flex-wrap: wrap; gap: 8px; }
   .quotaCardHead { flex-wrap: wrap; }
+  .usageHistory .usageCallTable { min-width: 584px; }
+  .usageHistory .usageCallTable col.colTime { width: 74px; }
+  .usageHistory .usageCallTable col.colTtft { width: 96px; }
+  .usageHistory .usageCallTable col.colDuration { width: 96px; }
+  .usageHistory .usageCallTable col.colTps { width: 76px; }
+  .usageHistory .usageCallTable col.colTokens { width: 108px; }
+  .usageHistory .usageCallTable :is(th, td) { padding-inline: 6px; }
+  .usageHistory .usageCallTable :is(th, td):first-child { padding-left: 12px; }
+  .usageHistory .usageCallTable :is(th, td):last-child { padding-right: 12px; }
 }
 
 /* 统一全站数据表格卡片：14px 苹果圆角、柔光浅表头与轻量隔行底色 */

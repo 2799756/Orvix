@@ -649,6 +649,13 @@ test('用量中心与设置弹框统一采用双栏大窗布局，切换用量�
   assert.match(history, /class="filterBar"/)
   assert.match(history, /class="usageEmpty"/)
 
+  vm.range = '全部'
+  vm.rows = [{At: Date.now(), Agent: 'Codex', Model: 'demo', Stage: '回答', Failed: true, Millis: 100}]
+  const table = (await renderPanel(vm)).split('class="usageHistory"')[1].split('</table>')[0]
+  assert.doesNotMatch(table, /阶段|回答/)
+  assert.match(table, /class="usageModelName" title="demo">[^<]+<\/span>/)
+  assert.doesNotMatch(table, /未完成|usageFailed/)
+
   const dialogsCSS = readFileSync(require.resolve('./styles/dialogs.css'), 'utf8')
   const settingsCSS = readFileSync(require.resolve('./styles/settings.css'), 'utf8')
   const accountsCSS = readFileSync(require.resolve('./styles/accounts.css'), 'utf8')
@@ -657,6 +664,55 @@ test('用量中心与设置弹框统一采用双栏大窗布局，切换用量�
   assert.doesNotMatch(dialogsCSS, /\.usageTabs\b|\.settingsModal\s*\{[^}]*840px/)
   assert.doesNotMatch(settingsCSS, /\.globalSettingsModal\s*\{/)
   assert.doesNotMatch(accountsCSS, /\.modalCard\.agentPage\s*\{/)
+})
+
+test('用量中心调用记录跨日连续显示、换算长耗时并统一数值列排版', async () => {
+  const {vm} = panel()
+  const now = new Date()
+  const todayAt = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 10, 16, 10).getTime()
+  const todayFailAt = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 10, 6, 16).getTime()
+  const oldAt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 4, 11, 41, 17).getTime()
+
+  vm.showUsage(true)
+  vm.usageTab = '调用记录'
+  vm.range = '全部'
+  vm.rows = [
+    {
+      At: todayAt, Agent: 'Codex', Model: 'gpt-6.3-astra', Millis: 131700, FirstTextMillis: 3700,
+      OutputMillis: 10000, StreamTokens: 970, Failed: false,
+      Tokens: {inputTokens: 240000, outputTokens: 8906, cachedInputTokens: 180000, reasoningOutputTokens: 0, totalTokens: 248906},
+    },
+    {
+      At: todayFailAt, Agent: 'Antigravity', Model: 'gemini-4-neon', Millis: 14500, FirstTextMillis: 365, Failed: true,
+      Tokens: {inputTokens: 16000, outputTokens: 889, cachedInputTokens: 0, reasoningOutputTokens: 0, totalTokens: 16889},
+    },
+    {
+      At: oldAt, Agent: 'Antigravity', Model: 'gemini-4-neon', Millis: 1261500, Failed: false,
+      Tokens: {inputTokens: 14800000, outputTokens: 127992, cachedInputTokens: 0, reasoningOutputTokens: 0, totalTokens: 14927992},
+    },
+  ]
+
+  const html = (await renderPanel(vm)).split('class="usageHistory"')[1].split('</table>')[0]
+  assert.match(html, /共 3 条/)
+  assert.doesNotMatch(html, /未完成|isFailed|isLong|isFast|usageTokenTrack|isHigh/)
+  assert.doesNotMatch(html, /usageDateRow|usageDateMeta/)
+  assert.match(html, /title="\d{4}\/\d{2}\/\d{2} 11:41:17"/)
+  assert.match(html, /10:16:10/)
+  assert.equal(html.match(/class="usageCallRow"/g)?.length, 3)
+  const text = html.replace(/<[^>]*>/g, '')
+  assert.match(text, /Token\/秒/)
+  assert.match(text, /3\.7秒2分12秒/)
+  assert.match(text, /365毫秒14\.5秒/)
+  assert.match(text, /21分2秒/)
+  assert.match(html, /title="131\.7 秒"/)
+  assert.match(html, /title="970 个 Token 用时 10 秒"/)
+  assert.match(html, /class="usageMetricCell"[^>]*>(?:<!--\[-->)?97\.0/)
+  assert.match(html, /class="usageTokenVal"/)
+  assert.doesNotMatch(html, /<td class="mono">/)
+
+  vm.rows = [0, 456, 59999, 3599999, 40790000].map(Millis => ({ At: todayAt, Agent: 'Codex', Millis }))
+  const durations = Array.from(vm.recentCallRows, row => row.timings[1].parts.map(p => p.value + p.unit).join(''))
+  assert.deepEqual(durations, ['0毫秒', '456毫秒', '1分钟', '1小时', '11小时19分'])
 })
 
 test('归档续聊直接发送，拒绝时保留草稿，确认后留在原会话', () => {
@@ -2130,6 +2186,38 @@ test('底部状态栏用量按主 Agent 和账号隔离，仅展示倒计时并�
   assert.doesNotMatch(svcBar,/statusGit|ctxMiniChip|quotaSummary|usageWindow|quotaRefresh/)
   assert.match(svcBar,/class="usageToday">今日 1\.6M</)
   assert.match(svcBar,/class="usageTotal">历史 48\.2M</)
+})
+
+test('底部状态栏精简 Antigravity 冗长额度窗口名并在悬浮提示保留原名',async()=>{
+  const {vm,window}=panel()
+  const now=Date.now()
+  window.receiveWorkspace({
+    State:{Projects:[{ID:'p',Name:'示例项目'}]},Selected:1,
+    Chats:[{...vm.active,ID:1,Lead:'Antigravity',Project:'p'}],
+    Limits:[
+      {Agent:'Antigravity',Name:'Gemini Models weekly',Remaining:89.4,Reset:now+(5*24+21)*3600_000-5000},
+      {Agent:'Antigravity',Name:'Gemini Models 5h',Remaining:59,Reset:now+(60+19)*60_000-5000},
+      {Agent:'Antigravity',Name:'Claude and GPT models weekly',Remaining:50,Reset:now+(24+4)*3600_000-5000},
+      {Agent:'Antigravity',Name:'Claude and GPT models 5h',Remaining:100,Reset:0},
+    ],
+  })
+  vm.current=1
+  assert.deepEqual(Array.from(vm.agentUsage.windows,w=>w.name),[
+    'Gemini Models weekly',
+    'Gemini Models 5h',
+    'Claude and GPT models weekly',
+    'Claude and GPT models 5h',
+  ])
+  assert.deepEqual(Array.from(vm.agentUsage.windows,w=>w.shortName),[
+    'Gemini 周',
+    'Gemini 5h',
+    'Claude/GPT 周',
+    'Claude/GPT 5h',
+  ])
+  assert.match(vm.agentUsage.windows[2].title,/Claude and GPT models weekly/)
+  const quotaBtn=(await renderPanel(vm)).split('class="quotaSummary"')[1].split('</button>')[0]
+  assert.match(quotaBtn,/class="quotaName">Gemini 周<[^]*?class="quotaName">Gemini 5h<[^]*?class="quotaName">Claude\/GPT 周<[^]*?class="quotaName">Claude\/GPT 5h</)
+  assert.doesNotMatch(quotaBtn,/class="quotaName">[^<]*(Models|and GPT)/)
 })
 
 test('顶栏实时用量摘要聚合今日 Token、上下文占比与额度告警', () => {

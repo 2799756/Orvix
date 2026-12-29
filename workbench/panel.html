@@ -809,6 +809,7 @@
         <span class="ctxBarTrack"><span class="ctxBarFill" :class="contextMeter.tier" :style="{width:Math.min(100,contextMeter.percent)+'%'}"></span></span>
         <strong>{{ contextMeter.percent }}%</strong>
       </button>
+      <span class="statusTPS" title="按当前对话收到的文本估算每秒生成的 Token 数，每 2 秒更新一次">TPS ≈ {{ liveTPS }}</span>
     </div>
     <div class="statusBarRight">
       <button type="button" class="usageDetails" :class="{ warn: topUsage.danger }" :title="topUsage.title" @click="scope=''; showUsage(true)">
@@ -823,7 +824,7 @@
         <button v-if="agentUsage.windows.length" type="button" class="quotaSummary" :title="agentUsage.quota?.title || ''" @click="scope=''; showUsage(true); usageTab='账号额度'">
           <span v-for="q in agentUsage.windows" :key="q.name" class="usageWindow" :class="{ expired: q.expired }" :title="q.title">
             <span aria-hidden="true" class="quotaRing" :class="{ low: q.low, critical: q.critical, expired: q.expired }" :style="{'--remaining': q.expired ? '0%' : q.remaining+'%'}"></span>
-            <span class="quotaName">{{ q.name }}</span>
+            <span class="quotaName">{{ q.shortName || q.name }}</span>
             <span v-if="q.expired" class="quotaExpired">{{ q.countdown || '已重置' }}</span>
             <template v-else>
               <strong :class="{ low: q.low, critical: q.critical }">余 {{ q.remaining }}%</strong>
@@ -1355,28 +1356,51 @@
             </div>
           </div>
           <div v-else class="usageHistory">
-            <div class="rowBetween"><strong>最近调用</strong><small>每个会话保留 256 条 · 最多显示 {{ recentCallLimit }} 条</small></div>
+            <div class="usageHistoryHead">
+              <div class="usageHistoryTitle">
+                <strong>最近调用</strong>
+                <span v-if="recentCalls.length" class="subtlePill">{{ filtered.length > recentCalls.length ? '近 ' + recentCalls.length + ' / ' + filtered.length + ' 条' : '共 ' + recentCalls.length + ' 条' }}</span>
+              </div>
+              <small>每个会话保留 256 条 · 最多显示 {{ recentCallLimit }} 条</small>
+            </div>
             <div v-if="!recentCalls.length" class="usageEmpty">
               <svg aria-hidden="true" viewBox="0 0 64 40"><path d="M3 36h58"/><rect x="10" y="20" width="9" height="16" rx="3"/><rect x="27" y="5" width="9" height="31" rx="3"/><rect x="44" y="13" width="9" height="23" rx="3"/></svg>
               <strong>当前范围内无调用记录</strong>
             </div>
             <div v-else class="tableCard">
-              <table class="dataTable">
-                <thead><tr><th>时间</th><th>模型</th><th>阶段</th><th title="从发出请求到收到首段文本">首字</th><th title="整次调用耗时">耗时</th><th title="每秒输出 Token 数，按可计时文本段汇总">TPS</th><th>Token</th></tr></thead>
-                <tbody v-memo="[recentCalls]">
-                  <tr v-for="(r, idx) in recentCalls" :key="idx">
-                    <td>{{ new Date(r.At).toLocaleString() }}</td>
+              <table class="dataTable usageCallTable">
+                <colgroup>
+                  <col class="colTime">
+                  <col class="colModel">
+                  <col class="colTtft">
+                  <col class="colDuration">
+                  <col class="colTps">
+                  <col class="colTokens">
+                </colgroup>
+                <thead><tr><th>时间</th><th>模型</th><th title="从发出请求到收到首段文本">首字</th><th title="整次调用耗时">耗时</th><th title="每秒输出 Token 数，按可计时文本段汇总">Token/秒</th><th>Token</th></tr></thead>
+                <tbody v-memo="[recentCallRows]">
+                  <tr v-for="item in recentCallRows" :key="item.key" class="usageCallRow">
+                    <td class="usageTimeCell" :title="item.fullTime">{{ item.clock }}</td>
                     <td>
-                      <div class="rowGap">
-                        <span class="agentIcon sm" role="img" :aria-label="r.Agent" :title="r.Agent" :data-agent="r.Agent" v-html="agentIconSvg(r.Agent)"></span>
-                        <span class="usageModelName" :title="r.Model">{{ formatModelName(r.Model, r.Agent) || '默认模型' }}</span>
+                      <div class="usageModelCell">
+                        <span class="agentIcon sm" role="img" :aria-label="item.raw.Agent" :title="item.raw.Agent" :data-agent="item.raw.Agent" v-html="agentIconSvg(item.raw.Agent)"></span>
+                        <span class="usageModelName" :title="item.raw.Model">{{ formatModelName(item.raw.Model, item.raw.Agent) || '默认模型' }}</span>
                       </div>
                     </td>
-                    <td>{{ r.Stage }} <span v-if="r.Failed" class="usageFailed">未完成</span></td>
-                    <td>{{ r.FirstTextMillis ? (r.FirstTextMillis < 1000 ? r.FirstTextMillis + 'ms' : (r.FirstTextMillis / 1000).toFixed(1) + 's') : '—' }}</td>
-                    <td>{{ (r.Millis / 1000).toFixed(1) }}s</td>
-                    <td :title="r.OutputMillis && r.StreamTokens ? r.StreamTokens + ' 输出 Token / ' + r.OutputMillis + 'ms' : '无可计时的文本流'">{{ r.OutputMillis && r.StreamTokens ? (r.StreamTokens * 1000 / r.OutputMillis).toFixed(1) : '—' }}</td>
-                    <td class="mono">{{ r.Tokens?.totalTokens?.toLocaleString() ?? '—' }}</td>
+                    <td v-for="(duration, index) in item.timings" :key="index" class="usageMetricCell" :title="duration?.fullTitle">
+                      <template v-if="duration">
+                        <span v-for="p in duration.parts" :key="p.unit" class="usageDurPart">{{ p.value }}<span class="usageMetricUnit">{{ p.unit }}</span></span>
+                      </template>
+                      <span v-else class="usageDash">—</span>
+                    </td>
+                    <td class="usageMetricCell" :title="item.tpsTitle">
+                      <template v-if="item.tps">{{ item.tps }}</template>
+                      <span v-else class="usageDash">—</span>
+                    </td>
+                    <td class="usageTokenCell" :title="item.tokensTitle">
+                      <span v-if="item.tokensText" class="usageTokenVal">{{ item.tokensText }}</span>
+                      <span v-else class="usageDash">—</span>
+                    </td>
                   </tr>
                 </tbody>
               </table>
