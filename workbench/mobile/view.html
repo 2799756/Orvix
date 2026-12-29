@@ -56,7 +56,7 @@
       <button class="icon-btn search" :aria-label="searching?'关闭搜索':'搜索任务'" @click="toggleSearch"><svg><use :href="searching?'#close':'#search'"/></svg></button>
       <button v-if="!searching && !canWrite" class="icon-btn refresh" aria-label="刷新任务" @click="refresh(true)"><svg><use href="#refresh"/></svg></button>
     </header>
-    <nav v-if="searching || filter!=='全部'" aria-label="任务状态">
+    <nav aria-label="任务状态">
       <button v-for="tab in tabs" :key="tab" class="m-filter-chip" :aria-pressed="filter===tab" @click="setFilter(tab)">{{tab}}</button>
     </nav>
     <main class="scroll feed" :class="{ 'has-fab': !searching && canWrite }" ref="feed" @touchstart.passive="pullStart" @touchmove.passive="pullMove" @touchend.passive="pullEnd" @touchcancel.passive="pullCancel">
@@ -68,7 +68,7 @@
         <span class="card-dot" aria-hidden="true"></span>
         <span class="card-main">
           <span class="card-top">
-            <strong>{{s.title||'未命名任务'}}</strong>
+            <strong><span v-if="hasDraft(s.id)" class="draft-tag">草稿</span>{{s.title||'未命名任务'}}</strong>
             <time>{{displayTime(s.time)}}</time>
           </span>
           <span v-if="s.status!=='已完成' || (demo && !activeProjectChip && s.project)" class="card-meta">
@@ -94,7 +94,16 @@
   </template>
 
   <template v-else>
-    <header class="bar">
+    <header v-if="finding" class="bar message-find">
+      <label class="find">
+        <input ref="findInput" v-model="findQuery" type="search" aria-label="查找已加载的消息" placeholder="查找已加载的消息" @keydown.esc="toggleFind" @keydown.enter.prevent="!$event.isComposing && moveHit($event.shiftKey?-1:1)">
+        <output v-if="findQuery.trim()">{{hits.length ? (hitIndex+1)+'/'+hits.length : '无结果'}}</output>
+      </label>
+      <button class="icon-btn previous-hit" aria-label="上一条匹配消息" :disabled="hits.length<2" @click="moveHit(-1)"><svg><use href="#down"/></svg></button>
+      <button class="icon-btn" aria-label="下一条匹配消息" :disabled="hits.length<2" @click="moveHit(1)"><svg><use href="#down"/></svg></button>
+      <button class="icon-btn" aria-label="关闭查找" @click="toggleFind"><svg><use href="#close"/></svg></button>
+    </header>
+    <header v-else class="bar">
       <button v-if="paired" class="icon-btn m-back-btn" aria-label="返回任务列表" @click="go('list')"><svg><use href="#back"/></svg></button>
       <div class="bar-title">
         <div class="bar-title-row">
@@ -125,6 +134,7 @@
           <span>{{changes?'会话':'变更'}}</span>
         </button>
         <button v-if="canStop && (changes || !maySend)" :disabled="stopDisabled" class="icon-btn m-stop-pill bar-stop" aria-label="停止任务" @click="stop"><svg aria-hidden="true"><use href="#stopped"/></svg></button>
+        <button v-if="!changes" class="icon-btn" aria-label="查找消息" @click="toggleFind"><svg><use href="#search"/></svg></button>
         <button class="icon-btn" aria-label="刷新会话" @click="refresh(true)"><svg><use href="#refresh"/></svg></button>
       </div>
     </header>
@@ -141,7 +151,7 @@
         <p v-if="active.status==='失败' && ((active.summary && active.summary!=='失败') || !active.messages.length)" class="failure">{{active.summary && active.summary!=='失败' ? active.summary : '任务执行失败'}}</p>
         <button v-if="before" :disabled="loading" class="earlier" @click="historyPage">{{loading?'加载中…':'加载更早的消息'}}</button>
         <div class="m-empty compact" v-if="!detailPending && !conversation.length && active.status!=='失败' && active.status!=='运行中' && active.status!=='待回复'">{{active.summary==='历史暂不可用'?active.summary:'暂无消息'}}</div>
-        <article v-for="(msg,index) in conversation" :key="msg.processKey ? active.id+'-'+msg.processKey : index" :class="msg.role" @click.stop="tapMessage(msg.processKey ? active.id+'-'+msg.processKey : String(index), msg.text, $event)">
+        <article v-for="(msg,index) in conversation" :key="msg.processKey ? active.id+'-'+msg.processKey : index" :class="[msg.role, {'find-hit':currentHit===index}]" @click.stop="tapMessage(msg.processKey ? active.id+'-'+msg.processKey : String(index), msg.text, $event)">
           <details v-if="msg.process?.length" class="m-process" :key="!!msg.live ? 'live' : 'saved'">
             <summary>
               <svg class="m-process-chev" aria-hidden="true"><use href="#down"/></svg>
@@ -160,6 +170,7 @@
           <div v-else-if="msg.text" class="body">{{msg.text}}</div>
           <div v-if="msg.text && selectedMsg === (msg.processKey ? active.id+'-'+msg.processKey : String(index))" class="msg-actions">
             <button type="button" class="msg-copy-btn" @click.stop="copyText(msg.text)"><svg aria-hidden="true"><use href="#copy"/></svg>复制</button>
+            <button v-if="maySend && !busy && !pending" type="button" class="msg-copy-btn msg-reuse" @click.stop="reuseMessage(msg.text, msg.role==='assistant')">{{msg.role==='assistant'?'引用回复':draft?'追加到草稿':'填入输入框'}}</button>
           </div>
         </article>
         <div class="live" v-if="active.status==='运行中'" role="status" aria-label="任务运行中"><i></i><i></i><i></i><span v-if="!online">等待主机连接…</span></div>

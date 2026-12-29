@@ -117,6 +117,26 @@ function writeSavedProject(demo: boolean, id: string) {
   } catch {}
 }
 
+// 直接标记渲染后的文本节点，保留 Markdown 链接、代码块和复制按钮。
+function findTextRanges(body: HTMLElement, term: string) {
+  const ranges: Range[] = []
+  if (!term) return ranges
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+  const pattern = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu')
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.parentElement?.closest('button')) continue
+    for (const match of (node.nodeValue || '').matchAll(pattern)) {
+      const range = new Range()
+      range.setStart(node, match.index)
+      range.setEnd(node, match.index + match[0].length)
+      ranges.push(range)
+      // 避免单字符搜索在超长输出中创建过多 DOM Range。
+      if (ranges.length >= 1000) return ranges
+    }
+  }
+  return ranges
+}
+
 function setup() {
   const demo = __DEMO__
   const paired = ref(demo)
@@ -245,15 +265,45 @@ function setup() {
     !!active.value?.approval &&
     !active.value?.questions?.length
   )
-  const draftKey = () => page.value === 'new'
-    ? 'new:' + projectKey.value
-    : (projectKey.value ? projectKey.value + ':' : '') + id.value
+  // 文字只保留在当前标签页，按主机、项目和会话隔离。图片仍只放内存。
+  const draftPrefix = 'orvix.mobile.draft:' + (demo ? 'demo' : hubPath) + ':'
+  const sessionDraftKey = (session: string | null) => draftPrefix + JSON.stringify([host.value, projectKey.value, session])
+  const draftKey = () => sessionDraftKey(page.value === 'new' ? null : id.value)
+  // 列表会随事件流更新，只在初始化时读取一次本标签页的草稿。
+  try {
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const key = sessionStorage.key(i)
+      if (key?.startsWith(draftPrefix)) drafts.value[key] = sessionStorage.getItem(key) || ''
+    }
+  } catch {}
+  function saveDraft(key: string, value: string) {
+    drafts.value[key] = value
+    try {
+      if (value) sessionStorage.setItem(key, value)
+      else sessionStorage.removeItem(key)
+    } catch {
+      try { sessionStorage.removeItem(key) } catch {}
+    }
+  }
+  function clearDrafts() {
+    drafts.value = {}
+    try {
+      for (let i = sessionStorage.length - 1; i >= 0; i--) {
+        const key = sessionStorage.key(i)
+        if (key?.startsWith(draftPrefix)) sessionStorage.removeItem(key)
+      }
+    } catch {}
+  }
   const supportsPhotos = computed(() => (demo || !!tools.caps.value.images) && ['Codex', 'Antigravity'].includes(pick.current?.agent || ''))
   const attachment = usePhotos(draftKey, () => supportsPhotos.value && !tools.busy.value && !tools.pending.value, notice)
   const readyToSend = computed(() => !attachment.processing.value && (attachment.photos.value.length ? supportsPhotos.value : !!draft.value.trim()))
+  function hasDraft(session: string) {
+    const key = sessionDraftKey(session)
+    return !!drafts.value[key]?.trim() || attachment.hasPhotos(key)
+  }
   const draft = computed({
     get: () => drafts.value[draftKey()] || '',
-    set: v => { drafts.value[draftKey()] = v },
+    set: (v: string) => saveDraft(draftKey(), v),
   })
   const sessions = computed(() => rows.value.filter(s =>
     (!demo || !demoProjectFilter.value || s.project === demoProjectFilter.value) &&
@@ -311,6 +361,66 @@ function setup() {
   const selectedMsg = ref('')
   const pullY = ref(0)
 
+  const finding = ref(false)
+  const findInput = ref<HTMLInputElement>()
+  const findQuery = ref('')
+  const hitIndex = ref(0)
+  const hits = computed(() => {
+    const term = findQuery.value.trim().toLowerCase()
+    if (!term) return []
+    return conversation.value.flatMap((msg, i) => msg.text?.toLowerCase().includes(term) ? [i] : [])
+  })
+  const currentHit = computed(() => hits.value[hitIndex.value])
+  function toggleFind() {
+    finding.value = !finding.value
+    selectedMsg.value = ''
+    findQuery.value = ''
+    if (finding.value) void nextTick(() => findInput.value?.focus())
+  }
+  function moveHit(step: number) {
+    const count = hits.value.length
+    if (count) hitIndex.value = (hitIndex.value + step + count) % count
+  }
+  watch([page, id], () => { if (finding.value) toggleFind() })
+  watch(findQuery, () => { hitIndex.value = 0 })
+  watch(() => hits.value.length, count => {
+    if (hitIndex.value >= count) hitIndex.value = 0
+  })
+  const hitText = computed(() => currentHit.value === undefined ? '' : conversation.value[currentHit.value]?.text)
+  watch([currentHit, findQuery, hitText], ([index, query], [oldIndex, oldQuery], onCleanup) => {
+    if (index === undefined) return
+    const body = document.querySelector<HTMLElement>('#messages .find-hit .body')
+    if (!body) return
+    const ranges = findTextRanges(body, query.trim())
+    if (ranges.length && typeof Highlight !== 'undefined' && CSS.highlights) {
+      CSS.highlights.set('message-match', new Highlight(...ranges))
+      onCleanup(() => CSS.highlights.delete('message-match'))
+    }
+    // 流式回复更新时刷新标记，保留用户正在阅读的位置。
+    if (index === oldIndex && query === oldQuery) return
+    const box = document.getElementById('messages')
+    const rect = ranges[0]?.getBoundingClientRect()
+    if (box && rect?.height) {
+      box.scrollTop += rect.top - box.getBoundingClientRect().top - (box.clientHeight - rect.height) / 2
+    } else body.scrollIntoView({ block: 'center' })
+  }, { flush: 'post' })
+
+  function reuseMessage(text: string, quote = false) {
+    if (!maySend.value || !text || tools.busy.value || tools.pending.value) return
+    const insert = quote ? text.replace(/\r\n?/g, '\n').replace(/^/gm, '> ') + '\n\n' : text
+    draft.value = draft.value ? draft.value + '\n' + insert : insert
+    selectedMsg.value = ''
+    if (finding.value) toggleFind()
+    void nextTick(() => {
+      const editor = document.querySelector<HTMLElement>('.reply [aria-label="回复任务"]')
+      if (!editor) return
+      editor.focus()
+      if (editor instanceof HTMLTextAreaElement) editor.setSelectionRange(editor.value.length, editor.value.length)
+      else window.getSelection()?.collapse(editor, editor.childNodes.length)
+      editor.scrollTop = editor.scrollHeight
+    })
+  }
+
   function pushSubHistory() {
     try {
       if (history.state?.orvix !== 'sub') history.pushState({ orvix: 'sub' }, '')
@@ -343,6 +453,7 @@ function setup() {
       if (page.value !== 'list') pushSubHistory()
       return
     }
+    if (finding.value) { toggleFind(); pushSubHistory(); return }
     if (page.value === 'detail' && tools.changes.value) {
       tools.changes.value = null
       pushSubHistory()
@@ -373,7 +484,8 @@ function setup() {
     const dy = Math.abs(t.clientY - edgeOrigin.y)
     edgeOrigin = null
     if (dx >= 68 && dy < dx * 0.6) {
-      if (page.value === 'detail' && tools.changes.value) tools.changes.value = null
+      if (finding.value) toggleFind()
+      else if (page.value === 'detail' && tools.changes.value) tools.changes.value = null
       else if (page.value !== 'list' && paired.value) go('list')
     }
   }
@@ -553,7 +665,7 @@ function setup() {
       writeSavedProject(demo, '')
     }
     rows.value = []
-    drafts.value = {}
+    clearDrafts()
     attachment.clearPhotos()
     picker.reset()
     usageCtl.reset()
@@ -602,7 +714,7 @@ function setup() {
       notice.value = '会话已不可用'
       return
     }
-    if (follow) bottom()
+    if (follow && !finding.value) bottom()
   }
 
   function applyDelta(raw: string, eventId: string, targetKey: string) {
@@ -804,7 +916,7 @@ function setup() {
       ;(document.activeElement as HTMLElement | null)?.blur?.()
       void tools.command(isNew ? 'new' : 'send', payload, result => {
         attachment.sentPhotos(key, pictures)
-        if (drafts.value[key]?.trim() === original) drafts.value[key] = ''
+        if ((drafts.value[key] || '').trim() === original) saveDraft(key, '')
         picker.accepted(editKey)
         if (isNew && page.value === 'new') {
           query.value = ''
@@ -909,6 +1021,7 @@ function setup() {
       if (!hubPath && (res.ok || res.status === 401 || res.status === 403)) lan.value = res.headers?.get?.('X-Orvix-LAN') === '1'
       if (res.status === 401 || res.status === 403) {
         switchingProject.value = false
+        clearDrafts()
         if (hubPath) { location.replace('/'); return }
         needsPairing.value = true
         pinPairing.value = res.headers?.get?.('X-Orvix-Pairing') === 'pin'
@@ -1162,7 +1275,7 @@ function setup() {
     notice,
     query,
     filter,
-    draft, iosEditor, draftKey,
+    draft, iosEditor, draftKey, hasDraft,
     project,
     projectId,
     isChat, hasStandalone, newChat,
@@ -1209,6 +1322,7 @@ function setup() {
     showScrollDown,
     onMessagesScroll,
     bottom,
+    finding, findInput, findQuery, hits, hitIndex, currentHit, toggleFind, moveHit, reuseMessage,
     selectedMsg,
     tapMessage,
     copyText,

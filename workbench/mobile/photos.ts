@@ -98,5 +98,6 @@ export function usePhotos(key: () => string, enabled: () => boolean, notice: Ref
   function sentPhotos(target: string, sent: string[]) {
     if (drafts.value[target] === sent) delete drafts.value[target]
   }
-  return { photos, processing, preview, fileInput, choosePhoto, readPhotos, pastePhotos, removePhoto, clearPhotos, sentPhotos }
+  const hasPhotos = (target: string) => !!drafts.value[target]?.length
+  return { photos, hasPhotos, processing, preview, fileInput, choosePhoto, readPhotos, pastePhotos, removePhoto, clearPhotos, sentPhotos }
 }
