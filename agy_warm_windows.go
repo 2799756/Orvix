@@ -36,7 +36,7 @@ func agyLaunchArgs(args []string, q agentRequest) ([]string, func(), error) {
 			return nil, nil, err
 		}
 	}
-	mode := "read"
+	mode := "read-acp"
 	if q.Review {
 		mode = "review"
 	} else if q.Write {

@@ -25,6 +25,7 @@ type secretGrant struct {
 	response bool
 }
 type secretScope struct {
+	resources     *attachmentSet
 	browserChatID int
 	history       *handoffHistory
 	historyOnly   bool

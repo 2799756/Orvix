@@ -2053,6 +2053,20 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		}
 		if packet.CLIBusy != "installCLI" && packet.CLIBusy != "updateCLI" && !reviewer.writing && store.schedule(packet.State.dirs, func(q agentRequest, dir string) error {
 			s := store.find(q.ID)
+			if q.Lead == "Codex" && q.Helper == "" && len(q.UploadedFiles) > 0 {
+				models := packet.Models
+				if catalog, ok := packet.Catalogs[q.Profile]; ok {
+					models = catalog.Models
+				} else if q.Profile != "" && (len(packet.Profiles) == 0 || q.Profile != packet.Profiles[0]) {
+					models = nil
+				}
+				for _, m := range models {
+					if (q.Model != "" && m.Model == q.Model) || (q.Model == "" && m.IsDefault) {
+						q.nativeAudio = m.SupportsAudioInput || slices.Contains(m.InputModalities, "audio")
+						break
+					}
+				}
+			}
 			q.predict = currentSettings().Agent.PromptSuggestions && s != nil && s.ParentID == 0 && q.Helper == "" && !q.Compact && !q.Plan && (q.Lead == "Codex" || q.Lead == "Claude Code")
 			if q.usesAgy() && isAgyGoogleID(q.agyProfile) {
 				if !packet.agySignedIn(q.agyProfile) {

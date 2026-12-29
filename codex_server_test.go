@@ -518,15 +518,15 @@ func TestStage2Attachments(t *testing.T) {
 		}
 	}
 	store := &chatStore{}
-	for _, path := range []string{".env", "../a.txt", "big.txt", "binary", "a.txt"} {
+	for i, path := range []string{".env", "../a.txt", "a.txt", "binary", "big.txt"} {
 		q := agentRequest{Project: "p", Lead: "Codex", Prompt: "问题", AttachedFiles: []string{path}}
-		err := store.handle(chatCommand{ID: 1, Action: "send", Request: q}, map[string]string{"p": dir})
-		if (err == nil) != (path == "a.txt") {
+		err := store.handle(chatCommand{ID: i + 1, Action: "send", Request: q}, map[string]string{"p": dir})
+		if (err == nil) != (path == "a.txt" || path == "big.txt" || path == "binary") {
 			t.Fatal(path, err)
 		}
 	}
-	m := store.items[0].Messages[0]
-	if m.Body != "问题" || !strings.Contains(m.Label, "a.txt") || !strings.Contains(store.queue[0].Prompt, "正文") {
+	m := store.items[len(store.items)-1].Messages[0]
+	if m.Body != "问题" || !strings.Contains(m.Label, "a.txt") || strings.Contains(store.queue[0].Prompt, "正文") || !strings.Contains(store.queue[0].Prompt, "a.txt") {
 		t.Fatal(m)
 	}
 }
@@ -562,22 +562,22 @@ func TestCommentarySequence(t *testing.T) {
 // TestLocalAttachments 验证本地附件无需项目路径，且与项目文件共享容量限制。
 func TestLocalAttachments(t *testing.T) {
 	dir := t.TempDir()
-	store := &chatStore{}
+	store := &chatStore{resourceDir: t.TempDir()}
 	content := strings.Repeat("x", maxTextKiB<<10)
-	q := agentRequest{Project: "p", Lead: "Codex", Prompt: "问题", UploadedFiles: []uploadedFile{{"folder/a.txt", content}}}
+	q := agentRequest{Project: "p", Lead: "Codex", Prompt: "问题", UploadedFiles: []uploadedFile{{Name: "folder/a.txt", Text: content}}}
 	if err := store.handle(chatCommand{ID: 1, Action: "send", Request: q}, map[string]string{"p": dir}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.queue[0].validate(dir); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(store.queue[0].Prompt, content) || !strings.Contains(store.items[0].Messages[0].Label, "folder/a.txt") {
+	if strings.Contains(store.queue[0].Prompt, content) || !strings.Contains(store.queue[0].Prompt, "folder/a.txt") || !strings.Contains(store.items[0].Messages[0].Label, "folder/a.txt") {
 		t.Fatal("缺少本地附件")
 	}
 	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := attachmentBlock(dir, []string{"b.txt"}, q.UploadedFiles); err == nil {
+	if _, err := store.fileBlock(&agentRequest{UploadedFiles: append(q.UploadedFiles, uploadedFile{Name: "b.txt", Text: "x"})}, dir); err == nil {
 		t.Fatal("合计超限")
 	}
 	q.ID = 2
@@ -587,7 +587,7 @@ func TestLocalAttachments(t *testing.T) {
 	}
 }
 
-// TestRunningAttachments 验证直接引导、排队转引导和正常出队均发送附件正文。
+// TestRunningAttachments 验证直接引导、排队转引导和正常出队均只发送附件引用。
 func TestRunningAttachments(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "p.txt"), []byte(strings.Repeat("a", 2<<20)+"项目内容"), 0600); err != nil {
@@ -597,8 +597,8 @@ func TestRunningAttachments(t *testing.T) {
 	for _, mode := range []string{"steer", "promote", "queue"} {
 		s := &chatSession{ID: 10, Lead: "Codex", Project: "p", Dir: dir, Status: "进行中", CanSteer: true, SendID: 5}
 		job := &agentJob{steer: make(chan steerInput, 1)}
-		store := &chatStore{items: []*chatSession{s}, jobs: agentSessions{10: job}}
-		cmd := chatCommand{Action: "enqueueFollow", ID: 10, SendID: 5, FollowID: 6, Request: agentRequest{Project: "p", Prompt: "检查", AttachedFiles: []string{"p.txt"}, UploadedFiles: []uploadedFile{{"a.txt", "上传内容"}}}}
+		store := &chatStore{resourceDir: t.TempDir(), items: []*chatSession{s}, jobs: agentSessions{10: job}}
+		cmd := chatCommand{Action: "enqueueFollow", ID: 10, SendID: 5, FollowID: 6, Request: agentRequest{Project: "p", Prompt: "检查", AttachedFiles: []string{"p.txt"}, UploadedFiles: []uploadedFile{{Name: "a.txt", Text: "上传内容"}}}}
 		if mode == "steer" {
 			cmd.Action = "steer"
 		}
@@ -623,7 +623,7 @@ func TestRunningAttachments(t *testing.T) {
 			body = input.block + input.text
 			store.update(agentEvent{ID: 10, steering: &steerResult{steerInput: input, ready: true}})
 		}
-		if !strings.Contains(body, "项目内容") || !strings.Contains(body, "上传内容") || s.Messages[0].Body != "检查" || !strings.Contains(s.Messages[0].Label, "a.txt") {
+		if strings.Contains(body, "项目内容") || strings.Contains(body, "上传内容") || !strings.Contains(body, "p.txt") || !strings.Contains(body, "a.txt") || s.Messages[0].Body != "检查" || !strings.Contains(s.Messages[0].Label, "a.txt") {
 			t.Fatal(mode)
 		}
 	}

@@ -383,6 +383,11 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
       tier:['','tier70','tier85','tier95'][level],warning:['','关注','建议压缩','临近上限'][level]}
   })
   const compactions=computed(()=>[...(active.value?.Compactions??[])].reverse())
+  watch(()=>[current.value,compactions.value[0]?.At] as const,([id,at],[prev,old])=>{
+    const record=compactions.value[0]
+    if(state.paneID||prev!==id||!at||at===old||!record?.Window||Date.now()-at>10000)return
+    showToast('上下文已自动压缩 '+Math.floor(record.Before*100/record.Window)+'% → '+Math.floor(record.After*100/record.Window)+'%',true)
+  })
   // 消耗预警始终按本机全部项目统计，不受报表筛选影响。
   const spending=computed(()=>{
     const now=new Date(), start=new Date(now.getFullYear(),now.getMonth(),1).getTime()

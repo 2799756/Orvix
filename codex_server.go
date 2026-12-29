@@ -63,6 +63,7 @@ type codexFrame struct {
 	Error          *struct{ Message string }
 }
 type codexModel struct {
+	SupportsAudioInput                    bool
 	InputModalities, AdditionalSpeedTiers []string
 	ServiceTiers                          []struct{ ID string }
 
@@ -333,6 +334,9 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 		return c.compact(thread, q.ID, emit)
 	}
 	input := codexInput(prompt, q.images())
+	if q.nativeAudio {
+		input = append(input, q.audioInput()...)
+	}
 	turn := rpcFields{"threadId": thread, "input": input, "serviceTierForTurn": "default"}
 	if q.FastTier != "" {
 		turn["serviceTierForTurn"] = q.FastTier
@@ -357,6 +361,7 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 	if q.Helper == "" && !q.Compact {
 		emit(turnStarted(q.ID, "Codex"))
 	}
+	var lastUsage, beforeCompact, window int64
 	read := c.read
 	if q.steer != nil {
 		ctx, cancel := context.WithCancel(ctx)
@@ -457,6 +462,12 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 			emit(agentEvent{ID: q.ID, Agent: "Codex", Activity: "连接异常，Codex 正在重试"})
 		case "thread/tokenUsage/updated":
 			if p.TurnID == response.Turn.ID && p.TokenUsage != nil {
+				if last := p.TokenUsage.Last; last != nil && last.Total > 0 {
+					if beforeCompact > last.Total && window > 0 && p.TokenUsage.ModelContextWindow == window {
+						emit(agentEvent{ID: q.ID, Agent: "Codex", autoCompact: &compactRecord{At: time.Now().UnixMilli(), Window: int(window), Before: int(beforeCompact), After: int(last.Total), Saved: int(beforeCompact - last.Total)}})
+					}
+					lastUsage, window, beforeCompact = last.Total, p.TokenUsage.ModelContextWindow, 0
+				}
 				timing.record(p.TokenUsage.Last)
 				emit(agentEvent{ID: q.ID, Agent: "Codex", Meter: p.TokenUsage})
 			}
@@ -495,6 +506,9 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 				continue
 			}
 			it := p.Item
+			if it.Type == "contextCompaction" && f.Method == "item/completed" && it.Status != "failed" && !q.Compact && q.Helper == "" {
+				beforeCompact = lastUsage
+			}
 			// 工具参数也会计入输出，无法拆分时丢弃尚未匹配的文本段。
 			if f.Method == "item/started" && it.Type != "agentMessage" && it.Type != "reasoning" {
 				timing.resetSegment()

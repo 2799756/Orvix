@@ -62,11 +62,13 @@ func (q agentRequest) images() []string {
 }
 
 type agentRequest struct {
-	timing          *outputTiming
-	requireOriginal bool
-	remoteMode      string
-	remote          bool // 远程请求禁止挂载桌面浏览器或密钥工具。
-	secretAPI       bool // 仅当前 API 消息显式请求时声明代调工具。
+	attachmentOffset int
+	nativeAudio      bool
+	timing           *outputTiming
+	requireOriginal  bool
+	remoteMode       string
+	remote           bool // 远程请求禁止挂载桌面浏览器或密钥工具。
+	secretAPI        bool // 仅当前 API 消息显式请求时声明代调工具。
 	// 分派使用本地历史，只有最终汇总可续接主线程。
 	summaryThread, summaryPrompt  string
 	history                       *handoffHistory
@@ -96,6 +98,7 @@ type agentRequest struct {
 	WorktreeDir                   string `json:",omitempty"`
 	ImageURLs, AttachedFiles      []string
 	UploadedFiles                 []uploadedFile
+	resources                     *attachmentSet
 	attachmentBytes               int // 后端拼入的附件块长度，单独计入附件额度。
 	parallel                      bool
 	Plan                          bool
@@ -150,6 +153,7 @@ func turnStarted(id int, agent string) agentEvent {
 }
 
 type agentEvent struct {
+	autoCompact                            *compactRecord
 	agySession                             string
 	predict                                bool
 	nativeTitle                            string
@@ -264,7 +268,11 @@ func agentArgs(name string) []string {
 
 // uploadedFile 的名称仅用于展示，不用于打开本地路径。
 type uploadedFile struct {
-	Name, Text string
+	Name   string
+	Text   string `json:",omitempty"`
+	ID     string `json:",omitempty"`
+	Size   int64
+	Source int `json:",omitempty"`
 }
 
 // fileCount 合并统计项目文件和本地文本。
@@ -277,8 +285,8 @@ func (q agentRequest) validate(dir string) error {
 	if q.ID <= 0 || q.Project == "" || !filepath.IsAbs(dir) {
 		return fmt.Errorf("项目已移除或目录无效")
 	}
-	if q.Lead == "API" && (q.RelayID == "" || q.Helper != "" || q.Second != "" || q.Write || q.Compact || q.fileCount() > 0 || q.Thread != "") {
-		return fmt.Errorf("API 连接仅支持独立文本对话")
+	if q.Lead == "API" && (q.RelayID == "" || q.Helper != "" || q.Second != "" || q.Write || q.Compact || len(q.AttachedFiles) > 0 || q.Thread != "") {
+		return fmt.Errorf("API 连接仅支持独立对话，不允许项目路径和写入权限")
 	}
 	if (q.Lead != "API" && agentArgs(q.Lead) == nil) || q.Helper != "" && (agentArgs(q.Helper) == nil || q.Helper == q.Lead) {
 		return fmt.Errorf("Agent 选择无效")
@@ -289,8 +297,8 @@ func (q agentRequest) validate(dir string) error {
 	if q.FastTier != "" && (q.Compact || q.Lead != "Codex" || q.Helper != "") {
 		return fmt.Errorf("Fast 仅支持独立 Codex 对话")
 	}
-	if len(q.images()) > 0 && (q.Compact || (q.Lead != "Codex" && q.Lead != "Antigravity") || q.Helper != "") {
-		return fmt.Errorf("图片仅支持独立 Codex 或 Antigravity 对话")
+	if len(q.images()) > 0 && (q.Compact || (q.Lead != "Codex" && q.Lead != "Antigravity" && q.Lead != "API") || q.Helper != "") {
+		return fmt.Errorf("请选择支持视觉输入的独立会话")
 	}
 	if q.FastTier != "" && q.FastTier != "fast" && q.FastTier != "priority" {
 		return fmt.Errorf("无效的服务等级")
@@ -455,6 +463,7 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 }
 
 type agentJob struct {
+	resources       *attachmentSet
 	secret          *secretRequest
 	agy             bool
 	edited          map[string][]writtenLine

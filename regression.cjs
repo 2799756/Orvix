@@ -6,6 +6,9 @@ const root=__dirname
 // 真机 CLI 测试单独按需运行，不能因修改同名源码而启动。
 const integration=new Set(['AgentCLIHelp','LocalCodexHandshake','CodexLocalThread'])
 const groups=[
+  [/^attachment_ocr\.ps1$/,['AttachmentWindowsPDF'],''],
+  [/^acp_(policy|tools|turn)\.go$/,['ACPAttachmentScope','ACPPolicy','ACPPermissionAndSteer','ACPDuplicateApproval','ACPSessionIsolation'],''],
+  [/^(?:attachment\w*|workbench|relay_secret|secret_request|browser_mcp|codex_steer)\.go$|^workbench\/(?:confirm|attachments)\.ts$/,['Attachment.*','RunningAttachments','LocalAttachments','Stage2Attachments','Relay.*','Secret.*'],'附件|回形针|引用对话'],
   [/^(auto_regression(_test)?|transport_windows)\.go$/,['AutoRegression.*','CodexVerification.*'],''],
   [/^chat_preview(_test)?\.go$|^workbench\/(browser\.ts|browser_pane\.html|styles\/browser\.css)$/,['ChatDemo','ChatPreview','ChatSVGPreview','SplitObserve'],'聊天 HTML|聊天文件|右侧内置浏览器'],
   [/^remote_.*\.go$|^internal\/notify\/|^workbench\/(remoteSettings\.ts|remote_settings\.html|mobile\/)/,['Remote.*','SplitObserve'],'手机控制'],
@@ -32,6 +35,7 @@ const groups=[
 ]
 const conversation=/^workbench\/(?:(?:chat|panel|composer|types|session_list|services)\.(?:ts|html)|styles\/(?:sidebar|composer|conversation)\.css|chatStream\.browser\.test\.cjs)$/
 const browserGroups=[
+  [/^workbench\/attachments\.ts$/,'desk','snapshotDelete,uploadSwitch,attachmentLink,attachmentPreview,attachmentPaste,referenceSend,referenceBody,referenceLive'],
   [/^workbench\/inspectUI\.cjs$/,'chatStream'],
   [/^workbench\/inspectUI\.cjs$/,'workflow'],
   [/^workbench\/inspectUI\.cjs$/,'desk','split,settingsSmall,services,automation'],

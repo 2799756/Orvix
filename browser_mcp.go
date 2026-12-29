@@ -270,6 +270,9 @@ func (m *browserMCPServer) dispatch(ctx context.Context, req mcpRPCRequest) mcpR
 			if !scope.historyOnly {
 				tools = append(tools, secretTool())
 			}
+			if scope.resources != nil {
+				tools = append(tools, attachmentTool(), frameTool())
+			}
 			if scope.history != nil {
 				tools = append(tools, handoffReadTool())
 			}
@@ -312,6 +315,20 @@ func (m *browserMCPServer) callTool(ctx context.Context, name string, argsRaw js
 	}
 	textResult := func(s string) map[string]any {
 		return map[string]any{"content": []map[string]any{{"type": "text", "text": s}}, "isError": false}
+	}
+	if name == "attachment_read" || name == "attachment_frame" {
+		scope, ok := ctx.Value(secretScopeKey{}).(*secretScope)
+		if !ok || scope.resources == nil || scope.ctx.Err() != nil {
+			return nil, fmt.Errorf("当前任务没有附件访问权限")
+		}
+		if name == "attachment_frame" {
+			return scope.resources.frame(scope.ctx, argsRaw)
+		}
+		body, err := scope.resources.readMCP(scope.ctx, argsRaw)
+		if err != nil {
+			return nil, err
+		}
+		return textResult(body), nil
 	}
 	if name == "handoff_read" {
 		scope, ok := ctx.Value(secretScopeKey{}).(*secretScope)
@@ -639,13 +656,19 @@ func (m *browserMCPServer) callTool(ctx context.Context, name string, argsRaw js
 }
 
 // codexBrowserMCPArgs 为 Codex app-server 生成单次会话有效的内置浏览器 MCP 命令行覆盖参数。
-func codexBrowserMCPArgs(cfg *browserMCPConfig) ([]string, []string) {
+func codexBrowserMCPArgs(cfg *browserMCPConfig, resources *attachmentSet) ([]string, []string) {
 	if cfg == nil || cfg.URL == "" || cfg.Token == "" {
 		return nil, nil
 	}
 	args := []string{
 		"-c", "mcp_servers.orvix_browser.url=" + tomlString(cfg.URL),
 		"-c", `mcp_servers.orvix_browser.bearer_token_env_var="ORVIX_BROWSER_MCP_TOKEN"`,
+	}
+	// 仅免除本轮内置只读附件工具的二次审批。调用时仍校验 scope 和附件编号。
+	if resources != nil {
+		for _, tool := range []string{attachmentTool().Name, frameTool().Name} {
+			args = append(args, "-c", "mcp_servers.orvix_browser.tools."+tool+".approval_mode="+tomlString("approve"))
+		}
 	}
 	env := []string{"ORVIX_BROWSER_MCP_TOKEN=" + cfg.Token}
 	return args, env

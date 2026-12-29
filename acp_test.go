@@ -497,6 +497,42 @@ func TestACPCancel(t *testing.T) {
 	}
 }
 
+func TestACPAttachmentScope(t *testing.T) {
+	cfg := &browserMCPConfig{Token: "test-scope"}
+	set := &attachmentSet{}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	release := bindSecretScope(cfg, 42, &secretScope{ctx: ctx, resources: set, readOnly: true})
+	defer release()
+	turn := acpTurn{session: "current", q: agentRequest{ID: 42, Lead: "Antigravity", resources: set, browserMCP: cfg}}
+	req := `{"sessionId":"current","toolCall":{"toolCallId":"1","name":"call_mcp_tool","kind":"execute","title":"MCP Tool attachment_read","rawInput":{"ServerName":"orvix_browser","ToolName":"attachment_read"}},"options":[{"kind":"allow_once","optionId":"once"}]}`
+	check := func(input string, want bool) {
+		t.Helper()
+		p := turn.permission(acpFrame{Params: json.RawMessage(input)})
+		if (p != nil && p.attachment && p.allow == "once") != want {
+			t.Fatal(input, p)
+		}
+	}
+	check(req, true)
+	check(strings.ReplaceAll(req, "attachment_read", "attachment_frame"), true)
+	for _, old := range []string{"current", "orvix_browser", "call_mcp_tool", "execute", "allow_once", `ToolName":"attachment_read`} {
+		check(strings.Replace(req, old, "other", 1), false)
+	}
+	turn.q.ID++
+	check(req, false)
+	turn.q.ID--
+	turn.q.resources = &attachmentSet{}
+	check(req, false)
+	turn.q.resources = set
+	cancel()
+	check(req, false)
+	raw, err := restrictedAgyPolicy(t.TempDir(), "read-acp")
+	var policy agyPolicy
+	if err != nil || json.Unmarshal(raw, &policy) != nil || !slices.Contains(policy.Permissions.Ask, "mcp(*)") || !slices.Contains(policy.Permissions.Deny, "command(*)") || !slices.Contains(policy.Permissions.Deny, "write_file(*)") {
+		t.Fatal(err, string(raw))
+	}
+}
+
 // TestACPPolicy 不修改用户配置，不把永久放行复制到只读或审核调用中。
 func TestACPPolicy(t *testing.T) {
 	home := t.TempDir()

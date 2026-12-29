@@ -56,7 +56,16 @@ func restrictedAgyPolicy(base string, mode string) ([]byte, error) {
 		policy.ToolPermission = "request-review"
 	}
 	tools := []string{"write_file(*)", "command(*)", "unsandboxed(*)", "mcp(*)", "read_url(*)", "execute_url(*)"}
-	if mode == "accept-edits" {
+	if mode == "read-acp" {
+		// ACP 在发出授权请求后由宿主逐次判断，非附件 MCP 请求一律拒绝。
+		for _, rule := range tools {
+			if rule == "mcp(*)" {
+				policy.Permissions.Ask = append(policy.Permissions.Ask, rule)
+			} else {
+				policy.Permissions.Deny = append(policy.Permissions.Deny, rule)
+			}
+		}
+	} else if mode == "accept-edits" {
 		// 项目内编辑由 CLI 的 accept-edits 模式决定，命令及外部工具仍逐次审批。
 		policy.Permissions.Ask = append(policy.Permissions.Ask, tools[1:]...)
 	} else if mode == "review" {

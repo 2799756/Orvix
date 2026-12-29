@@ -7,6 +7,8 @@ import (
 )
 
 type steerInput struct {
+	files        []uploadedFile
+	paths        []string
 	id           int64
 	text         string
 	block, label string

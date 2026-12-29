@@ -3,7 +3,8 @@ import { createImageZoom } from './imageZoom'
 import { confirmAction } from './confirm'
 import { useHistoryWindow } from './history'
 import { useHistoryPages } from './historyPages'
-import { isSteer, maxAttachments, maxTextMiB, quoteID, standaloneChat } from './types'
+import {uploadAttachment,previewAttachment} from './attachments'
+import { isSteer, maxAttachments, standaloneChat } from './types'
 import { formatModelName } from './modelNames'
 import { createRelays } from './relays'
 import { createInstances } from './instances'
@@ -2204,12 +2205,28 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     })
     return rows
   })
-  // 编辑和引用只回填文字，保留当前草稿的发送设置。
-  function reuseMessage(body:string,quote=false){
+  // 编辑时恢复原消息资源，引用回复时仅追加文字。
+  async function reuseMessage(body:string,quote=false,message?:Message){
     const d=draft.value,s=active.value
     if(!s||s.Detached||s.Status==='已归档'||busy(s)||!d||d.loading||d.image||(!quote&&d.text))return
     const next=quote?(d.text?d.text+'\n':'')+body.replace(/^/gm,'> ')+'\n':body
     if(next.length>4000){notice.value='内容超过 4000 字符，请选择部分文字';return}
+    if(!quote&&message){
+      const files=[...(message.AttachedFiles||[]),...(message.UploadedFiles||[])]
+      const ids=message.ImageIDs||[]
+      if(files.length+ids.length+d.files.length>maxAttachments){notice.value='合计附件超过上限，请先移除部分附件';return}
+      if(ids.length){
+        if(!canImage.value){notice.value='当前模型不支持恢复图片，请先切换模型';return}
+        d.loading=true
+        try{
+          const images=await readChatImages(ids,'图片读取失败，请重试')
+          if(draft.value!==d||d.text||d.image||!canImage.value)return
+          d.images=images
+        }catch(e){notice.value=String(e);return}finally{d.loading=false}
+      }
+      d.files.push(...files)
+      if(!files.length&&!ids.length&&/附图|附件/.test(message.Label||''))notice.value='仅回填文字，请重新选择需要的附件'
+    }
     d.text=next
     nextTick(()=>editor.value?.focus())
   }
@@ -2619,13 +2636,12 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     reconcile({ preferredProject: projectId, preferredIndex: prevIndex, preserveView: services.workspaceView.value!=='chat' })
   }
 
-  // 仅回填本轮普通提问，不串用之前的附件、计划或加速设置。
+  // 只恢复本轮已绑定的附件，旧消息仅靠文件名无法还原。
   function retryPrompt(s: Session) {
     if (s.ID !== current.value || busy(s) || draft.value.text || draft.value.image || draft.value.loading) return
     const msg = s.Messages?.slice().reverse().find(m => m.User)
     if (!msg || msg.Maintenance || draft.value.files.length) return
-    reuseMessage(msg.Body)
-    if (/附图|附件/.test(msg.Label || '')) notice.value = '仅回填文字，请重新选择需要的附件'
+    void reuseMessage(msg.Body,false,msg)
   }
 
   // ============ 推送事件接收 ============
@@ -3134,11 +3150,21 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (!fastTier.value) return false
     return draft.value?.fast !== undefined ? draft.value.fast : defaultFastFor()
   })
-  const canImage = computed(() => activeLead.value === 'Antigravity'
+  const canImage = computed(() => activeLead.value === 'API' ? !!relay.selected : activeLead.value === 'Antigravity'
     ? team.value.length === 1 && !!state.agyCatalog.value?.Image
     : solo.value && !!selectedModel.value?.InputModalities?.includes('image'))
   const attachment = ref<HTMLInputElement>()
 
+  function viewResource(file:import('./types').Upload,history=false,source?:()=>void){
+    const owner=draft.value
+    previewAttachment(file,history?f=>{
+      if(!owner||owner!==draft.value||owner.loading||owner.files.length+owner.images.length>=maxAttachments)return showToast('当前无法添加附件')
+      if(owner.files.some(x=>typeof x!=='string'&&x.ID===f.ID))return showToast('已添加该附件')
+      owner.files.push(f)
+    }:undefined,file.Source?source:undefined,canImage.value?blob=>{
+      if(owner===draft.value)void attach(blob)
+    }:undefined)
+  }
   const folderInput = ref<HTMLInputElement>()
   // 读取选择结果后清空控件，允许再次选择相同文件。
   function readSelection(event:Event){
@@ -3148,57 +3174,53 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   // 统一处理选择、粘贴和内置浏览器截图，整批检查通过后再写入草稿。
+  const uploadErrors=new WeakMap<Draft,string>()
   async function attachFiles(files?:FileList | Blob[] | null) {
     const d = draft.value
-    if (!files?.length || !d || d.loading || !active.value || active.value.Detached || activeLead.value === 'API') return false
-    if (d.files.length + d.images.length + files.length > maxAttachments) {
-      notice.value = '每条消息最多附加 ' + maxAttachments + ' 个文件（含图片）'
+    if (!files?.length || !d || d.loading || !active.value || active.value.Detached) return false
+    const owner=active.value.ID
+    const fail=(message:string)=>{
+      if(draft.value===d){notice.value=message;uploadErrors.set(d,message)}
+      else showToast('原会话附件添加失败，'+message)
       return false
+    }
+    if (d.files.length + d.images.length + files.length > maxAttachments) {
+      return fail('每条消息最多附加 ' + maxAttachments + ' 个文件（含图片）')
     }
     const batch = Array.from<Blob>(files)
     const texts = batch.filter(file => !isImageFile(file)) as File[]
     const pictures = batch.filter(isImageFile)
     if (pictures.length && !canImage.value) {
-      notice.value = team.value.length > 1 ? '协作会话暂不支持图片，请切换到独立会话' : '当前模型不支持图片，请切换到支持图片的模型'
-      return false
-    }
-    const encoder = new TextEncoder()
-    const bytes = d.files.reduce((n,f) => n + (typeof f === 'string' ? 0 : encoder.encode(f.Text).length), 0)
-    if (bytes + texts.reduce((n,f) => n + f.size, 0) > maxTextMiB * 1024 * 1024) {
-      notice.value = '文本附件合计不能超过 ' + maxTextMiB + ' MiB'
-      return false
+      return fail(team.value.length > 1 ? '协作会话暂不支持图片，请切换到独立会话' : '当前模型不支持图片，请切换到支持图片的模型')
     }
     d.loading = true
     try {
       const uploads = []
       const images: string[] = []
       for (const file of texts) {
-        const Name = file.webkitRelativePath || file.name
-        let Text: string
-        try {
-          Text = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer())
-          if (Text.includes('\0')) throw Error()
-        } catch {
-          throw new Error(Name + ' 无法作为 UTF-8 文本读取')
-        }
-        uploads.push({Name, Text})
+        d.uploadStatus='正在保存 '+(uploads.length+1)+'/'+texts.length+' · '+file.name
+        uploads.push(await uploadAttachment(file.webkitRelativePath || file.name,file))
       }
       let total = d.images.reduce((sum, url) => sum + imageBytes(url), 0)
       for (const file of pictures) {
-        if (draft.value !== d || active.value?.Detached || !canImage.value) return false
         const image = await prepareImage(file)
         total += image.size
         if (total > maxMessageImageBytes) throw new Error('处理后图片合计超过 80 MiB，请分批发送')
         images.push(await imageDataURL(image))
       }
-      if (draft.value !== d || active.value?.Detached || (images.length && !canImage.value)) return false
+      if(drafts.value[owner]!==d||sessions.value.find(s=>s.ID===owner)?.Detached)return fail('原草稿已不可用')
+      if(images.length&&draft.value===d&&!canImage.value)return fail('当前模型不支持图片')
+      if(d.files.length+d.images.length+batch.length>maxAttachments)return fail('附件数量超过上限')
+      if(notice.value===uploadErrors.get(d))notice.value=''
+      uploadErrors.delete(d)
       d.files.push(...uploads)
       d.images.push(...images)
       return true
     } catch (error) {
-      if (draft.value === d) notice.value = error instanceof Error ? error.message : String(error)
-      return false
+      const message=error instanceof Error?error.message:String(error)
+      return fail(/Failed to fetch/i.test(message)?'附件上传失败，请检查连接后重试':message)
     } finally {
+      d.uploadStatus=undefined
       d.loading = false
     }
   }
@@ -3219,7 +3241,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (fresh || !active.value) newSession(project.value?.ID || standaloneChat)
       else select(active.value)
       const owner = draft.value
-      if (!owner || owner.loading || active.value?.Detached || activeLead.value === 'API') {
+      if (!owner || owner.loading || active.value?.Detached) {
         showToast('当前对话暂时无法附加截图')
         return
       }
@@ -3254,6 +3276,12 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       })
       return
     }
+    const raw=e.clipboardData?.getData?.('text/plain')||''
+    if(!e.clipboardData?.files?.length&&draft.value&&(raw.length+draft.value.text.length-((editor.value?.selectionEnd??0)-(editor.value?.selectionStart??0))>4000||/[A-Za-z0-9+/=_-]{2048}/.test(raw))){
+      e.preventDefault()
+      void attachFiles([new File([raw],'粘贴文本.txt',{type:'text/plain'})])
+      return
+    }
     const file = e.clipboardData?.files
     if (file?.length) {
       e.preventDefault()
@@ -3282,6 +3310,18 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       openPreview(src ? [src] : [],0)
     },
   })
+  if(!state.paneID&&typeof document!=='undefined'){
+    let previous:HTMLElement|null=null
+    watch(()=>!!lightbox.value,open=>{
+      if(open){
+        previous=document.activeElement as HTMLElement|null
+        nextTick(()=>document.querySelector<HTMLElement>('.lightboxVeil button:enabled')?.focus())
+      }else{
+        const trigger=previous
+        nextTick(()=>trigger?.isConnected&&trigger.focus({preventScroll:true}))
+      }
+    })
+  }
   // 在当前回复内按展示顺序循环切图。
   function stepPreview(delta: number) {
     const count = previewImages.value.length
@@ -3304,7 +3344,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
   async function attachPreview(img:HTMLImageElement){
     const target=draft.value,images=previewImages.value,index=previewIndex.value
-    if(!target||active.value?.Detached||activeLead.value==='API')return showToast('当前对话不支持图片附件')
+    if(!target||active.value?.Detached)return showToast('当前对话不支持图片附件')
     if(target.loading)return showToast('附件正在加载，请稍后再试')
     const blob=await previewPNG(img)
     if(target!==draft.value||images!==previewImages.value||index!==previewIndex.value)return
@@ -3718,20 +3758,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const raw = d.text
     const parsed = parseAppendCommand(raw)
     const text = override?.trim() ?? parsed?.text ?? raw.trim().replace(/^\/\//, '/')
-    return text || d.images.length ? text : undefined
-  }
-  // 纯文本 API 没有附件通道，先为用户正文留足空间，再平均分配引用预算。
-  function promptWithQuotes(d:Draft,prompt:string){
-    if(activeLead.value!=='API'||!d.files.length)return prompt
-    const budget=Math.floor((4000-prompt.length)/d.files.length)
-    const parts:string[]=[]
-    for(const file of d.files){
-      if(typeof file==='string'||!quoteID(file)){showToast('API 对话仅支持文本和对话引用');return}
-      const head=file.Text.slice(0,file.Text.indexOf('\n')+1)
-      if(budget<head.length+32){showToast('正文过长，无法容纳对话引用');return}
-      parts.push(file.Text.length<=budget?file.Text:head+'…'+file.Text.slice(head.length+1-budget))
-    }
-    return parts.join('')+prompt
+    return text || d.images.length ? text : d.files.length ? '请查看附件' : undefined
   }
   // 冒号不能用于 Windows 文件名，避免与同名文件冲突。
   const quoteOption = ':引用其他对话'
@@ -3998,12 +4025,12 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       notice.value = '模型不支持当前附件或 Fast，请移除后再发送'
       return
     }
-    if(lead==='API'&&(!relay.selected||d.files.some(f=>!quoteID(f))||d.images.length)){notice.value='请选择有效的 API 账号，仅支持文本对话';return}
+    if(lead==='API'&&(!relay.selected||d.files.some(f=>typeof f==="string"))){notice.value='请选择有效的 API 账号，项目路径暂不可用';return}
     if(unavailable.value.length){notice.value='请先连接 '+unavailable.value.join('、');return}
     if(accountIssue.value){notice.value=accountIssue.value.message;return}
     const rawPrompt = draftPrompt(d)
     if (s.Detached || rawPrompt === undefined || busy(s)) return
-    const prompt=promptWithQuotes(d,rawPrompt)
+    const prompt=rawPrompt
     if(prompt === undefined)return
     const ids=canImage.value && !d.images.length && !d.files.length ? unfinishedImages(s) : undefined
     const imageKey=ids && [s.ID,s.SendID,...ids].join('/')
@@ -4067,7 +4094,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         ImageURL: d.images.length===1?d.image:'',
         ImageURLs: d.images.length>1?[...d.images]:[],
         AttachedFiles:d.files.filter(f=>typeof f==='string'),
-        UploadedFiles:lead==='API'?[]:d.files.filter(f=>typeof f!=='string'),
+        UploadedFiles:d.files.filter(f=>typeof f!=='string'),
         FastTier: useFast ? fastTier.value : '',
         Plan: !!d.plan,
         Model: sendModel,
@@ -4357,7 +4384,12 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   function paletteKey(e: KeyboardEvent) {
     if (e.isComposing) return
     if (lightbox.value) {
-      if (e.key === 'Escape') {
+      if(e.key==='Tab'&&!state.paneID&&!ctxMenu.value.open){
+        const buttons=Array.from(document.querySelectorAll<HTMLButtonElement>('.lightboxVeil button:enabled'))
+        const i=buttons.findIndex(b=>b===document.activeElement)
+        e.preventDefault()
+        buttons[(i+(e.shiftKey?-1:1)+buttons.length)%buttons.length]?.focus()
+      }else if (e.key === 'Escape') {
         if (ctxMenu.value.open) closePopovers()
         else lightbox.value = ''
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -4817,7 +4849,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (pending.value.has(s.ID) || !s.SendID) return '等待本轮发送确认'
     if (d.text.length > 4000) return '消息最多 4000 字'
     if (d.loading) return '正在加载附件'
-    if (d.image && !canImage.value) return '请选择支持图片的独立 Codex 或 Antigravity 会话'
+    if (d.image && !canImage.value) return '请选择支持视觉输入的独立会话'
     const appendCmd = parseAppendCommand(d.text)
     if ((!appendCmd && d.text.trimStart().startsWith('/') && !d.text.trimStart().startsWith('//')) || suffix.value) return '请先完成命令或引用'
     return ''
@@ -4880,7 +4912,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (s.TreeApplying) return { kind: 'send', title: '正在应用到主目录', disabled: true }
     if (!busy(s)) return {
       kind: 'send', title: sendWithCtrl.value ? '发送 (Ctrl+Enter)' : '发送 (Enter)',
-      disabled: (!d.text.trim() && !d.images.length) || d.loading ||
+      disabled: (!d.text.trim() && !d.images.length && !d.files.length) || d.loading ||
         (activeLead.value === 'API' && !relay.selected) || !!accountIssue.value || !!unavailable.value.length,
     }
     if (pending.value.has(s.ID)) return { kind: 'stop', title: '正在发送', disabled: true }
@@ -4941,14 +4973,14 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const rawPrompt = draftPrompt(d, promptOverride)
     if (s.ID !== current.value || s.Detached || !busy(s) || submitting.has(s.ID) ||
         s.Progress === '正在停止' || rawPrompt === undefined || (steer ? !canSteer.value || steerBlock.value : followBlock.value)) return
-    const prompt=promptWithQuotes(d,rawPrompt)
+    const prompt=rawPrompt
     if(prompt === undefined)return
     const FollowID = ++serial
     const files = [...d.files]
     const attachments = {
       ImageURLs: [...d.images],
       AttachedFiles: files.filter(f => typeof f === 'string'),
-      UploadedFiles: activeLead.value==='API'?[]:files.filter(f => typeof f !== 'string')
+      UploadedFiles: files.filter(f => typeof f !== 'string')
     }
     submitting.set(s.ID, { id: FollowID, text: d.text, images: attachments.ImageURLs, files, steer })
     try {
@@ -5093,6 +5125,20 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (index < 0) notice.value = '图片暂时无法预览'
       else openPreview(images.map(img => img.src), index)
       return
+    }
+    const link=target?.closest?.<HTMLElement>('[data-project-file]')
+    const name=link?.dataset?.projectFile
+    if(name&&!link?.dataset.fileLine){
+      const index=Number(link?.closest<HTMLElement>('[data-message]')?.dataset.message)-messageOffset.value
+      const rows=active.value?.Messages
+      if(rows&&index>=0&&index<rows.length){
+        let start=index
+        while(start>0&&!rows[start].User)start--
+        const turn=rows[start].User?rows[start]:undefined
+        const matches=turn?.UploadedFiles?.filter(f=>f.Name===name||f.Name.endsWith('/'+name))||[]
+        if(matches.length===1&&!turn?.AttachedFiles?.includes(name))return viewResource(matches[0],true)
+        if(matches.length)return showToast('有同名文件，请从原消息的附件列表选择')
+      }
     }
     const file = services.chatFileActions(e,active.value)
     if (file) return file.open()
@@ -5332,7 +5378,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     matchingMessages, reuseMessage, select, markSessionViewed, reconcile, create, newSession, resetSession,
     quickPrompt, changeModel, canCompact, canSwitchLocalHistory, contextChipTitle, liveTPS,
     localHistory, compact, confirmCompact, closeDraft, retryPrompt, resetAgent, selectLead,
-    activeEffort, fastTier, canImage, attachment, attach, pasteImage,
+    activeEffort, fastTier, canImage, attachment, attach, pasteImage, viewResource,
     paths, cursor, commandHints, quoteOption, suffix, options, suggest,
     // 先持久化需求与会话的关联，再发送，避免重复点击造成重复计费。
     reserveSession: () => ++serial, setPreferenceRecorder,

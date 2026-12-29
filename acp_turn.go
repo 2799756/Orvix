@@ -392,6 +392,12 @@ func (c *acpClient) prompt(t *acpTurn, prompt string, decisions <-chan string) (
 					}
 				}
 				p := t.permission(f)
+				if p != nil && p.attachment {
+					if err := c.replyPermission(p.id, p.allow); err != nil {
+						return "", err
+					}
+					continue
+				}
 				if p == nil || decisions == nil || len(waiting) >= 16 {
 					if err := c.reject(f); err != nil {
 						return "", err

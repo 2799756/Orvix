@@ -220,7 +220,11 @@ func TestBrowserBridgeIPCAndClients(t *testing.T) {
 
 	// Codex CLI 参数不含明文令牌，令牌仅放进子进程环境。
 	cfg := &browserMCPConfig{URL: "http://127.0.0.1:42000/api/browser-mcp", Token: "tok-xyz"}
-	cArgs, cEnv := codexBrowserMCPArgs(cfg)
+	cArgs, cEnv := codexBrowserMCPArgs(cfg, nil)
+	withFiles, _ := codexBrowserMCPArgs(cfg, &attachmentSet{})
+	if len(withFiles) != 8 || withFiles[5] != `mcp_servers.orvix_browser.tools.attachment_read.approval_mode="approve"` || withFiles[7] != `mcp_servers.orvix_browser.tools.attachment_frame.approval_mode="approve"` {
+		t.Fatal(withFiles)
+	}
 	if len(cArgs) != 4 || strings.Contains(strings.Join(cArgs, " "), "tok-xyz") || len(cEnv) != 1 || cEnv[0] != "ORVIX_BROWSER_MCP_TOKEN=tok-xyz" {
 		t.Fatalf("Codex MCP 参数生成异常: args=%v env=%v", cArgs, cEnv)
 	}

@@ -73,7 +73,7 @@ function openNoticeNow(item: QueuedNotice) {
 }
 
 // 使用模态对话框隔离底层快捷键，只有明确点击确认才放行。
-export async function confirmAction(title: string, message: string, danger = false): Promise<boolean> {
+export async function confirmAction(title: string, message: string, danger = false, option?:{label:string;checked:boolean}): Promise<boolean> {
   const els = dialogElements()
   if (!els || els.dialog.open || els.dialog.onclose) return false
   const { dialog, titleEl, msgEl, cancelBtn, acceptBtn } = els
@@ -82,6 +82,14 @@ export async function confirmAction(title: string, message: string, danger = fal
   if (cancelBtn) {
     cancelBtn.hidden = false
     cancelBtn.textContent = '取消'
+  }
+  if(option){
+    const label=document.createElement('label'),box=document.createElement('input')
+    label.style.display='block'
+    box.type='checkbox'
+    box.onchange=()=>option.checked=box.checked
+    label.append(box,document.createTextNode(option.label))
+    msgEl.append(label)
   }
   acceptBtn.className = danger ? 'dangerBtn' : 'primaryBtn'
   acceptBtn.textContent = danger ? title : '确认'

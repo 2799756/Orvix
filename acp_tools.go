@@ -299,6 +299,7 @@ func (t *acpTurn) updateSteps(raw json.RawMessage) {
 }
 
 type acpPermission struct {
+	attachment    bool
 	id            json.RawMessage
 	allow, reject string
 	detail        string
@@ -313,11 +314,25 @@ func (t *acpTurn) permission(f acpFrame) *acpPermission {
 		ToolCall  acpToolCall
 		Options   []struct{ OptionID, Kind string }
 	}
-	if !t.q.Write || t.q.Lead != "Antigravity" || t.q.Plan || t.q.Compact ||
+	if t.q.Lead != "Antigravity" || t.q.Plan || t.q.Compact ||
 		json.Unmarshal(f.Params, &req) != nil || req.SessionID != t.session || req.ToolCall.ToolCallID == "" {
 		return nil
 	}
 	p := &acpPermission{id: f.ID}
+	// 只认 ACP 结构化工具标识。展示标题和模型生成的文字不能授予权限。
+	v := req.ToolCall
+	if cfg := t.q.browserMCP; cfg != nil && t.q.resources != nil && v.Name == "call_mcp_tool" && v.Kind == "execute" {
+		var input struct{ ServerName, ToolName string }
+		if json.Unmarshal(v.RawInput, &input) == nil && input.ServerName == "orvix_browser" && (input.ToolName == "attachment_read" || input.ToolName == "attachment_frame") {
+			if value, ok := secretScopes.Load(cfg.Token); ok {
+				scope := value.(*secretScope)
+				p.attachment = scope.browserChatID == t.q.ID && scope.resources == t.q.resources && scope.ctx.Err() == nil
+			}
+		}
+	}
+	if !t.q.Write && !p.attachment {
+		return nil
+	}
 	seen := make(map[string]bool)
 	for _, opt := range req.Options {
 		if opt.OptionID == "" || len(opt.OptionID) > 256 || seen[opt.OptionID] {
@@ -334,7 +349,9 @@ func (t *acpTurn) permission(f acpFrame) *acpPermission {
 	if p.allow == "" {
 		return nil
 	}
-	v := req.ToolCall
+	if p.attachment {
+		return p
+	}
 	p.preview = v.preview(t.dir, nil)
 	if tool := t.tools[v.ToolCallID]; tool != nil {
 		if v.Title == "" {

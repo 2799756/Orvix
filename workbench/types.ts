@@ -166,7 +166,8 @@ export type ActivityFile = { Path:string; Kind:'add'|'delete'|'update'|'move'; P
 export type Activity = { ID:string; Kind:'read'|'image'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'|'commentary'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number; Files?:ActivityFile[] }
 export type AgentTask = { Step:string; Status:'pending'|'inProgress'|'completed'|'skipped'|'failed' }
 export type Verification = { Status:'passed'|'failed'|'unverified'; Command?:string; ExitCode?:number; Hint?:string }
-export type Message = { At?:number; Millis?:number; LocalMillis?:number; Verification?:Verification; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Subtasks?:number[]; Context?: boolean; Unfinished?:boolean; Maintenance?: boolean; Steer?:boolean; HadTasks?:boolean; Fallback?:string; Role?:string; Done?:boolean; Label: string; Body: string; User: boolean }
+export type Upload={Name:string; Text?:string; ID?:string; Size?:number; Source?:number}
+export type Message = { UploadedFiles?:Upload[]; AttachedFiles?:string[]; At?:number; Millis?:number; LocalMillis?:number; Verification?:Verification; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Subtasks?:number[]; Context?: boolean; Unfinished?:boolean; Maintenance?: boolean; Steer?:boolean; HadTasks?:boolean; Fallback?:string; Role?:string; Done?:boolean; Label: string; Body: string; User: boolean }
 // 优先使用结构化标记，旧消息兼容带文件名和清理标记的引导标签。
 export function isSteer(m?:Message) {
   return !!m?.User && (m.Steer === true || m.Label==='你 · 引导' || m.Label?.startsWith('你 · 引导 · ') || m.Label?.startsWith('你 · 引导（图片已清理）'))
@@ -232,7 +233,7 @@ export type Session = {
   Finish?: {At:number;Millis:number;Checking:boolean}; TreeApplying?: boolean
   Automation?: {Mode:'auto'|'read'; Fast:boolean; Isolated:boolean}
   DevelopmentMode?: string; Parallel?: {Auto?:boolean;Path:string;Branch:string;Base:string;Start:string}
-  WorktreeDir?: string; Compactions?: { At: number; Before: number; After: number; Saved: number }[]
+  WorktreeDir?: string; Compactions?: { Window?:number; At: number; Before: number; After: number; Saved: number }[]
   Activities?: Activity[]
   Tasks?: AgentTask[]
   Follows?: FollowItem[] | null
@@ -312,7 +313,8 @@ export type Draft = {
   ce: string
   ae: string
   images: string[]
-  files: (string | {Name:string; Text:string})[]
+  uploadStatus?:string
+  files: (string | Upload)[]
   image?: string
   fast?: boolean
   loading?: boolean
@@ -500,6 +502,7 @@ export type ContextMenuState = {
 }
 
 export type WorkbenchCmd = {
+  SnapshotOwners?:number[]
   SecretName?:string
   SecretLabel?:string
   AllowSecretFile?:boolean
@@ -638,7 +641,7 @@ declare global {
 export type FollowItem = {
   Helper?:string; Second?:string; FastTier?:string
   AttachedFiles?: string[]
-  UploadedFiles?: {Name:string; Text:string}[]
+  UploadedFiles?: Upload[]
   ImageIDs?: string[]
   ID: number; Prompt: string; Plan: boolean; Paused: boolean; Full?: boolean
   Mode?: string
@@ -701,12 +704,13 @@ export type GlobalSettings = {
 
 // 图片、上传文本和项目文件共用同一条消息的附件数量额度。
 export const maxAttachments = 100
-export const maxTextMiB = 8
 
 // 内部对话归属标识，与后端保持一致，不加入项目列表。
 export const standaloneChat = ':chat'
 
 export function quoteID(file:Draft['files'][number]){
-  if(typeof file==='string'||!file.Text.startsWith('[引用对话 · '))return 0
+  if(typeof file==="string")return 0
+  if(file.Source)return file.Source
+  if(!file.Text?.startsWith('[引用对话 · '))return 0
   return Number(/^会话-(\d+)\.txt$/.exec(file.Name)?.[1]||0)
 }

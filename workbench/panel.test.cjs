@@ -21,7 +21,7 @@ function moduleScript(entry) {
 // 使用真实 Vue 响应式逻辑和模拟的窗口管道，避免启动外部模型。
 function panel(fetch, windowExtra, initialWorkspace) {
   const actions = []
-  const window = { setTimeout: (...args) => setTimeout(...args).unref(), clearTimeout, document: mockDialog(text => window.confirm(text)), workbenchCommand: async cmd => actions.push(cmd), ...windowExtra }
+  const window = { setInterval: (...args)=>setInterval(...args).unref(), clearInterval, setTimeout: (...args) => setTimeout(...args).unref(), clearTimeout, document: mockDialog(text => window.confirm(text)), workbenchCommand: async cmd => actions.push(cmd), ...windowExtra }
   let vm
   const runtime = { ...vue, createApp: ({setup}) => ({mount() { vm = vue.proxyRefs(setup()) }}) }
   const sandbox = {
@@ -2731,8 +2731,13 @@ test('输入区仅保留统一附件入口，模型菜单内可切换速度',asy
   assert.equal(vm.filePicker,false)
 })
 
+async function mockUpload(url,options){
+  if(String(url).startsWith('/api/chat/attachment?'))return {ok:true,json:async()=>({Name:decodeURIComponent(url.split('name=')[1]),ID:'test-id',Size:options.body.size})}
+  return {ok:true,text:async()=>'{}'}
+}
+
 test('运行中附件引导失败后可排队并恢复编辑',async()=>{
-  const {vm,push,actions,sandbox}=panel()
+  const {vm,push,actions,sandbox}=panel(mockUpload)
   Object.assign(sandbox,{TextDecoder,TextEncoder})
   const a={...vm.active,Status:'进行中',SendID:8,CanSteer:true}
   push([a])
@@ -2742,7 +2747,7 @@ test('运行中附件引导失败后可排队并恢复编辑',async()=>{
   vm.keydown({key:'Enter',ctrlKey:true,preventDefault(){}})
   const cmd=actions.at(-1)
   assert.equal(cmd.Action,'steer')
-  assert.equal(cmd.Request.UploadedFiles[0].Text,'正文')
+  assert.equal(cmd.Request.UploadedFiles[0].ID,'test-id')
   push([{...a,SteerID:cmd.FollowID,SteerError:'失败'}])
   assert.equal(vm.draft.files.length,2)
   vm.keydown({key:'Enter',preventDefault(){}})
@@ -2752,16 +2757,39 @@ test('运行中附件引导失败后可排队并恢复编辑',async()=>{
   assert.equal(vm.draft.files.length,0)
   await vm.removeFollow(a.ID,true)
   assert.equal(vm.draft.files[0],'b.go')
-  assert.equal(vm.draft.files[1].Text,'正文')
+  assert.equal(vm.draft.files[1].ID,'test-id')
 })
 
-test('文本附件最多 100 个，分批上传合计 8 MiB',async()=>{
-  const {vm,sandbox}=panel()
+test('上传切换会话保留原草稿，重试清除上传错误，编辑重发恢复附件',async()=>{
+  const {vm,push}=panel(mockUpload)
+  const a={...vm.active,ID:31,Status:'已完成'},b={...a,ID:32}
+  push([a,b]);vm.select(a)
+  const file=new File(['abc'],'test.txt')
+  const pending=vm.attachFiles([file])
+  vm.select(b)
+  assert.ok(await pending)
+  assert.equal(vm.draft.files.length,0)
+  vm.select(a)
+  const files=[...vm.draft.files]
+  assert.equal(files.length,1)
+  vm.draft.files=[]
+  vm.reuseMessage('问题',false,{UploadedFiles:files})
+  assert.equal(vm.draft.files[0].Name,'test.txt')
+  vm.draft.files=Array(100).fill('a')
+  await vm.attachFiles([file])
+  assert.match(vm.notice,/100/)
+  vm.draft.files=[]
+  await vm.attachFiles([file])
+  assert.equal(vm.notice,'')
+})
+
+test('附件最多 100 个，分批上传超过 8 MiB 只保留引用',async()=>{
+  const {vm,sandbox}=panel(mockUpload)
   Object.assign(sandbox,{TextDecoder,TextEncoder})
   await vm.attachFiles([new File(['x'.repeat(8*1024*1024)],'big.txt')])
   assert.equal(vm.draft.files.length,1)
   await vm.attachFiles([new File(['x'],'extra.txt')])
-  assert.equal(vm.draft.files.length,1)
+  assert.equal(vm.draft.files.length,2)
   vm.draft.files=[]
   await vm.attachFiles(Array.from({length:100},(_,i)=>new File(['a'],i+'.txt')))
   assert.equal(vm.draft.files.length,100)
@@ -2770,7 +2798,7 @@ test('文本附件最多 100 个，分批上传合计 8 MiB',async()=>{
 })
 
 test('回形针不查询项目，上传文件夹与项目引用分开发送',async()=>{
-  const {vm,actions,sandbox}=panel()
+  const {vm,actions,sandbox}=panel(mockUpload)
   Object.assign(sandbox,{TextDecoder,TextEncoder})
   const count=actions.length
   vm.pickFiles()
@@ -2785,7 +2813,7 @@ test('回形针不查询项目，上传文件夹与项目引用分开发送',asy
   const request=actions.at(-1).Request
   assert.deepEqual([...request.AttachedFiles],['src/a.ts'])
   assert.equal(request.UploadedFiles[0].Name,'docs/a.txt')
-  assert.equal(request.UploadedFiles[0].Text,'本地文本')
+  assert.equal(request.UploadedFiles[0].Text,undefined)
 })
 
 // 验证方向始终锁定在触发按钮上方、靠右保留边距，并将选中的推理强度滚入视野。
@@ -4523,6 +4551,7 @@ test('聊天文件不存在时显示中文提示',async()=>{
 test('日志文件链接普通点击定位，修饰键点击仅交给外部编辑器',async()=>{
   const calls=[]
   const {vm}=panel(async(url,options)=>{
+    if(url.startsWith('/api/prompts?'))return waveResponse([])
     calls.push([url,options.body])
     return waveResponse({Path:'a.ts',Content:'x',Lines:1,Size:1})
   })

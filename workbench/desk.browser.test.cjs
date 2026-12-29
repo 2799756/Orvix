@@ -136,6 +136,15 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       }
       return new Response(JSON.stringify(automations))
     }
+    if(url.startsWith('/api/chat/refs?'))return new Response('[2]')
+    if(url.startsWith('/api/chat/attachment?')){
+      const q=new URLSearchParams(url.split('?')[1])
+      if(opt.body){
+        const ID='upload-'+((window.uploads??=[]).push(opt.body)-1)
+        return new Response(JSON.stringify({Name:q.get('name'),Size:opt.body.size,ID}))
+      }
+      return new Response(window.uploads[Number(q.get('id').split('-')[1])])
+    }
     if(url.startsWith('/api/chat/history?')){
       const before=Number(new URLSearchParams(url.split('?')[1]).get('before'))
       const Start=Math.max(0,before-60)
@@ -209,6 +218,13 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
           ID:'search'+i,Kind:'search',Title:JSON.stringify(q)+' on Web',Status:'done',Millis:4500})),
         Body:'这是 NodeSeek 社区上的二手 VPS 转让帖。\\n\\n产品与价格\\n\\n- 商家：FxTransit\\n- 套餐：US NOVA\\n\\n### 风险与口碑\\n\\n- 核实 **流量周期** 和 **续费金额**。'}
     }
+    if(location.hash==='#attachmentLink'){
+      window.uploads=[new Blob([Uint8Array.of(0xd6,0xd0,0xce,0xc4)]),new Blob([Uint8Array.of(255,254,45,78,135,101)])]
+      Chats[0].Messages=[
+        {Label:'你',User:true,Body:'检查两个文件',UploadedFiles:[{Name:'100.txt',ID:'upload-0',Size:4},{Name:'200.txt',ID:'upload-1',Size:6}]},
+        {Label:'Codex',Body:'已读取 \x60100.txt\x60 和 \x60200.txt\x60。'}
+      ]
+    }
     if(location.hash==='#sentImages')Chats[0].Messages=[
       {User:true,Body:'这是纯文字消息',ImageIDs:[]},
       {User:true,Body:'',ImageIDs:['a','b','c','d','e']},
@@ -220,9 +236,9 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     }
     if(location.hash==='#referenceSend')Object.assign(Chats[1],{Messages:null,HistoryKey:'sample',HistoryCount:125})
     if(location.hash==='#referenceLive')Chats[1].Messages=null
-    if(location.hash==='#reference'||location.hash==='#referenceBody'){
+    if(location.hash.startsWith('#attachment')||location.hash==='#reference'||location.hash==='#referenceBody'){
       Chats[1].Messages=[
-        {Label:'你',User:true,Context:true,Body:'检查服务启动'},
+        {Label:'你',User:true,Context:true,Body:'检查服务启动 DEMO_PASSWORD=FAKE_ONLY Authorization: Bearer fake_token'},
         {Label:'Codex',Context:true,Done:true,Body:'正在检查前端启动命令和后端健康检查。'},
         {Label:'Orvix',Maintenance:true,User:true,Body:'内部维护信息'},
         {Label:'权限审批',Body:'待审批信息'}
@@ -351,6 +367,18 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       return
     }
     if(document.querySelector('[aria-label="Agent 收件箱"]'))throw Error('仍有收件箱入口')
+    if(location.hash==='#attachmentLink'){
+      for(const name of ['100.txt','200.txt']){
+        const link=$('[data-project-file="'+name+'"]')
+        if(!link)throw Error('缺少回复链接 '+name)
+        link.focus();link.click();await wait()
+        if($('.resourcePreview pre')?.textContent!=='中文')throw Error('附件定位或编码错误 '+name)
+        $('.resourcePreview').close();await wait()
+      }
+      await click('编辑重发')
+      if(!$('.attachStrip')?.textContent.includes('100.txt')||!$('.attachStrip')?.textContent.includes('200.txt'))throw Error('编辑未恢复附件')
+      return
+    }
     if(location.hash==='#sentImages'){
       const [text,images,mixed]=document.querySelectorAll('.msgItem.isUser')
       if(!text.querySelector('.userBubble')||text.querySelector('.sentImages')||images.querySelector('.userBubble'))throw Error('Unexpected bubble')
@@ -705,7 +733,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       }
       await chooseFast()
       if($('.planBody').scrollWidth>$('.planBody').clientWidth+1)throw Error('巡检表单溢出')
-      if(location.hash==='#automationSmall'||location.hash==='#automationInspect'){
+      if(['#automationSmall','#automationInspect'].includes(location.hash)){
         const start=$('.planEditor .planPrimary')
         start.scrollIntoView({block:'nearest'});await wait()
         reachable('.planEditor .planPrimary')
@@ -797,6 +825,30 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       for(const sel of ['.servicesPage','.serviceToolbar','.servicesBody']){
         if($(sel).scrollWidth>$(sel).clientWidth+1)throw Error(sel+' 横向溢出')
       }
+      return
+    }
+    if(location.hash==='#uploadSwitch'){
+      const original=window.fetch
+      let resolveUpload
+      const upload=()=>{
+        const files=new DataTransfer()
+        files.items.add(new File(['sample'],'record.txt'))
+        $('.composerInput').dispatchEvent(new ClipboardEvent('paste',{clipboardData:files,bubbles:true,cancelable:true}))
+      }
+      const select=async i=>{
+        Array.from(document.querySelectorAll('.sessionRow')).find(r=>r.innerText.includes(Chats[i].Title)).click()
+        await wait()
+      }
+      window.fetch=(url,opt)=>String(url).startsWith('/api/chat/attachment?')?Promise.reject(Error('Failed to fetch')):original(url,opt)
+      upload();await wait()
+      if(!document.body.innerText.includes('附件上传失败'))throw Error('离线失败未提示')
+      window.fetch=(url,opt)=>String(url).startsWith('/api/chat/attachment?')?new Promise(r=>resolveUpload=()=>r(original(url,opt))):original(url,opt)
+      upload();await wait()
+      await select(1)
+      resolveUpload();await wait()
+      if($('.attachStrip')?.textContent.includes('record.txt'))throw Error('附件串入其他草稿')
+      await select(0)
+      if(!$('.attachStrip')?.textContent.includes('record.txt')||document.body.innerText.includes('附件上传失败'))throw Error('切回后附件或提示异常')
       return
     }
     const box=$('.composerInput')
@@ -934,7 +986,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         caption.textContent='浅色预览'
         row.querySelector('.chatPreview img').dataset.imagePath=caption.dataset.imageLink
         row.append(caption)
-        caption.click()
+        caption.focus();caption.click()
       }else row.querySelector('.chatPreview img').click()
       await wait()
       const zoom=async deltaY=>{
@@ -1040,6 +1092,18 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     if($('button[aria-label="暂存草稿"]'))throw Error('删除最后一条暂存后未隐藏按钮')
     if($('.deskDialog'))throw Error('删除最后一条暂存后未关闭弹窗')
     if(box.value!=='保留这段需求')throw Error('删除暂存影响了当前草稿')
+    if(location.hash==='#snapshotDelete'){
+      $('.sessionRow').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:120,clientY:235}))
+      await wait();await click('删除会话');await wait()
+      const opt=$('#confirmDialog[open] input')
+      if(!opt||opt.checked||!$('#confirmMessage').textContent.includes('检查服务启动'))throw Error('删除会话未提示快照归属')
+      opt.click();$('#confirmCancel').click();await wait()
+      if(commands.some(c=>c.Action==='delete'))throw Error('取消时意外删除')
+      $('.sessionRow').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:120,clientY:235}))
+      await wait();await click('删除会话');await wait()
+      if($('#confirmDialog[open] input').checked)throw Error('删除复选框没有重置')
+      return
+    }
     if(location.hash==='#copyID'||location.hash==='#copyMenu'){
       let copied=''
       Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{copied=text}}})
@@ -1094,6 +1158,22 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       await wait()
     }
     if($('.deskDialog')||!$('.quoteLink')?.textContent.includes('检查服务启动')||box.value!=='保留这段需求'||sends.length)throw Error('未直接引用对话或改变了草稿')
+    if(location.hash==='#attachmentPreview'||location.hash==='#attachmentPaste'){
+      const chip=$('.quoteLink')
+      chip.focus();chip.click();await wait()
+      if(!$('.resourcePreview[open] pre')?.textContent.includes('检查服务启动')||!$('.resourcePreview').contains(document.activeElement))throw Error('快照预览或焦点异常')
+      const snapshot=await window.uploads[0].text()
+      if(/FAKE_ONLY|fake_token/.test(snapshot)||!snapshot.includes('[已遮盖]'))throw Error('快照未遮盖凭据')
+      if(location.hash==='#attachmentPreview')return
+      $('.resourcePreview').close();await wait()
+      if(document.activeElement!==chip)throw Error('关闭后焦点丢失')
+      const data=new DataTransfer()
+      data.setData('text/plain','超长粘贴'.repeat(3000))
+      box.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+      await wait()
+      if(box.value!=='保留这段需求'||!$('.attachStrip').textContent.includes('粘贴文本.txt'))throw Error('长文本未转为附件')
+      return
+    }
     if(location.hash==='#reference')return
     if(location.hash==='#referenceLive'){
       $('[aria-label="移除引用"]').click();await wait()
@@ -1102,7 +1182,9 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     }
     if(location.hash==='#referenceBody'){
       $('.sendBtn').click();await wait()
-      const text=JSON.parse(sends.at(-1)).Request.UploadedFiles[0].Text
+      const file=JSON.parse(sends.at(-1)).Request.UploadedFiles[0]
+      if(file.Text||!file.ID)throw Error('会话正文泄漏到发送请求')
+      const text=(await window.uploads.at(-1).text()).trim().split(String.fromCharCode(10)).map(line=>JSON.parse(line)).map(r=>r.role+'：'+r.text).join(' ')
       if(!text.includes('用户：检查服务启动')||!text.includes('Codex：正在检查前端启动命令')||/内部维护信息|待审批信息/.test(text))throw Error('引用正文筛选错误')
       if($('.sentFiles')?.textContent.trim()!=='@检查服务启动')throw Error('发送中未显示引用标题')
       const {SendID}=JSON.parse(sends.at(-1))
@@ -1118,7 +1200,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     }
     if(location.hash==='#referenceSend'){
       $('.sendBtn').click();await wait()
-      const req=JSON.parse(sends.at(-1)).Request,text=req.UploadedFiles[0].Text
+      const req=JSON.parse(sends.at(-1)).Request,text=await window.uploads.at(-1).text()
       if(req.Prompt!=='保留这段需求'||!text.includes('早期记录')||!text.includes('第 125 条消息'))throw Error('未随正文发送分页引用')
       return
     }
@@ -1302,7 +1384,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     ['childrenSingle','1280,760'],['childrenIdle','1440,820'],['childrenList','1440,820'],['children','1440,820'],['childrenSmall','570,660'],['typography','1360,840'],['searchReply','1200,920'],
     ['fullAccess','900,690'],['fullAccessMenu','570,620'],
     ['splitPicker','640,540'],['splitPickerWide','720,540'],['shortTerminal','640,480'],['fileDrawer','640,480'],['fileDrawerTall','680,720'],['fileDrawerWide','1320,800'],
-    ['snip','1180,800'],['snipNew','760,740'],['replyImage','1280,840'],['replySmall','570,700'],['replyPane','1360,850'],['gallery','1280,840'],['gallerySmall','570,700'],['gallerySave','1060,760'],['paste','1060,760'],['paneSend','1440,900'],['permission','1240,820'],['models','1440,900'],['fourNarrow','720,800'],['four','1440,920'],['drag','1120,760'],['dragNarrow','720,800'],['referenceBody','960,760'],['referenceSend','960,760'],['referenceLive','620,760'],['reference','960,760'],['mention','960,760'],['split','1440,900'],['verification','1150,810'],['chat','1150,810'],['markup','1280,840'],['small','610,760'],['narrow','720,800'],['quoteHover','720,760'],['copyMenu','900,760'],['copyID','720,760'],['quote','1060,760'],['stash','1060,760']]){
+    ['snip','1180,800'],['snipNew','760,740'],['replyImage','1280,840'],['replySmall','570,700'],['replyPane','1360,850'],['gallery','1280,840'],['gallerySmall','570,700'],['gallerySave','1060,760'],['paste','1060,760'],['paneSend','1440,900'],['permission','1240,820'],['models','1440,900'],['fourNarrow','720,800'],['four','1440,920'],['drag','1120,760'],['dragNarrow','720,800'],['snapshotDelete','820,710'],['uploadSwitch','1100,750'],['attachmentLink','900,720'],['attachmentPreview','620,720'],['attachmentPaste','960,760'],['referenceBody','960,760'],['referenceSend','960,760'],['referenceLive','620,760'],['reference','960,760'],['mention','960,760'],['split','1440,900'],['verification','1150,810'],['chat','1150,810'],['markup','1280,840'],['small','610,760'],['narrow','720,800'],['quoteHover','720,760'],['copyMenu','900,760'],['copyID','720,760'],['quote','1060,760'],['stash','1060,760']]){
     if(process.env.ORVIX_DESK_CASES&&!process.env.ORVIX_DESK_CASES.split(',').includes(name))continue
     const shot=path.join(dir,name+'.png')
     // 私有管道等待真实图片解码与编码，不依赖浏览器虚拟时钟。
@@ -1374,6 +1456,16 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         assert.deepEqual(result.value,[{op:'drag'},{op:'toggle'},{op:'toggle'},{op:'minimize'},{op:'resize',dir:'topLeft'}])
       }
       fs.writeFileSync(shot,Buffer.from((await request('Page.captureScreenshot')).data,'base64'))
+      if(name==='replySmall'&&status==='CHECK_OK'){
+        for(let i=0;i<9;i++){
+          for(const type of ['keyDown','keyUp'])await request('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',modifiers:i===8?8:0,windowsVirtualKeyCode:9})
+          assert.ok((await request('Runtime.evaluate',{expression:"!!document.activeElement.closest('.lightboxVeil')"})).result.value,'图片预览焦点越界')
+        }
+      }
+      if(name==='replySmall'&&status==='CHECK_OK'){
+        for(const type of ['keyDown','keyUp'])await request('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
+        assert.ok((await request('Runtime.evaluate',{expression:"document.activeElement.matches('[data-image-link]')"})).result.value,'预览关闭未恢复焦点')
+      }
       if(name==='stash'&&status==='CHECK_OK'){
         const evaluate=async expression=>(await request('Runtime.evaluate',{expression,returnByValue:true})).result.value
         const clickAt=async(x,y)=>{

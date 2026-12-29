@@ -236,6 +236,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	if (q.Lead == "Codex" || q.Lead == "Antigravity") && q.Helper == "" && !q.Compact {
 		job.steer = make(chan steerInput, 1)
 		q.steer = job.steer
+		job.resources = q.resources
 	}
 	job.agy = q.usesAgy()
 	sessions[q.ID] = job
@@ -451,6 +452,11 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			if name == "API" {
 				relay := q.relay
 				relay.idle = q.idle
+				if q.resources != nil || len(q.images()) > 0 {
+					relay.images = q.images()
+					relay.resources = q.resources
+					relay.backup = nil
+				}
 				if q.secretAPI {
 					relay.grant = (&secretScope{ctx: ctx, ask: askSecret, api: true}).request
 					relay.backup = nil
@@ -493,7 +499,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					turn.browserMCP = currentBrowserMCP(q.Project)
 					if turn.browserMCP != nil {
 						if !childMode {
-							scope := &secretScope{history: q.history, historyOnly: stage == "汇总", readOnly: !turn.Write, ctx: ctx, mask: &mask, ask: askSecret}
+							scope := &secretScope{resources: q.resources, history: q.history, historyOnly: stage == "汇总", readOnly: !turn.Write, ctx: ctx, mask: &mask, ask: askSecret}
 							defer bindSecretScope(turn.browserMCP, q.ID, scope)()
 						}
 						if turn.Write {
@@ -609,6 +615,9 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 						args = append(args, "--mcp-config", mcpFile)
 						if turn.browserMCP.SecretOnly {
 							tools := "mcp__orvix_browser__handoff_read"
+							if q.resources != nil {
+								tools += ",mcp__orvix_browser__attachment_read,mcp__orvix_browser__attachment_frame"
+							}
 							if stage != "汇总" {
 								tools += ",mcp__orvix_browser__request_secret"
 							}
@@ -654,7 +663,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			default:
 				turnCtx := ctx
 				if turn.browserMCP != nil {
-					mcpArgs, mcpEnv := codexBrowserMCPArgs(turn.browserMCP)
+					mcpArgs, mcpEnv := codexBrowserMCPArgs(turn.browserMCP, turn.resources)
 					args = append(args, mcpArgs...)
 					if len(mcpEnv) > 0 {
 						turnCtx = withExtraEnv(ctx, mcpEnv)

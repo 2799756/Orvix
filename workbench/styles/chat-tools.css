@@ -499,3 +499,14 @@
 .workStep details[open] > summary { font-weight: 500; }
 .workStep details > .activityDetail { margin: 5px 0 3px 25px; }
 .workStep .workStepStatus { color: inherit; font-weight: var(--fw-medium); }
+
+.resourcePreview {
+  margin:auto; width:min(740px,92vw); max-height:84vh; padding:14px;
+  color:var(--ink); background:var(--modal-bg); border:1px solid var(--line); border-radius:12px;
+}
+.resourcePreview::backdrop { background:rgb(0 0 0 / 45%) }
+.resourcePreview header { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+.resourcePreview strong { flex:1; min-width:65px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.resourcePreview pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:65vh; overflow:auto; user-select:text }
+.resourcePreview video,.resourcePreview audio { width:100%; max-height:62vh }
+.sentFiles .textBtn { max-width:100%; overflow-wrap:anywhere; white-space:normal; text-align:left }

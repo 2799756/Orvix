@@ -87,6 +87,11 @@ func startDashboard() (func(), error) {
 	go func() {
 		defer close(loopDone)
 		store, e := loadChats(filepath.Join(dir, "agent-sessions.json"))
+		if e == nil {
+			if err := collectResources(store.file, store.db, time.Now()); err != nil {
+				warnNotice("附件清理已跳过", "无法核对全部附件引用，已保留未确认的文件。", "")
+			}
+		}
 		d.mu.Lock()
 		d.history = store.db
 		d.mu.Unlock()
@@ -655,6 +660,10 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if path == "/api/chat/attachment" {
+		d.serveAttachment(out, r)
+		return
+	}
 	if path == "/api/chat-preview" && r.Method == "GET" {
 		if !d.serveChatPreview(out, r) {
 			fail(404, "图片已失效或不可访问")
@@ -832,6 +841,12 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 		switch r.URL.Path {
 		case "/api/chat/search":
 			return d.searchHistory(r)
+		case "/api/chat/refs":
+			source, _ := strconv.Atoi(r.URL.Query().Get("id"))
+			d.mu.Lock()
+			db := d.history
+			d.mu.Unlock()
+			return snapshotOwners(db, source)
 		case "/api/chat/history":
 			return d.historyPage(r)
 		case "/api/browser/state":

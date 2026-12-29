@@ -25,7 +25,9 @@ type relayInfo struct {
 	KeyCount                        int
 }
 type relayAccount struct {
-	grant func(context.Context, json.RawMessage) (string, error)
+	images    []string
+	resources *attachmentSet
+	grant     func(context.Context, json.RawMessage) (string, error)
 	relayInfo
 	Key       string
 	ExtraKeys []string `json:",omitempty"`
@@ -349,6 +351,13 @@ func (a relayAccount) call(ctx context.Context, path string, payload any, out an
 		if resp.StatusCode >= 500 {
 			return relayUnavailable{fmt.Sprintf("服务暂不可用（HTTP %d）", resp.StatusCode)}
 		}
+		if a.resources != nil && (resp.StatusCode == 400 || resp.StatusCode == 422) {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
+			detail := strings.ToLower(string(body))
+			if strings.Contains(detail, "tool") && (strings.Contains(detail, "not support") || strings.Contains(detail, "unsupported") || strings.Contains(detail, "不支持")) {
+				return errAttachmentToolsUnavailable
+			}
+		}
 		return fmt.Errorf("API 请求失败（HTTP %d）", resp.StatusCode)
 	}
 	bodyReader := io.LimitReader(resp.Body, 2<<20+1)
@@ -395,6 +404,33 @@ func (a relayAccount) turn(ctx context.Context, prompt string, stat *callStat) (
 			payload["system"] = replyGuidance
 		default:
 			payload["messages"] = []rpcFields{{"role": "system", "content": replyGuidance}, {"role": "user", "content": prompt}}
+		}
+	}
+	if len(a.images) > 0 {
+		parts := []rpcFields{}
+		textType := "text"
+		if a.Protocol == "responses" {
+			textType = "input_text"
+		}
+		if prompt != "" {
+			parts = append(parts, rpcFields{"type": textType, "text": prompt})
+		}
+		for _, url := range a.images {
+			switch a.Protocol {
+			case "responses":
+				parts = append(parts, rpcFields{"type": "input_image", "image_url": url})
+			case "messages":
+				head, data, _ := strings.Cut(url, ",")
+				parts = append(parts, rpcFields{"type": "image", "source": rpcFields{"type": "base64", "media_type": strings.TrimSuffix(strings.TrimPrefix(head, "data:"), ";base64"), "data": data}})
+			default:
+				parts = append(parts, rpcFields{"type": "image_url", "image_url": rpcFields{"url": url}})
+			}
+		}
+		if a.Protocol == "responses" {
+			payload["input"] = []any{rpcFields{"role": "user", "content": parts}}
+		} else {
+			msgs := payload["messages"].([]rpcFields)
+			msgs[len(msgs)-1]["content"] = parts
 		}
 	}
 	var r struct {

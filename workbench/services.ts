@@ -1527,8 +1527,12 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       items.push({
         label: '删除会话', danger: true,
         run: async () => {
-          if (await confirmAction('删除会话', '永久删除本地会话「' + s.Title + '」？', true)) {
-            void command('delete', s.ID, undefined, undefined, s.SendID)
+          const owners=await apiRequest<number[]>('/api/chat/refs?id='+s.ID).catch(()=>null)
+          const ids=Array.isArray(owners)?owners:[]
+          const option=ids.length?{label:'同时移除这些会话中已发送的引用快照',checked:false}:undefined
+          const refs=ids.length?'\n快照默认保留在 '+ids.map(id=>saved.value.find(row=>row.ID===id)?.Title||'#'+id).join('、')+'。草稿和已发送给模型的内容不受影响。':owners?'':'\n无法核对引用，已发送的快照会保留。'
+          if (await confirmAction('删除会话', '永久删除本地会话「' + s.Title + '」？'+refs, true,option)) {
+            void command('delete', s.ID, undefined, undefined, s.SendID,option?.checked?{SnapshotOwners:ids}:undefined)
           }
         },
       })
