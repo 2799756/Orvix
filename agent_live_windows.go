@@ -469,6 +469,12 @@ func liveAgentTurn(ctx context.Context, args []string, dir string, q agentReques
 		}
 		return "", err
 	}
+	if p.acp != nil && p.acp.missingEnd {
+		// 旧请求仍可能迟到，下一轮重新连接原生会话。
+		p.cancel()
+		<-p.done
+		return body, nil
+	}
 	ttl := 10 * time.Minute
 	if p.codex != nil {
 		ttl = 2 * time.Minute

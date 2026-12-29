@@ -265,7 +265,7 @@ func agyTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, dir,
 		prompt = "/compact"
 	}
 	body, err := c.runSession(s, q, dir, prompt, stat, decisions, emit)
-	if err == nil {
+	if err == nil && !c.missingEnd {
 		// 关闭超时只回收本进程，不重试已经执行完的任务。
 		timeout := time.AfterFunc(2*time.Second, cancel)
 		if closeErr := c.closeSession(s.SessionID); closeErr != nil && ctx.Err() == nil {
@@ -293,6 +293,7 @@ func (c *acpClient) runSession(s acpSession, q agentRequest, dir, prompt string,
 // prompt 同一事件循环串行处理回复、审批和运行中引导，始终按请求编号区分回执。
 func (c *acpClient) prompt(t *acpTurn, prompt string, decisions <-chan string) (answer string, err error) {
 	q := t.q
+	started := time.Now()
 	requestID, err := c.send("session/prompt", acpPrompt(t.session, prompt, q.images()))
 	if err != nil {
 		return "", err
@@ -324,7 +325,13 @@ func (c *acpClient) prompt(t *acpTurn, prompt string, decisions <-chan string) (
 	}
 	// 只在有待发文字时计时，后续分片停顿也能刷新，疑似错误前缀仍需等候判定。
 	var flushAt <-chan time.Time
+	var verifyAt <-chan time.Time
 	for {
+		if t.answer.Len() == 0 || t.sent != t.answer.Len() || len(waiting) != 0 || steerID != "" || t.question != nil {
+			verifyAt = nil
+		} else if verifyAt == nil && q.agyHome != "" && !q.Compact && nativeUUID.MatchString(t.session) {
+			verifyAt = time.After(time.Minute)
+		}
 		if t.sent == t.answer.Len() || t.warningStart != 0 {
 			flushAt = nil
 		} else if flushAt == nil {
@@ -335,6 +342,15 @@ func (c *acpClient) prompt(t *acpTurn, prompt string, decisions <-chan string) (
 			decision = decisions
 		}
 		select {
+		case <-verifyAt:
+			verifyAt = nil
+			if remaining := time.Until(t.last.Add(time.Minute)); remaining > 0 {
+				verifyAt = time.After(remaining)
+			} else if t.nativeFinished(c.ctx, started) && c.ctx.Err() == nil {
+				c.missingEnd = true
+				log.Printf("Antigravity ACP 会话 %d 未收到结束回执，已核实原生最终回复", q.ID)
+				return t.finish()
+			}
 		case <-flushAt:
 			flushAt = nil
 			t.flush()
@@ -358,6 +374,7 @@ func (c *acpClient) prompt(t *acpTurn, prompt string, decisions <-chan string) (
 				t.emit(agentEvent{ID: q.ID, steering: &steerResult{steerInput: msg, ready: true, problem: "当前 ACP 会话不支持图片"}})
 				continue
 			}
+			started = time.Now()
 			steerID, err = c.send("session/prompt", acpPrompt(t.session, msg.block+msg.text, msg.images))
 			if err != nil {
 				return "", err
@@ -423,6 +440,7 @@ func (c *acpClient) prompt(t *acpTurn, prompt string, decisions <-chan string) (
 					return "", err
 				}
 				if t.question != nil {
+					started = time.Now()
 					requestID, err = c.answerQuestion(t, decisions)
 					if err != nil {
 						return "", err

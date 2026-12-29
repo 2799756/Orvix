@@ -45,6 +45,7 @@ type acpClient struct {
 	personalOAuth    bool
 	commandsSession  string
 	compactAvailable bool
+	missingEnd       bool
 }
 
 // readACP 按行读取有界 JSON-RPC 帧，进程退出或调用结束时释放接收端。
