@@ -133,6 +133,10 @@ func TestSettingsStorage(t *testing.T) {
 	s.Agent.ModelFast = map[string]bool{"model": false}
 	s.Agent.Permissions = map[string]string{"Antigravity": "full"}
 	s.Agent.SendKey = "ctrl+enter"
+	if !s.Agent.UIReview {
+		t.Fatal("旧设置默认开启体验复核")
+	}
+	s.Agent.UIReview = false
 	s.Notifications.FlashTaskbar = false
 	s.Agent.CustomPrompts = []customPrompt{{"1", "说明", "正文"}}
 	s.Terminal.FavoriteCommands = []favCommand{{"2", "测试", "go test", "项目"}}
@@ -141,7 +145,10 @@ func TestSettingsStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := loadGlobalSettings(path)
-	if err != nil || !reflect.DeepEqual(saved, got) {
+	if got.Agent.UIReview {
+		t.Fatal("重新加载后体验复核开关状态丢失")
+	}
+	if err != nil || !reflect.DeepEqual(saved, got) || !reflect.DeepEqual(got.Workbench.HiddenProjectIDs, s.Workbench.HiddenProjectIDs) {
 		t.Fatal("往返配置不一致", err)
 	}
 	for _, raw := range []string{"{", "null", `{"agent":{"parallelLimit":99}}`, `{"agent":{"defaultFast":"turbo"}}`} {

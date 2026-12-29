@@ -77,6 +77,7 @@ type globalSettings struct {
 		DefaultFast       string              `json:"defaultFast,omitempty"`
 		SendKey           string              `json:"sendKey,omitempty"`
 		PromptSuggestions bool                `json:"promptSuggestions"`
+		UIReview          bool                `json:"uiReview"`
 		SteerByDefault    bool                `json:"steerByDefault"`
 		DefaultFull       bool                `json:"defaultFull"`
 		DefaultWrite      bool                `json:"defaultWrite"`
@@ -147,6 +148,7 @@ func defaultGlobalSettings() globalSettings {
 	s.Agent.DefaultModels = map[string]string{}
 	s.Agent.DefaultEfforts = map[string]string{}
 	s.Agent.SendKey = "enter"
+	s.Agent.UIReview = true
 	s.Agent.SteerByDefault = true
 	s.Agent.ParallelLimit = 3
 	s.Agent.CustomPrompts = []customPrompt{}

@@ -348,7 +348,7 @@ func (q agentRequest) validate(dir string) error {
 	if q.AgyModel != "" && !validSlug(q.AgyModel) {
 		return fmt.Errorf("Antigravity 模型无效")
 	}
-	if strings.TrimSpace(q.Prompt) == "" || len(q.Prompt)-q.attachmentBytes > 128*1024 {
+	if (strings.TrimSpace(q.Prompt) == "" && len(q.images()) == 0) || len(q.Prompt)-q.attachmentBytes > 128*1024 {
 		return fmt.Errorf("消息为空或上下文过长")
 	}
 	return nil
@@ -367,6 +367,7 @@ const replyGuidance = `[Orvix 回复偏好] 用户指定的格式、语言和详
 交付本地交互演示时，优先在获准写入的目录生成可离线运行的单个 HTML，内嵌脚本、样式和资源。生成成功后用 [打开完整交互演示](实际文件路径) 提供链接，不加行号。Orvix 桌面预览无法联网或读取其他文件。
 需要确认时只问尚未决定的事项，说明操作及影响，不再复述前面的统计。不要把状态查询扩展成无关的操作建议。
 修复缺陷时尽量先用失败用例复现，修复后复测并保留用例。行为改动补充或复用相关回归测试，遵循项目验证范围。
+[Orvix 开发验证] 开发中按实际改动验证。咨询不启动测试，纯文案或颜色核对差异，行为改动检查关联功能和失败路径，界面交互实际操作并检查焦点、遮挡和状态恢复，数据写入和核心流程交付前验证持久化及异常恢复。发现本轮问题自行修复并复测，未改变的版本和场景不重复测试。
 完成开发时在原回复中简报实际验证结果、失败和未验证场景。主动列出用户未指定而你决定的关键行为、可能遗漏的需求，区分事实和建议，空项省略。界面改动尽量实际操作并附可查看的截图，无法验证时说明原因。需要用户操作时，最后只给一次具体步骤。`
 
 // prepareReply 仅修改本轮副本，优先走实例指令通道，ACP 沿用文本上下文。

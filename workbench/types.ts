@@ -688,7 +688,7 @@ export type GlobalSettings = {
   appearance: { theme: string; fontSize: string; fontSans: string; fontMono: string; density: string }
   workbench: { projectSort?: ProjectSort; hiddenProjectIDs?: string[]; sidebarOpen: boolean; sidebarWidth: number; dockOpen: boolean; dockHeight: number; fileDrawerOpen: boolean; windowW: number; windowH: number; windowX: number; windowY: number; rememberLayout: boolean }
   agent: { modelOrder?:Record<string,string[]>; modelEfforts?:Record<string,string>; modelFast?:Record<string,boolean>; permissions?:Record<string,string>
-    cliPaths?:Record<string,string>; defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultFast?: string; sendKey?: string; defaultWrite: boolean; defaultFull: boolean; steerByDefault: boolean; promptSuggestions?: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
+    cliPaths?:Record<string,string>; defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultFast?: string; sendKey?: string; defaultWrite: boolean; defaultFull: boolean; steerByDefault: boolean; promptSuggestions?: boolean; uiReview: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
   context: { warn70: number; warn85: number; warn95: number; autoCompactHint: boolean; detectRuleFiles: boolean }
   usage: { defaultRange: string; dailyTokenWarn: number; monthlyUSDWarn: number; quotaLowPercent: number }
   git: { developmentMode:string; branchPrefix: string; commitTemplate: string; worktreeDir: string }

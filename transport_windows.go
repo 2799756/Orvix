@@ -267,6 +267,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		q.idle = newAgentIdle(time.Duration(q.timeout)*time.Minute, cancelCause)
 		defer q.idle.stop()
 		var changes *roundChanges
+		reports, record := changeReports(dir)
 		// 登录、CLI 初始化与只读快照可重叠，缓冲结果允许启动失败时直接退出。
 		var snapshot <-chan treeImage
 		startSnapshot := func(ctx context.Context, dir string, id int) <-chan treeImage {
@@ -361,6 +362,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		}
 		// 在协议返回时截断模型耗时，进程回收和文件核对仍占用原任务槽位。
 		call := func(ctx context.Context, name, dir, prompt string) (answer string, callErr error) {
+			q := q
 			childID := subtaskTarget(ctx)
 			childMode := childID > 0
 			targetID := q.ID
@@ -530,7 +532,6 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				}
 				var before treeImage
 				var base string
-				reports, record := changeReports(dir)
 				turn.report = record
 				ready := false
 				turn.beforePrompt = func() error {

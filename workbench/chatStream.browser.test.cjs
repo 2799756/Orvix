@@ -1,14 +1,115 @@
-const {test} = require('node:test')
+const {test,describe} = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const {spawnSync} = require('node:child_process')
+const runBrowser = require('node:util').promisify(require('node:child_process').execFile)
 const {pathToFileURL} = require('node:url')
 
-test('聊天浏览器：分片列表逐步更新后仍能停止、保留草稿并新建会话', () => checkStream(false))
-test('聊天浏览器：完成前逐帧核对表格、链接和末句', () => checkStream(true))
+const scenarios = {
+  new: '聊天浏览器：分片列表逐步更新后仍能停止、保留草稿并新建会话',
+  table: '聊天浏览器：完成前逐帧核对表格、链接和末句',
+  draft: '聊天浏览器：启动恢复上次会话，跨项目往返和刷新后草稿互不覆盖',
+  narrow: '聊天浏览器：深色窄窗编辑长草稿，流式更新和回复完成不抢焦点、不改变选区与滚动位置',
+  recall: '聊天浏览器：向上键只回填文字，保留 Fast 和输入焦点',
+  anchors: '聊天浏览器：滚动前后锚点预览与首尾圆点对齐',
+  probe: '界面巡检：自动发现未登记控件被持续遮挡，忽略短暂遮挡',
+}
+describe('聊天独立预览',{concurrency:2},()=>{
+  const selected=process.env.ORVIX_CHAT_CASES
+  for(const key of selected?selected.split(','):Object.keys(scenarios)){
+    assert.ok(Object.hasOwn(scenarios,key),'未知聊天场景 '+key)
+    test(scenarios[key],()=>checkStream(key))
+  }
+})
 
-function checkStream(table) {
+// DOM click() 会绕过遮挡和裁剪，先核对用户能否点到控件。
+function reachable(el,label){
+  if(!el?.checkVisibility({opacityProperty:true,visibilityProperty:true})||el.disabled)throw Error(label+'不可用')
+  const r=el.getBoundingClientRect()
+  if(!r.width||!r.height||r.left< -1||r.top< -1||r.right>innerWidth+1||r.bottom>innerHeight+1)throw Error(label+'超出窗口')
+  for(const x of [0.25,0.5,0.75]){
+    const hit=document.elementFromPoint(r.left+r.width*x,r.top+r.height/2)
+    if(!el.contains(hit))throw Error(label+'被遮挡：'+(hit?.className||hit?.tagName))
+  }
+  return el
+}
+
+async function checkEditing(){
+  await push()
+  const editor=reachable(q('.composerInput'),'消息输入框')
+  const text=Array.from({length:50},(_,i)=>'第'+(i+1)+'行，保留正在编辑的文字').join('\n')
+  editor.focus()
+  editor.value=text
+  editor.dispatchEvent(new Event('input',{bubbles:true}))
+  await wait()
+  await wait()
+  const start=text.indexOf('第15行')
+  editor.setSelectionRange(start,start+4)
+  editor.scrollTop=12*parseFloat(getComputedStyle(editor).lineHeight)
+  const top=editor.scrollTop
+  if(!top)throw Error('长草稿未产生滚动')
+  const verify=step=>{
+    const current=reachable(q('.composerInput'),step+'输入框')
+    if(current.value!==text)throw Error(step+'草稿被覆盖')
+    if(document.activeElement!==current)throw Error(step+'输入焦点丢失')
+    if(current.selectionStart!==start||current.selectionEnd!==start+4)throw Error(step+'选区改变')
+    if(Math.abs(current.scrollTop-top)>1)throw Error(step+'滚动位置改变')
+    reachable(q('.sendBtn'),step+'主按钮')
+  }
+  receiveDelta(21,'正在检查'+ 'longPath/'.repeat(40))
+  await wait()
+  verify('流式更新后')
+  session.Status='已完成'
+  session.Messages.push({Label:'Codex · 回答',Body:'检查完成',Millis:5000})
+  await push()
+  verify('回复完成后')
+  if(!q('.sendBtn').title.startsWith('发送'))throw Error('回复完成后未恢复发送')
+}
+
+// 在预览页内执行，使用侧栏和输入框操作，服务端只提供会话快照。
+async function checkDraft(){
+  const Projects=[{ID:'empty',Name:'空项目'},{ID:'a',Name:'甲项目'},{ID:'b',Name:'乙项目'}]
+  const Chats=['a','b'].map((Project,i)=>({...session,ID:31+i,Project,Title:Projects[i+1].Name+'会话',Status:'已完成'}))
+  const refresh=async()=>{
+    receiveWorkspace(structuredClone({Chats,State:{Projects},Models:[],Selected:32}))
+    await wait()
+  }
+  const verify=(step,name,text)=>{
+    const active=q('.sessionItem.active .sessionTitle')?.textContent
+    if(active!==name+'会话')throw Error(step+'：预期 '+name+'会话，实际 '+active)
+    if(q('textarea')?.value!==text)throw Error(step+'：'+name+'草稿错误')
+  }
+  const select=async name=>{
+    const project=q('.projName[title="'+name+'"]')
+    if(project?.ariaExpanded==='false'){project.click();await wait()}
+    const row=[...document.querySelectorAll('.sessionRow')].find(r=>r.querySelector('.sessionTitle')?.textContent===name+'会话')
+    reachable(row,name+'会话').click()
+    await wait()
+  }
+  const type=async text=>{
+    const editor=q('textarea')
+    editor.focus()
+    editor.value=text
+    editor.dispatchEvent(new Event('input',{bubbles:true}))
+    await wait()
+  }
+  await refresh()
+  verify('启动恢复','乙项目','')
+  await type('乙的未发消息')
+  await select('甲项目')
+  verify('首次切换','甲项目','')
+  await type('甲的未发消息')
+  await select('乙项目')
+  verify('返回原会话','乙项目','乙的未发消息')
+  await refresh()
+  verify('收到快照','乙项目','乙的未发消息')
+  await select('甲项目')
+  verify('再次切换','甲项目','甲的未发消息')
+  if(commands.some(c=>c.Action==='send'))throw Error('切换时误发草稿')
+}
+
+async function checkStream(scenario) {
+  const narrow=scenario==='narrow'
   const exe = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)']].filter(Boolean)
     .flatMap(root => ['Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe'].map(p => path.join(root,p)))
     .find(p => fs.existsSync(p))
@@ -26,8 +127,10 @@ function checkStream(table) {
   window.workbenchCommand=async c=>commands.push(c)
   window.fetch=async()=>new Response('{}')
   </script><script src=ui.js></script><script>
-  const wait=()=>new Promise(resolve=>setTimeout(resolve,90))
+  const inspectUI=(${require("./inspectUI.cjs")})()
+  const wait=async()=>{await new Promise(resolve=>setTimeout(resolve,90));inspectUI()}
   const q=selector=>document.querySelector(selector)
+  ${reachable}
   const session={ID:21,Project:'p',Title:'流式对话',Lead:'Codex',Status:'进行中',Started:Date.now(),
     SendID:10,Partial:'',Messages:[{User:true,Body:'测试消息',Label:'你'}]}
   async function push(){
@@ -35,6 +138,67 @@ function checkStream(table) {
     await wait()
   }
   async function check(){
+    if (${scenario==='recall'}) {
+      session.Status='已完成'
+      session.Model='demo'
+      session.Profile='Codex'
+      receiveWorkspace({Chats:[session],State:{Projects:[{ID:'p',Name:'Orvix'}]},CLIDefaults:{Codex:{Fast:true}},
+        Models:[{Model:'demo',ServiceTiers:[{ID:'priority'}]}],Selected:21})
+      await wait()
+      if(!q('.modelFastIcon'))throw Error('未开启 Fast')
+      const editor=reachable(q('.composerInput'),'输入框')
+      editor.focus()
+      editor.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}))
+      await wait()
+      if(editor.value!=='测试消息'||document.activeElement!==editor||!q('.modelFastIcon'))throw Error('回填文字、焦点或 Fast 异常')
+      document.title='OK'
+      return
+    }
+    if (${scenario==='anchors'}) {
+      session.Messages=Array.from({length:35},(_,i)=>({User:true,Label:'你',Body:'问题 '+(i+1)+'，请检查长文本换行后的位置。'.repeat(4)}))
+      await push()
+      const rail=q('.turnRail')
+      if(rail.scrollHeight<=rail.clientHeight)throw Error('未产生锚点滚动')
+      for(const dot of [rail.lastElementChild,rail.firstElementChild]){
+        rail.scrollTop=dot.offsetTop
+        const r=reachable(dot,'锚点').getBoundingClientRect()
+        dot.focus({preventScroll:true})
+        await wait()
+        const p=dot.querySelector('.turnPreview').getBoundingClientRect()
+        if(!p.width||p.right>r.left||p.left<0||p.top<0||p.bottom>innerHeight||
+          Math.abs(p.top+p.height/2-r.top-r.height/2)>1)throw Error('预览未对齐 '+p.top+' / '+r.top)
+      }
+      document.title='OK'
+      return
+    }
+    if (${scenario==='probe'}) {
+      const host=document.createElement('dialog')
+      document.body.append(host)
+      host.innerHTML='<button>临时操作</button><div style="position:absolute;inset:0"></div>'
+      host.showModal()
+      const cover=host.lastElementChild
+      inspectUI()
+      cover.hidden=true
+      inspectUI()
+      cover.hidden=false
+      inspectUI()
+      let found=false
+      try{inspectUI()}catch(e){found=e.message.includes('临时操作被遮挡')}
+      if(!found)throw Error('未检出透明遮挡')
+      host.remove()
+      document.title='OK'
+      return
+    }
+    if (${narrow}) {
+      await (${checkEditing})()
+      document.title='OK'
+      return
+    }
+    if (${scenario==='draft'}) {
+      await (${checkDraft})()
+      document.title='OK'
+      return
+    }
     await push()
     const editor=q('textarea')
     editor.value='下一条草稿'
@@ -46,7 +210,7 @@ function checkStream(table) {
     window.addEventListener('error',e=>errors.push(e.message))
     window.addEventListener('unhandledrejection',e=>errors.push(String(e.reason)))
     const body=()=>q('.isAgent:last-child .mdBody')
-    if (${table}) {
+    if (${scenario==='table'}) {
       const chunks=['已完成修改。\\n\\n| 操作 | 实际行为 |\\n| --- | --- |\\n',
         '| 多','个对话 | ','标签隔离 |','\\n| AI 执行结束 |',' 保留标签 |',
         '\\n| 手动收起浏览器 |',' 保持后台运行 |','\\n\\n验证结果。\\n\\n',
@@ -80,7 +244,7 @@ function checkStream(table) {
     session.Messages.push({Label:'Codex · 回答',Body:parts.join(''),Millis:5000})
     await push()
     if(!q('.sendBtn').title.startsWith('发送')||editor.value!=='下一条草稿')throw Error('回复完成后输入栏未恢复')
-    q('.sendBtn').click()
+    reachable(q('.sendBtn'),'发送').click()
     await wait()
     const sent=commands.find(c=>c.Action==='send')
     if(!sent||sent.Request.Prompt!=='下一条草稿'||editor.value)throw Error('追问未发出或输入框未清空')
@@ -92,14 +256,14 @@ function checkStream(table) {
     editor.value='停止后保留'
     editor.dispatchEvent(new Event('input',{bubbles:true}))
     await wait()
-    q('.sendBtn').click()
+    reachable(q('.sendBtn'),'停止').click()
     await wait()
     if(commands.filter(c=>c.Action==='stop'&&c.ID===21&&c.SendID===sent.SendID).length!==1)throw Error('停止请求异常')
     Object.assign(session,{Status:'已停止',Partial:'',Activities:[]})
     session.Messages.push({Label:'Codex · 已停止',Body:'已停止',Millis:5000})
     await push()
     if(!q('.sendBtn').title.startsWith('发送')||q('textarea').value!=='停止后保留'||q('.workTrack'))throw Error('停止状态或草稿异常')
-    q('.projectNewChat').click()
+    reachable(q('.projectNewChat'),'新建会话').click()
     await wait()
     if(q('textarea').value||!q('.chatWelcome')||!q('.sendBtn').disabled)throw Error('新会话未切换')
     if(errors.length)throw Error(errors[0])
@@ -107,11 +271,10 @@ function checkStream(table) {
   }
   check().catch(e=>document.title=e.message)
   </script>`)
-  const shot=path.join(dir,table?'table.png':'new.png')
-  const result=spawnSync(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking',
-    '--user-data-dir='+path.join(dir,'profile'),'--window-size=1300,900','--virtual-time-budget=3500','--dump-dom',
+  const shot=path.join(dir,scenario+'.png')
+  const result=await runBrowser(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking',
+    '--user-data-dir='+path.join(dir,'profile'),...(narrow?['--force-dark-mode','--window-size=570,660']:['--window-size=1300,900']),'--virtual-time-budget=3500','--dump-dom',
     '--screenshot='+shot,pathToFileURL(html).href],{encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:8<<20})
-  console.log(shot)
-  assert.equal(result.status,0,result.error?.message||result.stderr.slice(-400))
+  if(scenario!=='probe')console.log(shot)
   assert.equal(result.stdout.match(/<title>(.*?)<\/title>/)?.[1],'OK')
 }

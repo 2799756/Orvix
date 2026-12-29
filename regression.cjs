@@ -6,6 +6,7 @@ const root=__dirname
 // 真机 CLI 测试单独按需运行，不能因修改同名源码而启动。
 const integration=new Set(['AgentCLIHelp','LocalCodexHandshake','CodexLocalThread'])
 const groups=[
+  [/^(auto_regression(_test)?|transport_windows)\.go$/,['AutoRegression.*','CodexVerification.*'],''],
   [/^chat_preview(_test)?\.go$|^workbench\/(browser\.ts|browser_pane\.html|styles\/browser\.css)$/,['ChatDemo','ChatPreview','ChatSVGPreview','SplitObserve'],'聊天 HTML|聊天文件|右侧内置浏览器'],
   [/^remote_.*\.go$|^internal\/notify\/|^workbench\/(remoteSettings\.ts|remote_settings\.html|mobile\/)/,['Remote.*','SplitObserve'],'手机控制'],
   [/^(project|scripts|process)\.go$/,['RestartConfigChange','Lifecycle','ScriptSyncRelease','ConfigAndScriptSync'],''],
@@ -29,6 +30,26 @@ const groups=[
   [/^workbench\/(usage|account_list|agentHub)\./,[],'账号偏好|额度|用量'],
   [/^dashboard\.go$/,['DashboardProjectRoutes','WorkflowPlan'],''],
 ]
+const conversation=/^workbench\/(?:(?:chat|panel|composer|types|session_list|services)\.(?:ts|html)|styles\/(?:sidebar|composer|conversation)\.css|chatStream\.browser\.test\.cjs)$/
+const browserGroups=[
+  [/^workbench\/inspectUI\.cjs$/,'chatStream'],
+  [/^workbench\/inspectUI\.cjs$/,'workflow'],
+  [/^workbench\/inspectUI\.cjs$/,'desk','split,settingsSmall,services,automation'],
+  [/^workbench\/(?:session_list\.html|styles\/sidebar\.css)$/,'chatStream','new,draft'],
+  [/^workbench\/(?:composer\.html|styles\/composer\.css)$/,'chatStream','new,narrow,recall'],
+  [/^workbench\/styles\/conversation\.css$/,'chatStream','new,table,narrow,anchors'],
+  [/^workbench\/services\.ts$/,'chatStream','new,draft'],
+  [/^workbench\/(?:chat|panel|types)\.(?:ts|html)$/,'chatStream'],
+  [/^workbench\/styles\/chat-tools\.css$/,'chatStream'],
+  [/^workbench\/(?:workflow\.(?:ts|html)|styles\/workflow\.css|panel\.html)$/,'workflow'],
+  [/^workbench\/(?:panel\.(?:ts|html)|styles\/(?:chat-tools|layout|base)\.css)$/,'statusBar'],
+  [/^workbench\/(?:desk\.ts|styles\/desk\.css|panel\.html)$/,'desk','split,drag,fourNarrow,paneSend,reference,stash,markup'],
+  [/^workbench\/desk_split\.html$/,'desk','split,drag,fourNarrow,paneSend'],
+  [/^workbench\/desk_dialog\.html$/,'desk','reference,stash,markup'],
+  [/^workbench\/(?:serviceOverview\.ts|service_overview\.html|services\.ts|styles\/services\.css)$/,'desk','services,servicesFind,servicesTable'],
+  [/^workbench\/(?:settings\.ts|settings_modal\.html|styles\/settings\.css)$/,'desk','settings,settingsSmall'],
+  [/^workbench\/(?:automation\.(?:ts|html)|styles\/automation\.css)$/,'desk','automation,automationSmall,automationInspect'],
+]
 // 未提供路径时同时考虑暂存、工作区和新增文件。
 function changed(){
   return [['diff','--name-only','-z','HEAD','--'],['ls-files','-z','--others','--exclude-standard']].flatMap(args=>
@@ -37,9 +58,23 @@ function changed(){
 // 精确匹配同名测试文件的顶层用例，避免误触全仓测试。
 function select(files){
   const go=new Set(), node=new Set(), missing=[]
+  const browser=new Set(),deskCases=new Set(),chatCases=new Set(),full=new Set()
   for(const input of files){
     const file=path.relative(root,path.resolve(root,input)).replaceAll('\\','/')
     let found=false
+    if(conversation.test(file))node.add('启动恢复有效会话|项目排序|切换会话|删除或归档当前项目|无项目时独立对话|归档续聊|发送首条和续聊|项目新建会话|旧快照不会确认|发送回执按轮次|关闭当前项目最后的草稿')
+    const direct=file.match(/^workbench\/(chatStream|desk|statusBar|workflow)\.browser\.test\.cjs$/)
+    if(direct){
+      browser.add(direct[1])
+      full.add(direct[1])
+      found=true
+    }
+    for(const [pattern,name,cases] of browserGroups)if(pattern.test(file)){
+      browser.add(name)
+      if(!cases)full.add(name)
+      else for(const id of cases.split(','))(name==='desk'?deskCases:chatCases).add(id)
+      found=true
+    }
     for(const [pattern,names,terms] of groups)if(pattern.test(file)){
       found=true
       names.forEach(name=>go.add(name))
@@ -53,25 +88,41 @@ function select(files){
         go.add(name)
       }
     }
-    if(!found && /\.(go|ts|cjs|html)$/.test(file))missing.push(file)
+    if(!found && /\.(go|mod|sum|ts|js|cjs|html|css|vue)$/.test(file))missing.push(file)
   }
-  return {go:[...go],node:[...node],missing}
+  return {go:[...go],node:[...node],browser:[...browser],deskCases:full.has('desk')?[]:[...deskCases],
+    chatCases:full.has('chatStream')?[]:[...chatCases],missing}
 }
 // 透传失败退出码，禁止将没有匹配到用例的执行报告为通过。
-function run(bin,args){
-  const result=spawnSync(bin,args,{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:16<<20})
+function run(bin,args,options={}){
+  const result=spawnSync(bin,args,{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:16<<20,...options})
   if(result.error)throw result.error
   const output=result.stdout+result.stderr
+  if(automatic&&args.some(arg=>arg.endsWith('.browser.test.cjs'))){
+    const temp=require('node:os').tmpdir()
+    for(const line of result.stdout.split(/\r?\n/).map(s=>s.trimStart())){
+      if(!line.startsWith('# ')||!line.endsWith('.png'))continue
+      const shot=path.relative(temp,path.normalize(line.slice(2))).replaceAll('\\','/')
+      if(/^orvix-(?:stream|check)-[\w-]+\/[\w-]+\.png$/.test(shot))console.log('ORVIX_PREVIEW '+shot)
+    }
+  }
   const emptyNode=bin===process.execPath && args.includes('--test') && !/^# Subtest: (?!.*\.test\.cjs\s*$)/m.test(output)
   if(result.status!==0 || emptyNode || /\[no tests to run\]|^# pass 0$|^ℹ pass 0$/m.test(output)){
+    if(automatic){
+      const failed=output.split(/\r?\n/).filter(line=>/^(\s*not ok |--- FAIL: |.*error TS\d+|.*\.go:\d+:|\s+actual:)/.test(line))
+      console.log('ORVIX_RESULT '+(failed.slice(0,4).join(' / ').slice(0,480)||'验证失败，请在本地复现查看详情'))
+    }
     console.error(output)
-    process.exitCode=1
-  }else console.log(output.split(/\r?\n/).filter(line=>/^(ok\s|[#ℹ] (pass|fail|duration_ms))/.test(line) && !line.includes('# SKIP') && !line.endsWith('.test.cjs')).join('\n'))
+    process.exitCode ||= 1
+    return false
+  }else console.log(output.split(/\r?\n/).filter(line=>/^(\s*ok\s|[#ℹ] (pass|fail|duration_ms))/.test(line) && !line.includes('# SKIP') && !line.endsWith('.test.cjs')).join('\n'))
+  return true
 }
 // 默认仅执行命中的局部组，保留未映射路径供人工补测。
 function main(files){
   const paths=files.length?files:changed()
-  const sources=paths.filter(file=>!/^regression(\.test)?\.cjs$/.test(path.relative(root,path.resolve(root,file))))
+  const runner=/^(?:regression(?:\.test)?|workbench[\\/]local-build)\.cjs$/
+  const sources=paths.filter(file=>!runner.test(path.relative(root,path.resolve(root,file))))
   if(sources.length!==paths.length){
     run(process.execPath,['--test','--test-reporter=tap','regression.test.cjs'])
     if(!sources.length)return
@@ -81,9 +132,15 @@ function main(files){
     run(process.execPath,['workbench/mobile/build.cjs'])
     run(process.execPath,['--test','--test-reporter=tap','workbench/mobile/mobile.browser.test.cjs'])
   }
-  const {go,node,missing}=select(sources)
-  if(missing.length)console.warn('未映射，需另选相关测试：'+missing.join('、'))
-  if(!go.length&&!node.length){console.warn('没有匹配的回归组');process.exitCode=2;return}
+  const {go,node,browser,deskCases,chatCases,missing}=select(sources)
+  if(missing.length){
+    console.warn('未映射，需另选相关测试：'+missing.join('、'))
+    if(automatic){
+      console.log('ORVIX_RESULT 部分文件没有回归映射：'+missing.join('、'))
+      process.exitCode=2
+    }
+  }
+  if(!go.length&&!node.length&&!browser.length){console.warn('没有匹配的回归组');process.exitCode=2;return}
   if(go.length){
     const local=path.join(root,'.tools/go/bin/go.exe')
     console.log('Go 回归：'+go.join('、'))
@@ -93,6 +150,19 @@ function main(files){
     console.log('前端回归：'+node.join('、'))
     run(process.execPath,['--test','--test-reporter=tap','--test-name-pattern='+node.join('|'),'workbench/panel.test.cjs','workbench/git.test.cjs','workbench/format.test.cjs'])
   }
+  if(browser.length){
+    console.log('浏览器操作：'+browser.join('、'),chatCases.join('、'),deskCases.join('、'))
+    const cwd=path.join(root,'workbench')
+    if(!run(process.execPath,['local-build.cjs'],{cwd}))return
+    run(process.execPath,['--test','--test-reporter=tap',...browser.map(name=>'workbench/'+name+'.browser.test.cjs')],
+      {env:{...process.env,ORVIX_DESK_CASES:deskCases.join(','),ORVIX_CHAT_CASES:chatCases.join(',')}})
+  }
 }
-if(require.main===module)main(process.argv.slice(2))
+const automatic=process.argv[2]==='--orvix-auto'
+if(require.main===module){
+  const files=process.argv.slice(automatic?3:2)
+  if(automatic&&!files.length)process.exitCode=2
+  else main(files)
+  if(automatic&&!process.exitCode)console.log('ORVIX_RESULT passed')
+}
 module.exports={select}
