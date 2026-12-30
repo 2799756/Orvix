@@ -315,7 +315,8 @@ ol.mdList ol ol { list-style-type: lower-roman; }
 }
 
 .mdBody .chatPreview {
-  display: inline-flex; flex-direction: column; vertical-align: top; width: min(232px, 100%); margin: 6px 0 8px;
+  display: inline-flex; flex-direction: column; align-items: flex-start; vertical-align: top;
+  width: fit-content; max-width: min(232px, 100%); margin: 6px 0 8px;
   padding: 0; overflow: hidden; border: 1px solid var(--glass-border); border-radius: 12px;
   background: var(--surface); background-image: var(--sheen); box-shadow: var(--shadow-sm);
   color: inherit; cursor: zoom-in; font: inherit;
@@ -326,15 +327,15 @@ ol.mdList ol ol { list-style-type: lower-roman; }
   box-shadow: var(--shadow-card);
   transform: translateY(-1.5px);
 }
-.mdBody .chatPreview img { width: 100%; max-height: 360px; object-fit: contain; background: var(--bg-subtle); }
+.mdBody .chatPreview img { max-width: 100%; max-height: 360px; background: var(--bg-subtle); }
 .chatFigure { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; gap: 4px; }
 .mdBody .chatFigure > .projectLink { font-size: var(--fs-sm); max-width: 100%; overflow-wrap: anywhere; }
-.mdBody .mdP > .chatPreview, .mdBody .chatFigure > .chatPreview { width: min(480px, 100%); margin: 0; }
+.mdBody .mdP > .chatPreview, .mdBody .chatFigure > .chatPreview { max-width: min(480px, 100%); margin: 0; }
 .mdGallery {
   display: grid; gap: 10px; max-width: 900px;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 196px), 1fr));
 }
-.mdBody .mdGallery .chatPreview { width: 100%; }
+.mdBody .mdGallery .chatPreview { max-width: 100%; }
 .mdBody .chatPreview:disabled { padding: 8px; cursor: default; opacity: .7; }
 .imageRead span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .workSteps .viewedImages { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; padding: 0; }

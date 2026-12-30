@@ -95,22 +95,22 @@
 .deskDialog .deskEmpty { margin:2px 0; padding:26px 16px }
 
 .deskDialog.deskArt {
-  width:95vw; height:92vh; max-width:96vw; max-height:96vh;
+  width:fit-content; min-width:min(510px,95vw); max-width:95vw; max-height:96vh;
   padding:0; gap:0; border-radius:var(--radius-lg); background:var(--modal-bg);
 }
 .deskArt::backdrop { background:var(--media-scrim) }
-.deskArt header,.deskArt footer { padding:12px 18px; flex:none }
-.deskArt header { border-bottom:1px solid var(--line) }
+.deskArt header,.deskArt footer { padding:7px 10px; flex:none }
+.deskArt header { flex-wrap:wrap; gap:4px }
 .deskArt svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
 .artPosition {
   color:var(--muted); font-size:var(--fs-xs); font-variant-numeric:tabular-nums;
   background:var(--surface-2); border:1px solid var(--line); padding:2px 9px; border-radius:var(--radius-pill);
 }
 .artDivider { width:1px; height:18px; margin:0 5px; background:var(--line) }
-.deskArt .artTools { justify-content:center; padding:9px 8px; gap:4px; flex:none }
+.deskArt .artTools { gap:2px; max-width:100% }
 .deskArt .artTools button,.deskArt .artZoom button {
   display:flex; align-items:center; justify-content:center; gap:6px;
-  padding:0 11px; height:34px; background:transparent;
+  padding:0; width:32px; height:32px; background:transparent;
   border:1px solid transparent; border-radius:var(--radius-sm);
   font-size:var(--fs-control); font-weight:var(--fw-medium); color:var(--ink-body);
 }
@@ -126,13 +126,14 @@
 .artColor input { position:absolute; inset:-5px; width:28px; height:28px; opacity:0; cursor:pointer }
 .deskDrawing {
   position:relative; background-color:var(--surface-2);
-  background-image:radial-gradient(color-mix(in srgb,var(--muted) 18%,transparent) 1px,transparent 1px);
-  background-size:16px 16px;
-  display:grid; place-items:center; grid-template:minmax(0,1fr) / minmax(0,1fr);
-  flex:1; min-height:120px; overflow:hidden; padding:20px; border-block:1px solid var(--line);
+  display:flex; align-items:center; justify-content:center;
+  flex:none; min-height:120px; padding:12px; overflow:hidden; border-block:1px solid var(--line);
 }
-.deskDrawing.multiple { padding-inline:clamp(50px,6vw,80px) }
-.deskDrawing canvas { max-width:100%; max-height:100%; cursor:crosshair; touch-action:none; box-shadow:var(--shadow-card) }
+.deskDrawing.multiple { padding-inline:54px }
+.deskDrawing .previewArrow { left:9px }
+.deskDrawing .previewArrow.next { left:auto; right:9px }
+.deskDrawing canvas { max-width:100%; max-height:max(100px,calc(94vh - 132px)); cursor:crosshair; touch-action:none; box-shadow:var(--shadow-card) }
+.deskArt:has(.artComment) canvas { max-height:max(100px,calc(94vh - 184px)) }
 .deskDrawing canvas.viewing { cursor:default }
 /* 标注画布上的切图按钮跟随主题明暗，避免浅色画布出现突兀黑底圆钮。 */
 .deskDrawing .previewArrow {
@@ -158,15 +159,16 @@
   border-color:var(--accent-border); box-shadow:var(--shadow-primary);
 }
 .artZoom { gap:0; border-radius:var(--radius-row); border:1px solid var(--line-strong); background:var(--surface); padding:2px; box-shadow:var(--shadow-sm) }
-.deskArt .artZoom button { height:28px; padding:0 6px; font-size:var(--fs-xs); font-variant-numeric:tabular-nums }
+.deskArt .artZoom button { width:auto; height:28px; padding:0 6px; font-size:var(--fs-xs); font-variant-numeric:tabular-nums }
 .deskArt .artZoom button:nth-child(2) { min-width:54px }
 .deskArt footer .deskPrimary { height:34px; padding:0 18px; border-radius:var(--radius-row); font-weight:var(--fw-semibold); font-size:var(--fs-control) }
 .deskArt footer small { flex:1; text-align:center }
 @media(max-width:840px){
-  .deskArt .artTools button span,.deskArt .artHint { display:none }
-  .deskArt .artTools button { padding:0; width:36px }
+  .deskArt .artHint { display:none }
 }
-@media(max-width:480px){
+@media(max-width:550px){
+  .deskArt .artTools { order:1; width:100%; justify-content:center }
+  .deskDrawing canvas,.deskArt:has(.artComment) canvas { max-height:max(100px,calc(94vh - 236px)) }
   .deskArt .artTools { gap:1px; padding-inline:2px }
   .deskArt .artTools button { width:30px }
   .deskArt header,.deskArt footer,.artComment { padding:8px }

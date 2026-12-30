@@ -1108,6 +1108,18 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       return
     }
     if(location.hash==='#replyImage'||location.hash==='#replySmall'){
+      const fixture=document.createElement('div')
+      fixture.className='mdBody'
+      fixture.style.width=location.hash==='#replySmall'?'168px':'600px'
+      fixture.innerHTML='<p class="mdP"><span class="chatFigure"><button class="chatPreview"><img></button></span></p>'
+      document.body.append(fixture)
+      const frame=fixture.querySelector('button'),picture=frame.querySelector('img')
+      for(const [w,h] of [[640,1080],[840,390],[64,64]]){
+        picture.src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'"/>')
+        await picture.decode()
+        if(Math.abs(frame.clientWidth-picture.width)>1||Math.abs(picture.width-picture.height*w/h)>2||frame.offsetWidth>fixture.clientWidth||picture.height>360)throw Error('图片框未贴合 '+w+'×'+h+' '+frame.clientWidth+' / '+picture.width+'×'+picture.height)
+      }
+      fixture.remove()
       input(box,'保留原草稿');await wait()
       const row=$('.chatScroll .msgItem')
       for(const src of [logo,sample.toDataURL()]){
@@ -1176,6 +1188,10 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         if(!$('.deskArt')||$('.deskPen')||$('.artPosition').textContent.trim()!=='2 / 2')throw Error('未直接打开第二张图片编辑器')
         await click('上一张')
         const canvas=$('#deskCanvas'),width=canvas.getBoundingClientRect().width
+        const dialog=$('.deskArt'),tools=dialog.querySelector('header .artTools')
+        if(!tools||tools.textContent.trim()||!tools.querySelector('[title="批注"][aria-label="批注"]'))throw Error('预览工具应收进标题栏并保留图标提示')
+        if(dialog.scrollWidth>dialog.clientWidth||dialog.scrollHeight>dialog.clientHeight||
+          dialog.offsetWidth-width>120||$('.deskDrawing').offsetHeight-canvas.offsetHeight>32)throw Error('图片预览留白过大或发生溢出')
         canvas.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:-100}))
         await wait()
         if(canvas.getBoundingClientRect().width<=width)throw Error('滚轮未放大')
@@ -1218,10 +1234,11 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     if(box.value)throw Error('未暂存')
     if(!$('button[aria-label="暂存草稿"]'))throw Error('有暂存时未显示按钮')
     await click('暂存草稿')
-    if(location.hash==='#stash')return
     $('.deskList .deskRow').click();await wait()
     if(box.value!=='保留这段需求')throw Error('恢复失败')
-    $('button[aria-label="暂存草稿"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));await wait()
+    await click('暂存草稿')
+    if(!$('.deskDialog[open]')||box.value!=='保留这段需求'||stashes.get('p').length!==1)throw Error('恢复后点击图标应只打开列表，不应重复保存或清空输入')
+    if(location.hash==='#stash')return
     $('.deskDangerBtn').click();await wait()
     if($('button[aria-label="暂存草稿"]'))throw Error('删除最后一条暂存后未隐藏按钮')
     if($('.deskDialog'))throw Error('删除最后一条暂存后未关闭弹窗')
@@ -1617,6 +1634,8 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         }
         await evaluate("stashes.get('p').push({ID:'second',Text:'另一条',At:Date.now(),Count:0})")
         await click('[aria-label=暂存草稿]')
+        await click('.deskList .deskRow')
+        assert.match(await evaluate("document.querySelector('.deskError')?.textContent||''"),/请先暂存或清空当前输入/)
         await evaluate("window.savedFetch=window.fetch;window.fetch=(url,opt)=>String(url).startsWith('/api/prompts')?Promise.reject(Error('模拟删除失败')):savedFetch(url,opt)")
         await click('.deskDangerBtn')
         await evaluate("window.fetch=savedFetch")
@@ -1626,6 +1645,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         await click('.deskDangerBtn')
         assert.equal(await evaluate("!!document.querySelector('.deskDialog, [aria-label=暂存草稿]')"),false,'删除最后一条暂存后未关闭')
         assert.equal(await evaluate("document.activeElement.matches('.composerInput')"),true,'删空后未回到输入框')
+        assert.equal(await evaluate("document.activeElement.value"),'保留这段需求','删除暂存影响了当前输入')
       }
       if(name==='chat'&&status==='CHECK_OK'){
         const evaluate=async expression=>(await request('Runtime.evaluate',{expression,returnByValue:true})).result.value

@@ -1,8 +1,18 @@
-<dialog v-if="desk.mode || mark.src" class="deskDialog" :closedby="desk.mode==='stash' && !mark.src ? 'any' : null" :class="{deskArt:mark.src}" tabindex="-1" @vue:mounted="$event.el.showModal(); if (!$event.el.querySelector('[autofocus]')) $event.el.focus()" @mousedown.stop @click.stop @contextmenu.stop @keydown.stop="mark.keydown" @cancel.prevent="!mark.saving && (mark.close(),desk.mode='')" @keydown.ctrl.z="mark.src && !mark.saving && $event.target.tagName!=='INPUT' && ($event.preventDefault(),mark.undo())">
+<dialog v-if="desk.mode || mark.src" class="deskDialog" :aria-label="mark.src?(mark.page?'网页多点批注':'图片预览'):null" :closedby="desk.mode==='stash' && !mark.src ? 'any' : null" :class="{deskArt:mark.src}" tabindex="-1" @vue:mounted="$event.el.showModal(); if (!$event.el.querySelector('[autofocus]')) $event.el.focus()" @mousedown.stop @click.stop @contextmenu.stop @keydown.stop="mark.keydown" @cancel.prevent="!mark.saving && (mark.close(),desk.mode='')" @keydown.ctrl.z="mark.src && !mark.saving && $event.target.tagName!=='INPUT' && ($event.preventDefault(),mark.undo())">
   <header>
-    <strong>{{mark.src?(mark.page?'网页多点批注':'图片预览'):desk.mode==='stash'?'暂存草稿':'引用其他对话'}}</strong>
+    <strong v-if="!mark.src">{{desk.mode==='stash'?'暂存草稿':'引用其他对话'}}</strong>
     <template v-if="mark.src">
       <span v-if="mark.sources.length>1" class="artPosition" aria-live="polite">{{ mark.index+1 }} / {{ mark.sources.length }}</span>
+      <nav class="artTools" aria-label="图片编辑工具">
+        <button v-for="(path,t) in mark.tools" :key="t" :title="t" :aria-label="t" :aria-pressed="mark.tool===t" @click="mark.tool=t">
+          <svg viewBox="0 0 24 24"><path :d="path"/></svg>
+        </button>
+        <i class="artDivider"></i>
+        <label class="artColor" :style="{backgroundColor:mark.color}" title="标注颜色"><input type="color" v-model="mark.color" aria-label="标注颜色"></label>
+        <button title="撤销 (Ctrl+Z)" aria-label="撤销" :disabled="!mark.marks.length||mark.saving" @click="mark.undo()">
+          <svg viewBox="0 0 24 24"><path d="M9 4 3 10l6 6M4 10h10a6 6 0 0 1 6 6v3"/></svg>
+        </button>
+      </nav>
       <span style="flex:1"></span>
       <button class="iconBtn sm" title="复制图片" aria-label="复制图片" :disabled="!mark.ready" @click="mark.copy()">
         <svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v7a2 2 0 0 0 2 2"/></svg>
@@ -15,16 +25,6 @@
     <button class="iconBtn sm" aria-label="关闭面板" :disabled="mark.saving" @click="mark.close();desk.mode=''"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button>
   </header>
   <template v-if="mark.src">
-    <nav class="artTools" aria-label="图片编辑工具">
-      <button v-for="(path,t) in mark.tools" :key="t" :title="t" :aria-label="t" :aria-pressed="mark.tool===t" @click="mark.tool=t">
-        <svg viewBox="0 0 24 24"><path :d="path"/></svg><span>{{t}}</span>
-      </button>
-      <i class="artDivider"></i>
-      <label class="artColor" :style="{backgroundColor:mark.color}" title="标注颜色"><input type="color" v-model="mark.color" aria-label="标注颜色"></label>
-      <button title="撤销 (Ctrl+Z)" aria-label="撤销" :disabled="!mark.marks.length||mark.saving" @click="mark.undo()">
-        <svg viewBox="0 0 24 24"><path d="M9 4 3 10l6 6M4 10h10a6 6 0 0 1 6 6v3"/></svg>
-      </button>
-    </nav>
     <div class="deskDrawing" :class="{multiple:mark.sources.length>1}" @wheel.prevent.stop="mark.zoom(-$event.deltaY,$event)">
       <canvas id="deskCanvas" :class="{viewing:mark.tool==='查看'}" :style="{visibility:mark.ready?'visible':'hidden',transform:'translate('+mark.x+'px,'+mark.y+'px) scale('+mark.scale+')'}" @pointerdown.prevent="mark.start" @pointermove="mark.move" @pointerup="mark.stop" @lostpointercapture="mark.stop"></canvas>
       <template v-if="mark.sources.length>1">
