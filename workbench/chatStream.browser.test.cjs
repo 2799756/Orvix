@@ -10,6 +10,7 @@ const scenarios = {
   runPS: '窄窗多行 PowerShell 可执行，管理员操作可取消并恢复焦点',
   steer: '引导确认后立即显示新回复，运行和完成时各段独立折叠',
   steerOnlyBefore: '窄窗引导后只有正文时，只有引导前的时长可展开',
+  longText: '长列表连续追加时保留首尾内容、混排间距和草稿选区',
   fold: '长代码折叠复用预览，展开后追加内容不丢焦点，历史消息可完整展开',
   new: '聊天浏览器：分片列表逐步更新后仍能停止、保留草稿并新建会话',
   table: '聊天浏览器：完成前逐帧核对表格、链接和末句',
@@ -391,6 +392,26 @@ async function checkStream(scenario) {
     window.addEventListener('error',e=>errors.push(e.message))
     window.addEventListener('unhandledrejection',e=>errors.push(String(e.reason)))
     const body=()=>q('.isAgent:last-child .mdBody')
+    if (${scenario==='longText'}) {
+      editor.focus()
+      editor.setSelectionRange(1,3)
+      const lines=Array.from({length:350},(_,i)=>'- 第'+i+'条 **性能分析** 这里是一段测试文本，检查输出与渲染速度。')
+      receiveDelta(21,lines.join('\\n'))
+      await wait()
+      const first=body().querySelector('li')
+      for(let i=1;i<=10;i++){
+        receiveDelta(21,'追加')
+        await wait()
+        const items=body().querySelectorAll('li')
+        if(!first || first!==items[0])throw Error('未变化的列表项被重建')
+        if(items.length!==350 || !items[0].textContent.startsWith('第0条') || !items[349].textContent.endsWith('。'+'追加'.repeat(i)))throw Error('长列表内容丢失')
+        if(items[0].querySelectorAll('.mdGap').length!==2)throw Error('混排间距异常')
+        if(document.activeElement!==editor || editor.selectionStart!==1 || editor.selectionEnd!==3 || editor.value!=='下一条草稿')throw Error('输入被打断')
+      }
+      if(errors.length)throw Error(errors[0])
+      document.title='OK'
+      return
+    }
     if (${scenario==='table'}) {
       const chunks=['已完成修改。\\n\\n| 操作 | 实际行为 |\\n| --- | --- |\\n',
         '| 多','个对话 | ','标签隔离 |','\\n| AI 执行结束 |',' 保留标签 |',

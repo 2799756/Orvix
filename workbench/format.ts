@@ -214,7 +214,8 @@ function inlineValue(value: string): string {
 // 仅处理正文与强调标签的边界。保留已有空格供复制，缺失时用空元素留白。
 function spaceMixedText(text: string): string {
   if (!/\p{Script=Han}/u.test(text)) return text
-  return text.replace(/([\p{Script=Han}a-zA-Z0-9])((?:<\/(?:strong|em|del)>)*)( *)(?=((?:<(?:strong|em|del)>)*)([\p{Script=Han}a-zA-Z0-9]))/gu,
+  // 连续汉字或连续字母数字内部无需逐字进入替换回调。
+  return text.replace(/(\p{Script=Han}(?!\p{Script=Han})|[a-zA-Z0-9](?![a-zA-Z0-9]))((?:<\/(?:strong|em|del)>)*)( *)(?=((?:<(?:strong|em|del)>)*)([\p{Script=Han}a-zA-Z0-9]))/gu,
     (match, left, close, spaces, open, right) => {
       const han = /\p{Script=Han}/u
       if (han.test(left) !== han.test(right)) return left + close + `<span class="mdGap">${spaces}</span>`
@@ -493,6 +494,10 @@ function commandButton(lang: string, code: string, session: number): string {
   return `<button ${attrs} title="在当前项目终端执行">▶ 执行</button>` + admin
 }
 
+export type StreamList = {
+  html: string; tag: 'ul' | 'ol'; start?: number; width?: string
+  items: { body: string; className?: string }[]
+}
 export type StreamCode = { raw: string; lang: string; lines: number; preview: string }
 const previewLines = 18
 
@@ -509,24 +514,38 @@ export function toggleCodeBlock(button: HTMLElement, collapseLabel = '收起代�
 }
 
 // 每条流只复用解析器确认的完整块，切换会话或正文被替换时从头解析。
-export function createMarkdownStream({ previewImages = true, codeBlocks }: { previewImages?: boolean; codeBlocks?: Map<number,StreamCode> } = {}) {
+export function createMarkdownStream({ previewImages = true, codeBlocks, lists }: { previewImages?: boolean; codeBlocks?: Map<number,StreamCode>; lists?: Map<number,StreamList> } = {}) {
   let owner = 0
   let prefix = ''
   let stable: string[] = []
+  let previous = new Map<string, string>()
   return (source: string, session: number) => {
     const text = source.replace(/\r\n?/g, '\n')
     if (owner !== session || !text.startsWith(prefix)) {
       owner = session
       prefix = ''
       stable = []
+      previous.clear()
     }
     const boundary = { chars: 0, blocks: 0 }
     // 保留已提交块的原文，重新解析的尾部可能被改写成普通段落。
     if (codeBlocks) for (const index of codeBlocks.keys()) {
       if (index >= stable.length) codeBlocks.delete(index)
     }
+    if (lists) for (const index of lists.keys()) {
+      if (index >= stable.length) lists.delete(index)
+    }
+    // 列表、表格和软换行段落仍可能改变结构。只复用上一帧中原文相同的行内结果。
+    const current = new Map<string, string>()
+    const renderInline = (raw: string) => {
+      const html = current.get(raw) ?? previous.get(raw) ?? inlineMarkdown(raw, session)
+      current.set(raw, html)
+      return html
+    }
     const tail = markdownBlocks(text.slice(prefix.length), session, boundary, false, 0,
-      codeBlocks && ((index, code) => codeBlocks.set(stable.length + index, code)))
+      codeBlocks && ((index, code) => codeBlocks.set(stable.length + index, code)), renderInline,
+      lists && ((index, list) => lists.set(stable.length + index, list)))
+    previous = current
     const result = stable.concat(tail)
     if (boundary.chars) {
       prefix = text.slice(0, prefix.length + boundary.chars)
@@ -562,8 +581,9 @@ function worktreeDisclosure(raw: string, html: string): string {
 
 // 只提交完整块，保留列表内部的空行以便后续说明和代码块继续归属当前项。
 function markdownBlocks(source: string, session: number, boundary?: {chars:number; blocks:number}, allowRun = false, depth = 0,
-  streamCode?: (index: number, code: StreamCode) => void): string[] {
-  const renderInline = (raw: string) => inlineMarkdown(raw, session)
+  streamCode?: (index: number, code: StreamCode) => void,
+  renderInline = (raw: string) => inlineMarkdown(raw, session),
+  streamList?: (index: number, list: StreamList) => void): string[] {
   // 普通段落按 Markdown 合并软换行，显式换行和独立图片保留行界。
   function renderLines(lines: string[]) {
     let previousBreak = false
@@ -699,7 +719,7 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
     const listMarker = /^(\s*)(?:(\d+)[.)]|[-*+])\s+/
     const first = line.match(listMarker)
     if (first) {
-      const items: string[] = []
+      const items: StreamList['items'] = []
       const tag = first[2] ? 'ol' : 'ul'
       const start = Number(first[2])
       const attr = start !== 1 && Number.isSafeInteger(start) ? ` start="${start}"` : ''
@@ -730,20 +750,24 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
           children.push(next.slice(Math.min(indent, marker[0].length)))
           i++
         }
-        const nested = children.length ? markdownBlocks(children.join('\n'), session, undefined, allowRun, depth + 1).join('') : ''
+        const nested = children.length ? markdownBlocks(children.join('\n'), session, undefined, allowRun, depth + 1, undefined, renderInline).join('') : ''
         const task = tag === 'ul' && content.match(/^\[([ xX])\]\s+(.+)$/)
         if (task) {
           const checked = task[1].toLowerCase() === 'x'
-          items.push(`<li class="mdTask ${checked ? 'done' : ''}"><span class="mdBox">${checked ? '✓' : ''}</span><div><span class="mdTaskLabel">${renderInline(task[2])}</span>${nested}</div></li>`)
+          items.push({className: checked ? 'mdTask done' : 'mdTask ', body: `<span class="mdBox">${checked ? '✓' : ''}</span><div><span class="mdTaskLabel">${renderInline(task[2])}</span>${nested}</div>`})
         } else {
           const html = renderInline(content)
-          items.push(`<li>${fileDisclosure(html) || worktreeDisclosure(content, html) || html}${nested}</li>`)
+          items.push({body: (fileDisclosure(html) || worktreeDisclosure(content, html) || html) + nested})
         }
       }
       // 按最后一个编号预留标记宽度，跨越 9、99 等边界时仍对齐。
       const last = start + items.length - 1
-      const gutter = Number.isSafeInteger(last) && last >= 10 ? ` style="--marker-width:${String(last).length + 1.5}ch"` : ''
-      out.push(`<${tag} class="mdList"${attr}${gutter}>${items.join('')}</${tag}>`)
+      const width = Number.isSafeInteger(last) && last >= 10 ? `${String(last).length + 1.5}ch` : undefined
+      const gutter = width ? ` style="--marker-width:${width}"` : ''
+      const rows = items.map(item => item.className ? `<li class="${item.className}">${item.body}</li>` : `<li>${item.body}</li>`)
+      const html = `<${tag} class="mdList"${attr}${gutter}>${rows.join('')}</${tag}>`
+      streamList?.(out.length, { html, tag, start: attr ? start : undefined, width, items })
+      out.push(html)
       continue
     }
 

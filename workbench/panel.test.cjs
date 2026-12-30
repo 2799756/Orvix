@@ -854,6 +854,50 @@ test('流式片段只追加到运行中会话，保留草稿和历史引用', ()
   assert.equal(vm.active.Partial,'')
 })
 
+test('高频输出每帧合并一次，完成后不回放排队的旧正文',()=>{
+  const frames=new Map()
+  let seq=0
+  const {vm,window,push}=panel(undefined,{
+    requestAnimationFrame(fn){frames.set(++seq,fn);return seq},
+    cancelAnimationFrame(id){frames.delete(id)}
+  })
+  push([{...vm.active,Status:'进行中',Partial:'正文'}])
+  for(const text of ['甲','乙','丙'])window.receiveDelta(vm.current,text)
+  assert.equal(vm.active.Partial,'正文甲乙丙')
+  assert.match(vm.partialHTML.join(''),/正文<\/p>/)
+  assert.equal(frames.size,1)
+  const paint=[...frames.values()][0]
+  frames.clear()
+  paint()
+  assert.match(vm.partialHTML.join(''),/正文甲乙丙/)
+  window.receiveDelta(vm.current,'尾')
+  push([{...vm.active,Status:'已完成',Partial:''}])
+  assert.equal(frames.size,0)
+  assert.equal(vm.partialHTML.length,0)
+})
+
+test('帧回调中断时补刷末段，切换会话取消待刷内容',()=>{
+  let fallback,frame
+  const {vm,window,push}=panel(undefined,{
+    requestAnimationFrame(fn){frame=fn;return 42},
+    cancelAnimationFrame(){frame=null},
+    setTimeout(fn,ms){if(ms===64){fallback=fn;return 43}return setTimeout(fn,ms).unref()},
+    clearTimeout(id){if(id===43)fallback=null;else clearTimeout(id)}
+  })
+  const first={...vm.active,Status:'进行中',Partial:'开头'}
+  const second={...first,ID:first.ID+1,Partial:'另一条'}
+  push([first,second])
+  window.receiveDelta(first.ID,'末段')
+  fallback()
+  assert.match(vm.partialHTML.join(''),/开头末段/)
+  assert.equal(frame,null)
+  window.receiveDelta(first.ID,'未刷')
+  vm.select(second)
+  assert.equal(frame,null)
+  assert.equal(fallback,null)
+  assert.match(vm.partialHTML.join(''),/另一条/)
+})
+
 test('排队不可重复发送，未关联记录仅允许查看和管理', async () => {
   const {vm,actions,push}=panel()
   const a={...vm.active,Status:'等待中'}

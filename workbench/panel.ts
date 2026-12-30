@@ -1,7 +1,7 @@
 import { isSteer, standaloneChat } from './types'
 import { defineComponent, h, type Component, type PropType } from 'vue'
 import { confirmOpen, showNoticeDialog } from './confirm'
-import { highlightCode, type StreamCode } from './format'
+import { highlightCode, type StreamList, type StreamCode } from './format'
 import { createSettings } from './settings'
 import { remoteSettings } from './remoteSettings'
 import { remoteWorkspaces } from './remoteWorkspaces'
@@ -252,10 +252,14 @@ const StreamCodeBlock = defineComponent({
 // 流式块会随下一片文字重新分段。生产版 Vue 不会为重复创建的静态节点
 // 继承 DOM 引用，改用普通元素，只更新 HTML 发生变化的块。
 const StreamBody = defineComponent({
-  props: { blocks: { type: Array as PropType<(string | StreamCode)[]>, required: true } },
+  props: { blocks: { type: Array as PropType<(string | StreamCode | StreamList)[]>, required: true } },
   setup(props) {
     return () => h('div', {class:'mdBody'}, props.blocks.map((html, index) =>
       typeof html === 'string' ? h('div', {class:'mdStreamBlock', key:index, innerHTML:html})
+        : 'items' in html ? h('div', {class:'mdStreamBlock', key:index}, [
+          h(html.tag, {class:'mdList', start:html.start, style:html.width ? {'--marker-width':html.width} : undefined},
+            html.items.map(item => h('li', {class:item.className, innerHTML:item.body})))
+        ])
         : h('div', {class:'mdStreamBlock', key:index}, [h(StreamCodeBlock, {code:html, key:html.lang + ':' + html.preview})])
     ))
   }

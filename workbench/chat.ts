@@ -11,7 +11,7 @@ import { createInstances } from './instances'
 import type { createSettings } from './settings'
 import { computed, nextTick, reactive, ref, shallowReactive, watch, onScopeDispose } from 'vue'
 import type { Message, Activity, AgyAccount, DialogResult, Draft, FollowItem, Health, PendingSwitch, Profile, Session, GitWorktree } from './types'
-import { agentIconSvg, createMarkdownStream, renderMarkdown, highlightCode, pathSearchTerm, toggleCodeBlock, type StreamCode } from './format'
+import { agentIconSvg, createMarkdownStream, renderMarkdown, highlightCode, pathSearchTerm, toggleCodeBlock, type StreamList, type StreamCode } from './format'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
 import type { createGit } from './git'
@@ -2245,9 +2245,39 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     cleanup(() => window.clearTimeout(retry))
   })
   const codeBlocks = new Map<number, StreamCode>()
-  const replyStream = createMarkdownStream({ codeBlocks })
-  const partialHTML = computed(() => replyStream(pageHidden.value ? '' : active.value?.Partial || '', current.value)
-    .map((html, index) => codeBlocks.get(index) ?? html))
+  const lists = new Map<number, StreamList>()
+  const replyStream = createMarkdownStream({ codeBlocks, lists })
+  // 会话原文实时更新，连续追加只在下一帧解析一次。切换、改写或完成时立即同步。
+  const displayed = ref('')
+  let paintFrame = 0
+  let paintTimer = 0
+  function flushPaint() {
+    cancelPaint()
+    displayed.value = active.value?.Partial || ''
+    if (!state.paneID && !scrollLocked.value) scroll()
+  }
+  function cancelPaint() {
+    if (paintFrame) window.cancelAnimationFrame(paintFrame)
+    if (paintTimer) window.clearTimeout(paintTimer)
+    paintFrame = paintTimer = 0
+  }
+  watch([current, pageHidden, () => active.value?.Partial || ''], ([id, hidden, text], [lastID]) => {
+    if (hidden || id !== lastID || !displayed.value || !text.startsWith(displayed.value) || !window.requestAnimationFrame) {
+      cancelPaint()
+      displayed.value = hidden ? '' : text
+    } else if (!paintFrame) {
+      // 可见窗口也可能暂时收不到帧回调，避免末段悬空。
+      paintTimer = window.setTimeout(flushPaint, 64)
+      paintFrame = window.requestAnimationFrame(flushPaint)
+    }
+  }, { immediate:true, flush:'sync' })
+  if (typeof document !== 'undefined') onScopeDispose(cancelPaint)
+  const hasPartial = computed(() => !!displayed.value)
+  const partialHTML = computed(() => replyStream(displayed.value, current.value).map((html, index) => {
+    // 图片去重或提交链接会改写整块 HTML，此时以最终结果为准。
+    const list = lists.get(index)
+    return list?.html === html ? list : codeBlocks.get(index) ?? html
+  }))
   const matchingMessages=computed(()=>{
     const needle=messageQuery.value.trim().toLowerCase()
     const terms=keywordFind.value?needle.split(/\s+/):[needle]
@@ -2766,7 +2796,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (!s || s.Detached || !busy(s)) return
     s.Partial += text
     if (current.value === id && text) sampleText?.(text)
-    if (current.value === id && !pageHidden.value && !scrollLocked.value) scroll()
+    if (current.value === id && !paintFrame && !pageHidden.value && !scrollLocked.value) scroll()
   }
 
   let waitingForFirstFrame = services.framed.value
@@ -5389,7 +5419,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     },{immediate:true,flush:'sync'})
     void paged.open()
     prepare()
-    watch([history,()=>active.value?.Partial,()=>active.value?.Messages?.length,()=>active.value?.ApprovalID],scroll,{immediate:true,flush:'post'})
+    watch([history,displayed,()=>active.value?.Messages?.length,()=>active.value?.ApprovalID],scroll,{immediate:true,flush:'post'})
     if (typeof document !== 'undefined') {
       const visibility=()=>{pageHidden.value=document.hidden}
       document.addEventListener('visibilitychange',visibility)
@@ -5481,7 +5511,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     permissionPopoverRoot, canPickPermission, permissionSummary, togglePermissionPopover, closePermissionView, permissionKeysDown, pickPermission,
     agyAccount,agyCurrent,agyAccounts,agyChecking,agyNeedsLogin,agyProfileError,agyBusy,agyOperating,agyCanSwitch,agySwitchingId,agySaving,agyFeedback,agyName,agyDefaultLabel,isAgyGoogleAccount,saveAgyAccount,addAgyAccount,switchAgyAccount,removeAgyAccount,setAgentHubCloser,
     toggleAgentPopover, moveSession, visible, projectExpanded, testsFailed, hasDraftContent, refreshDueQuota,
-    messageQuery, loadingHistory, historyDelayed, historyHTML, partialHTML, expandedReplies, toggleReplyDetails, historyRows, historyOffset, loadOlder, newerCount, loadNewer,
+    messageQuery, loadingHistory, historyDelayed, historyHTML, hasPartial, partialHTML, expandedReplies, toggleReplyDetails, historyRows, historyOffset, loadOlder, newerCount, loadNewer,
     messageOffset, historyError, fetchingHistory, prefetchHistory:paged.prefetch, cancelHistoryHover:paged.cancelHover, selectedSnapshot,
     matchingMessages, reuseMessage, select, markSessionViewed, reconcile, create, newSession, resetSession,
     quickPrompt, changeModel, canCompact, canSwitchLocalHistory, contextChipTitle, liveTPS,

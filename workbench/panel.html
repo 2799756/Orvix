@@ -687,7 +687,7 @@
                 <template v-for="list in [{tasks:liveTasks,live:busy(active)}]" :key="'tasks-'+active.ID">
                   <!-- include:task_list.html -->
                 </template>
-                <component v-if="active.Partial && !active.PartialBefore && !liveNote" :is="StreamBody" :blocks="partialHTML"/>
+                <component v-if="hasPartial && !active.PartialBefore && !liveNote" :is="StreamBody" :blocks="partialHTML"/>
               </article>
               <!-- 权限审批卡 -->
               </component>
