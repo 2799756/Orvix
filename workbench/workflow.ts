@@ -196,12 +196,12 @@ export function createWorkflow(state:PanelState, api:ReturnType<typeof createApi
     if(busy.value || dirty.value || tab.value==='归档')return
     const items:ContextMenuItem[]=[]
     if(tab.value==='需求' && !started(i)){
-      items.push({label:'补充描述',run:()=>edit(i)},{label:'移到稍后',run:()=>update(i,{State:'稍后'})})
+      items.push({label:'补充描述', icon: 'edit',run:()=>edit(i)},{label:'移到稍后', icon: 'move',run:()=>update(i,{State:'稍后'})})
     }
     for(const Priority of ['P0','P1','']){
-      if(Priority!==(i.Priority||''))items.push({label:Priority?'设为 '+Priority:'清除优先级',run:()=>update(i,{Priority})})
+      if(Priority!==(i.Priority||''))items.push({label:Priority?'设为 '+Priority:'清除优先级', icon: 'flag',run:()=>update(i,{Priority})})
     }
-    if(!started(i))items.push({divider:true},{label:'放弃',danger:true,run:()=>update(i,{State:'已放弃'})})
+    if(!started(i))items.push({divider:true},{label:'放弃', icon: 'trash',danger:true,run:()=>update(i,{State:'已放弃'})})
     services.showContextMenu(e.clientX,e.clientY,items)
   }
   // 补充描述只修改需求原文，不向执行中的会话追加消息。

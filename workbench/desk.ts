@@ -281,10 +281,10 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
  }
  function actions(s:Session):ContextMenuItem[]{
    if(s.Detached||s.ParentID||!saved.value.includes(s))return []
-   const items:ContextMenuItem[]=[{label:'复制 ID',run:()=>api.copyPlainText(String(s.ID),'已复制对话 ID')}]
+   const items:ContextMenuItem[]=[{label:'复制 ID', icon: 'copy',run:()=>api.copyPlainText(String(s.ID),'已复制对话 ID')}]
    if(active.value&&s.ID!==current.value)items.push(
-     {label:inGroup.value&&panes.value.includes(s.ID)?'移出分屏':'加入分屏',run:()=>pin(s)},
-     {label:'引用到当前对话',run:()=>void quote(s)})
+     {label:inGroup.value&&panes.value.includes(s.ID)?'移出分屏':'加入分屏', icon: 'split',run:()=>pin(s)},
+     {label:'引用到当前对话', icon: 'link',run:()=>void quote(s)})
    return [...items,{divider:true}]
  }
  const stashStore=getStashStore(services)

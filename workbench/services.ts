@@ -1,6 +1,7 @@
 import { confirmAction } from './confirm'
 import { createServiceOverview, hasServiceIssue } from './serviceOverview'
 import { maxAttachments, standaloneChat } from './types'
+import { contextIcons } from './types'
 import { computed, getCurrentScope, nextTick, onScopeDispose, ref, toRefs, watch } from 'vue'
 import type { ServiceTask, DesktopSnapshot, Project, Message, Session, RuntimeInstall, RuntimeCatalog, RuntimePlan, ProjectDetail, ProjectSettingsPayload, EnvRow, ContextMenuItem, ContextMenuState, WorkbenchCmd, ChatActions, DockPlacement, DockMode, LogTab, LogTabItem, ServiceAction, DesktopExtra, ShellSlotMeta, LogSnapshotEvent, LogAppendEvent, LogResetEvent, ProjectEnvFile, ServiceOverviewExtras } from './types'
 import type { createSettings } from './settings'
@@ -235,7 +236,14 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   const dockVisible = computed(() => dock.value && (!!dockProject.value || isAllLogs.value))
   const svcPickerOpen = ref(false)
   const dockPickerPane = ref<0 | 1 | 2>(0)
+  watch(activeLogTabId, () => {
+    if (dockPickerPane.value === 1) dockPickerPane.value = 0
+    if (isBrowser) nextTick(() => {
+      document.querySelector('.dockTaskPills .dockRunPill.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
+  })
   const filterMenuOpen = ref(false)
+  const contextMenuEl = ref<HTMLElement>()
   const ctxMenu = ref<ContextMenuState>({ open: false, x: 0, y: 0, title: '', items: [] })
   const mainLog = createOutputPane(1), secondLog = createOutputPane(2), shellPane = createOutputPane(3)
   const {text:output, query:logQuery, level:logLevel, fold:logFoldDup,
@@ -1373,15 +1381,23 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       }
     }
     if (cleaned.at(-1)?.divider) cleaned.pop()
-    if (!cleaned.length) return
     closePopovers()
+    if (!cleaned.length) return
     const estW = 228
-    const estH = (title ? 28 : 0) + cleaned.reduce((h, it) => h + (it.divider ? 9 : 31), 12)
+    const estH = cleaned.reduce((h, it) => h + (it.divider ? 5 : 29), 10)
     const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
     const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
     const left = Math.max(8, Math.min(x, vw - estW - 8))
     const top = Math.max(8, Math.min(y, vh - estH - 8))
     ctxMenu.value = { open: true, x: left, y: top, title, items: cleaned }
+    const menu = ctxMenu.value
+    nextTick(() => {
+      const el = contextMenuEl.value
+      if (!el || !menu.open || ctxMenu.value !== menu) return
+      el.scrollTop = 0
+      menu.x = Math.max(8, Math.min(x, vw - el.offsetWidth - 8))
+      menu.y = Math.max(8, Math.min(y, vh - el.offsetHeight - 8))
+    })
   }
 
   function runContextItem(item: ContextMenuItem) {
@@ -1504,28 +1520,28 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
 
   // 只展示当前状态可用的会话操作，删除始终绑定右键选中的记录。
   function openSessionContextMenu(e: MouseEvent, s: Session, extra: ContextMenuItem[] = []) {
-    const items: ContextMenuItem[] = [...extra]
+    const items: ContextMenuItem[] = [...extra, { divider: true }]
     if (busy(s)) {
-      items.push({ label: '停止任务', danger: true, run: () => void command('stop', s.ID, undefined, undefined, s.SendID) })
+      items.push({ label: '停止任务', icon: 'stop', danger: true, run: () => void command('stop', s.ID, undefined, undefined, s.SendID) })
     } else if (!providers.value.has(s.ID)) {
-      items.push({ label: '关闭草稿', run: () => closeDraft(s) })
+      items.push({ label: '关闭草稿', icon: 'close', run: () => closeDraft(s) })
     } else {
       if (s.HasReview && !s.Detached && s.Project !== standaloneChat)
-        items.push({label:'修改检查点',run:()=>actions.openCheckpoint(s)})
+        items.push({label:'修改检查点', icon: 'git',run:()=>actions.openCheckpoint(s)})
       if (s.Status === '已归档') {
-        if (!s.Detached) items.push({ label: '恢复会话', run: () => void command('restore', s.ID) })
+        if (!s.Detached) items.push({ label: '恢复会话', icon: 'undo', run: () => void command('restore', s.ID) })
       } else {
-        if (!s.Detached) items.push({ label: '重命名', run: () => startRename(s) })
-        items.push({ label: '归档会话', run: () => void command('archive', s.ID) })
+        if (!s.Detached) items.push({ label: '重命名', icon: 'edit', run: () => startRename(s) })
+        items.push({ label: '归档会话', icon: 'archive', run: () => void command('archive', s.ID) })
       }
       if (s.Project === standaloneChat && projects.value.length) {
-        items.push({ label: '关联到项目…', run: () => showContextMenu(e.clientX, e.clientY, projects.value.map(p => ({
-          label: p.Name, run: () => { select(s); actions.relink(p.ID) },
+        items.push({ label: '关联到项目…', icon: 'link', run: () => showContextMenu(e.clientX, e.clientY, projects.value.map(p => ({
+          label: p.Name, icon: 'folder', run: () => { select(s); actions.relink(p.ID) },
         })), '选择目标项目') })
       }
       if (items.length) items.push({ divider: true })
       items.push({
-        label: '删除会话', danger: true,
+        label: '删除会话', icon: 'trash', danger: true,
         run: async () => {
           const owners=await apiRequest<number[]>('/api/chat/refs?id='+s.ID).catch(()=>null)
           const ids=Array.isArray(owners)?owners:[]
@@ -1605,10 +1621,10 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     const file = chatFileActions(e,pane?.session)
     if (file) {
       showContextMenu(e.clientX, e.clientY, [
-        {label:'打开', run:file.open},
-        ...(file.source ? [{label:'查看源码',run:file.source}] : []),
-        {label:'在文件资源管理器中打开', run:file.reveal},
-        {label:'复制路径', run:file.copy},
+        {label:'打开', icon: 'open', run:file.open},
+        ...(file.source ? [{label:'查看源码', icon: 'editor' as const,run:file.source}] : []),
+        {label:'在文件资源管理器中打开', icon: 'folder', run:file.reveal},
+        {label:'复制路径', icon: 'copy', run:file.copy},
       ])
       return
     }
@@ -1617,26 +1633,26 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     const items: ContextMenuItem[] = []
     const href = (e.target as Element | null)?.closest?.<HTMLAnchorElement>('a[href]')?.href
     if (href && /^https?:\/\//i.test(href)) {
-      items.push({ label: '复制链接', run: () => copyPlainText(href, '链接已复制', !s?.Detached) })
+      items.push({ label: '复制链接', icon: 'copy', run: () => copyPlainText(href, '链接已复制', !s?.Detached) })
     }
     if (sel) {
-      items.push({ label: '复制选中文本', shortcut: 'Ctrl+C', run: () => void copyPlainText(sel, '已复制选中内容', !s?.Detached) })
+      items.push({ label: '复制选中文本', icon: 'copy', shortcut: 'Ctrl+C', run: () => void copyPlainText(sel, '已复制选中内容', !s?.Detached) })
       if (s && !s.Detached && s.Project !== standaloneChat && actions.rememberPreference)
-        items.push({label:'记为项目偏好',run:()=>actions.rememberPreference?.(s.Project,sel)})
+        items.push({label:'记为项目偏好', icon: 'flag',run:()=>actions.rememberPreference?.(s.Project,sel)})
     }
-    if (m) items.push({ label: m.User ? '复制整条消息' : '复制整条回复', run: () => void copyPlainText(m.Body, '已复制', !s?.Detached) })
+    if (m) items.push({ label: m.User ? '复制整条消息' : '复制整条回复', icon: 'copy', run: () => void copyPlainText(m.Body, '已复制', !s?.Detached) })
     if (!pane && s && m?.Context && idx !== undefined && !s.Detached && !busy(s)) {
       items.push(
         { divider: true },
-        { label: '从此处创建独立分支', run: () => void forkAt(idx) },
+        { label: '从此处创建独立分支', icon: 'git', run: () => void forkAt(idx) },
       )
     }
     if (!m && !href && s && !s.Detached) {
       items.push({ divider: true })
       if ((pane||actions).canCompact(s)) {
-        items.push({ label: '压缩原生上下文', run: () => (pane||actions).compact(s) })
+        items.push({ label: '压缩原生上下文', icon: 'compress', run: () => (pane||actions).compact(s) })
       }
-      if (!pane && project.value) items.push({ label: '重置为空白会话', run: actions.resetSession })
+      if (!pane && project.value) items.push({ label: '重置为空白会话', icon: 'undo', run: actions.resetSession })
     }
     showContextMenu(e.clientX, e.clientY, items)
   }
@@ -1925,43 +1941,60 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   }
 
   // 输入框右键菜单（剪切/复制/粘贴/全选，取代浏览器原生菜单）。
+  function isEditableTarget(target: HTMLElement | null): target is HTMLInputElement | HTMLTextAreaElement {
+    return target?.tagName === 'TEXTAREA' || (target?.tagName === 'INPUT' &&
+      ['text', 'search', 'tel', 'password', 'url', 'number'].includes((target as HTMLInputElement).type))
+  }
+
   function openEditableContextMenu(e: MouseEvent, el: HTMLInputElement | HTMLTextAreaElement) {
     const start = el.selectionStart ?? 0
     const end = el.selectionEnd ?? 0
     const hasSel = end > start
     const selected = hasSel ? el.value.slice(start, end) : ''
     const readonly = el.readOnly || el.disabled
+    const original = el.value
+    const session = active.value?.ID
+    const composer = el === editor.value || el.classList.contains('composerInput')
+    const unchanged = () => el.isConnected && !el.readOnly && !el.disabled && el.value === original &&
+      (!composer || session === active.value?.ID) && (el.selectionStart ?? 0) === start && (el.selectionEnd ?? 0) === end
     const replaceRange = (replacement: string) => {
+      if (!unchanged()) return
       el.focus()
-      const s = el.selectionStart ?? start
-      const t = el.selectionEnd ?? end
-      el.value = el.value.slice(0, s) + replacement + el.value.slice(t)
-      const caret = s + replacement.length
-      el.setSelectionRange?.(caret, caret)
+      if (el.type === 'number') {
+        const value = replacement.trim()
+        if (!/^-?(?:\d+|\d*\.\d+)(?:[eE][+-]?\d+)?$/.test(value) || !Number.isFinite(Number(value))) {
+          showToast('请粘贴有效数字')
+          return
+        }
+        el.value = value
+      } else {
+        el.value = original.slice(0, start) + replacement + original.slice(end)
+        const caret = start + replacement.length
+        el.setSelectionRange?.(caret, caret)
+      }
       el.dispatchEvent(new Event('input', { bubbles: true }))
     }
     const items: ContextMenuItem[] = [
       {
-        label: '剪切',
+        label: '剪切', icon: 'cut',
         shortcut: 'Ctrl+X',
         disabled: !hasSel || readonly,
-        run: () => {
-          void copyPlainText(selected, '已剪切')
+        run: async () => {
+          if (!await copyPlainText(selected, '已剪切')) return
+          if (!unchanged()) return showToast('内容或选区已变化，仅复制了原选区')
           replaceRange('')
         },
       },
-      { label: '复制', shortcut: 'Ctrl+C', disabled: !hasSel, run: () => void copyPlainText(selected, '已复制') },
+      { label: '复制', icon: 'copy', shortcut: 'Ctrl+C', disabled: !hasSel, run: () => void copyPlainText(selected, '已复制') },
       {
-        label: '粘贴',
+        label: '粘贴', icon: 'paste',
         shortcut: 'Ctrl+V',
         disabled: readonly,
         run: async () => {
           try {
             el.focus()
-            const composer = el === editor.value || el.classList.contains('composerInput')
-            const session = active.value?.ID
             const data = await readPasteData(composer)
-            if (!el.isConnected || el.readOnly || el.disabled || (composer && session !== active.value?.ID)) return
+            if (!unchanged()) return
             // 复用快捷键的图片、密钥和终端多行检查。合成事件不会自动插入文本。
             if (!el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))) return
             const clip = data.getData('text/plain')
@@ -1974,7 +2007,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       },
       { divider: true },
       {
-        label: '全选',
+        label: '全选', icon: 'select',
         shortcut: 'Ctrl+A',
         disabled: !el.value,
         run: () => {
@@ -1985,9 +2018,9 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     ]
     // 仅在主对话输入框的右键菜单提供保险箱入口。
     if (el === editor.value) {
-      items.push({ divider: true }, { label: '密钥保险箱', run: actions.openSecrets })
+      items.push({ divider: true }, { label: '密钥保险箱', icon: 'lock', run: actions.openSecrets })
     }
-    showContextMenu(e.clientX, e.clientY, items)
+    showContextMenu(e.clientX, e.clientY, items.filter(item => item.divider || !item.disabled))
   }
 
   // 对话空白区优先展示当前项目的快捷操作，再列出全局导航。
@@ -1996,25 +2029,25 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (e.shiftKey && e.altKey) return
     e.preventDefault()
     const target = e.target as HTMLElement | null
-    if (target && (target.tagName === 'TEXTAREA' || (target.tagName === 'INPUT' && !['checkbox', 'radio', 'file', 'button', 'submit'].includes((target as HTMLInputElement).type)))) {
-      openEditableContextMenu(e, target as HTMLInputElement | HTMLTextAreaElement)
+    if (isEditableTarget(target)) {
+      openEditableContextMenu(e, target)
       return
     }
     const sel = getSelectedText().trim()
     const items: ContextMenuItem[] = []
     if (sel) {
       items.push(
-        { label: '复制选中内容', shortcut: 'Ctrl+C', run: () => void copyPlainText(sel, '已复制选中内容') },
+        { label: '复制选中内容', icon: 'copy', shortcut: 'Ctrl+C', run: () => void copyPlainText(sel, '已复制选中内容') },
         { divider: true },
       )
     }
     if (settings.globalSettingsOpen.value && target?.closest?.('.globalSettingsModal')) {
       if (!settings.modifiedOnly.value) {
-        items.push({ label: '仅看非默认', run: () => { settings.modifiedOnly.value = true } })
+        items.push({ label: '仅看非默认', icon: 'filter', run: () => { settings.modifiedOnly.value = true } })
       }
       if (!settings.globalSaving.value) {
-        if (settings.settingsPage.value) items.push({ label: '本页恢复默认', run: () => settings.restoreSettings(false) })
-        items.push({ label: '全部恢复默认', run: () => settings.resetGlobalSettingsToDefault() })
+        if (settings.settingsPage.value) items.push({ label: '本页恢复默认', icon: 'undo', run: () => settings.restoreSettings(false) })
+        items.push({ label: '全部恢复默认', icon: 'undo', run: () => settings.resetGlobalSettingsToDefault() })
       }
       if (items.length) showContextMenu(e.clientX, e.clientY, items)
       return
@@ -2025,21 +2058,21 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       if (task) {
         const running = !!task.Info.pid
         items.push({
-          label: running ? '停止' : '运行', danger: running, disabled: isTaskPending(task.ID, p.ID),
+          label: running ? '停止' : '运行', icon: running ? 'stop' : 'start', danger: running, disabled: isTaskPending(task.ID, p.ID),
           run: () => inspectProject(p.ID, task.ID, running ? 'stop' : 'start'),
         })
       }
       items.push(
-        { label: '终端', checked: dock.value && consoleOpen.value, run: () => togglePanel(true) },
-        { label: 'Git', run: actions.openGit },
+        { label: '终端', icon: 'terminal', checked: dock.value && consoleOpen.value, run: () => togglePanel(true) },
+        { label: 'Git', icon: 'git', run: actions.openGit },
         { divider: true },
       )
     }
     items.push(
-      { label: '搜索历史对话', shortcut: 'Ctrl+K', run: () => togglePalette() },
-      { label: '添加项目…', run: () => void addProjects() },
+      { label: '搜索历史对话', icon: 'search', shortcut: 'Ctrl+K', run: () => togglePalette() },
+      { label: '添加项目…', icon: 'plus', run: () => void addProjects() },
       { divider: true },
-      { label: servicesOpen.value ? '返回对话工作台' : '服务总览', run: () => { servicesOpen.value = !servicesOpen.value } },
+      { label: servicesOpen.value ? '返回对话工作台' : '服务总览', icon: 'grid', run: () => { servicesOpen.value = !servicesOpen.value } },
     )
     showContextMenu(e.clientX, e.clientY, items)
   }
@@ -3189,7 +3222,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     ...overview, serviceAction, syncingScripts, addingProjects,
     pendingTasks, taskPendingOp, pendingShells, isGlobalPending, isTaskPending, isProjectPending, isGroupPending, isShellPending,
     projectRunningCount, projectErrorCount, totalIssueCount, totalErrorCount, existingGroups, reorderProjects,
-    filterMenuOpen, svcPickerOpen, dockPickerPane, ctxMenu, output,
+    filterMenuOpen, svcPickerOpen, dockPickerPane, ctxMenu, contextMenuEl, contextIcons, output,
     toggleDockTaskPicker, toggleSvcPicker, taskByID, toggleLogTabTask, triggerTaskFromMenu, runServiceTask, triggerSecondTask,
     dockMode, termSplit, toggleTermSplit, logTabs, logTabItems, activeLogTabId, isAllLogs, logPrevMode,
     openLogTab, openServiceLog, openAllLogs, selectLogTab, closeLogTab, togglePrevLog, exportLog,

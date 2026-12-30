@@ -134,7 +134,7 @@ export function createAutomation(state:PanelState, api:ReturnType<typeof createA
   }
   function menu(e:MouseEvent,t:Task){
     if(busy.value||draft.value)return
-    services.showContextMenu(e.clientX,e.clientY,[{label:'删除任务',danger:true,run:async()=>{
+    services.showContextMenu(e.clientX,e.clientY,[{label:'删除任务', icon: 'trash',danger:true,run:async()=>{
       if(await confirmAction('删除自动化任务','删除「'+t.Name+'」？已创建的对话会保留。',true))await request('delete',t)
     }}])
   }

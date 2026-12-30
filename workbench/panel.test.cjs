@@ -2034,7 +2034,62 @@ test('回复链接右键复制完整网址，保留查询参数和锚点',async(
   assert.equal(copied,href)
 })
 
-test('自定义右键菜单按项目、任务、全局场景生成动作，支持边角防溢出与 Esc 关闭', () => {
+test('右键远程会话使用移动图标，按实际宽高贴边并重置滚动',async()=>{
+  const {vm,window}=panel()
+  window.innerWidth=520
+  window.innerHeight=360
+  vm.contextMenuEl={offsetWidth:280,offsetHeight:125,scrollTop:100}
+  vm.remoteMenu({clientX:519,clientY:359},{Worker:true},{Status:'已完成'})
+  await vue.nextTick()
+  assert.equal(vm.ctxMenu.items[0].icon,'move')
+  assert.equal(vm.ctxMenu.x,232)
+  assert.equal(vm.ctxMenu.y,227)
+  assert.equal(vm.contextMenuEl.scrollTop,0)
+})
+
+test('右键剪切失败或等待期间输入变化时保留内容',async()=>{
+  const {vm,sandbox}=panel()
+  const el={tagName:'INPUT',type:'text',classList:{contains:()=>false},value:'abc',selectionStart:0,selectionEnd:2,isConnected:true,focus(){},dispatchEvent(){}}
+  sandbox.Event=Event
+  sandbox.navigator={clipboard:{writeText:async()=>{throw Error('denied')}}}
+  const cut=()=>{
+    vm.openGlobalContextMenu({target:el,preventDefault(){}})
+    return vm.ctxMenu.items.find(i=>i.label==='剪切').run()
+  }
+  await cut()
+  assert.equal(el.value,'abc')
+  sandbox.navigator.clipboard.writeText=async()=>{}
+  const pending=cut()
+  el.value='abcd'
+  await pending
+  assert.equal(el.value,'abcd')
+  await cut()
+  assert.equal(el.value,'cd')
+})
+
+test('右键数字输入框粘贴替换整个值，非法值保留原文',async()=>{
+  const {vm,sandbox}=panel()
+  let clip='8080',inputs=0
+  sandbox.Event=Event
+  sandbox.ClipboardEvent=Event
+  sandbox.DataTransfer=class {setData(){} getData(){return clip}}
+  sandbox.navigator={clipboard:{readText:async()=>clip}}
+  const el={tagName:'INPUT',type:'number',value:'90',isConnected:true,classList:{contains:()=>false},focus(){},
+    setSelectionRange(){throw Error('unsupported')},dispatchEvent(e){if(e.type==='input')inputs++;return true}}
+  const paste=()=>{
+    vm.openGlobalContextMenu({target:el,preventDefault(){}})
+    return vm.ctxMenu.items.find(i=>i.label==='粘贴').run()
+  }
+  await paste()
+  assert.equal(el.value,'8080')
+  assert.equal(inputs,1)
+  clip='invalid'
+  await paste()
+  assert.equal(el.value,'8080')
+  assert.equal(inputs,1)
+})
+
+test('自定义右键菜单按项目、任务、全局场景生成动作，支持边角防溢出与 Esc 关闭', async () => {
   const { vm, window, actions } = panel()
   window.innerWidth = 800
   window.innerHeight = 600
@@ -2050,7 +2105,9 @@ test('自定义右键菜单按项目、任务、全局场景生成动作，支�
   assert.equal(vm.ctxMenu.open, true)
   assert.ok(vm.ctxMenu.x <= 800 - 228)
   assert.ok(vm.ctxMenu.y <= 600 - 40)
-  assert.deepEqual(Array.from(vm.ctxMenu.items.filter(i => !i.divider), i => i.label), ['打开项目目录', '复制绝对路径', '用默认编辑器打开', '从侧边栏隐藏', '项目设置…'])
+  const menu = (await renderPanel(vm)).match(/<div class="contextMenu"[^]*?class="ctxItem"/)?.[0] || ''
+  assert.match(menu, /aria-label="项目"[^>]*>\s*(?:<!--.*?-->\s*)*<button/)
+  assert.deepEqual(Array.from(vm.ctxMenu.items.filter(i => !i.divider), i => i.label), ['停止', '重启', '打开项目目录', '复制绝对路径', '用默认编辑器打开', '从侧边栏隐藏', '项目设置…'])
   // 任务右键仅保留低频上下文操作（不重复行内启停、重启与左键查看日志），多任务时包含分栏对比。
   vm.openTaskContextMenu({ clientX: 120, clientY: 120 }, 'p', Tasks.p[0])
   const taskLabels = vm.ctxMenu.items.filter(i => !i.divider).map(i => i.label)

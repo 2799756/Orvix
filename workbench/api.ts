@@ -101,12 +101,14 @@ export function createApi(state: PanelState) {
 
   // 复制文本并在对应区域提示结果。
   async function copyPlainText(text: string, label = '已复制', inChat = false) {
-    if (!text) return
+    if (!text) return false
     try {
       await navigator.clipboard.writeText(text)
       showToast(label, inChat)
+      return true
     } catch {
       showToast('复制失败，请手动选中复制', inChat)
+      return false
     }
   }
 

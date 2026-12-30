@@ -1493,26 +1493,32 @@
   <Transition name="ctxPop">
   <div
     v-if="ctxMenu.open"
+    ref="contextMenuEl"
     class="contextMenu"
     :class="{ overPreview: lightbox }"
     role="menu"
+    @mousedown.prevent
+    :aria-label="ctxMenu.title || undefined"
     :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
     @click.stop
     @contextmenu.prevent.stop
   >
-    <div v-if="ctxMenu.title" class="ctxTitle">{{ ctxMenu.title }}</div>
     <template v-for="(item, idx) in ctxMenu.items" :key="idx">
       <div v-if="item.divider" class="ctxDivider"></div>
       <button
         v-else
         class="ctxItem"
-        role="menuitem"
+        :role="item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'"
+        :aria-checked="item.checked"
         :class="{ danger: item.danger, checked: item.checked }"
         :disabled="item.disabled"
+        :title="item.label"
         @click="runContextItem(item)"
       >
         <span class="ctxCheck">
-          <svg v-if="item.checked" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>
+          <svg class="ctxIcon" :class="item.icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path :d="contextIcons[item.checked ? 'check' : item.icon || 'open']" :fill="item.icon === 'start' || item.icon === 'stop' ? 'currentColor' : 'none'"/>
+          </svg>
         </span>
         <span class="ctxLabel">{{ item.label }}</span>
         <span v-if="item.shortcut" class="ctxKbd">{{ item.shortcut }}</span>

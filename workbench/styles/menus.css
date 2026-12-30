@@ -4,12 +4,13 @@
   overflow-y: auto;
   position: fixed;
   z-index: 120;
-  min-width: 214px;
-  max-width: 280px;
-  padding: 5px;
+  width: max-content;
+  min-width: min(214px, 100vw - 16px);
+  max-width: min(280px, 100vw - 16px);
+  padding: 4px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 0;
   transform-origin: top left;
   user-select: none;
 }
@@ -17,31 +18,21 @@
   from { opacity: 0; transform: scale(.96); }
   to { opacity: 1; transform: scale(1); }
 }
-.ctxTitle {
-  padding: 5px 10px 6px;
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-medium);
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 3px;
-}
 .ctxDivider {
   height: 1px;
   background: var(--line);
-  margin: 4px 6px;
+  margin: 2px 6px;
+  flex: none;
 }
 .ctxItem {
   flex-shrink: 0;
   width: 100%;
-  height: 30px;
-  padding: 0 9px 0 7px;
+  height: 29px;
+  padding: 0 9px;
   border-radius: var(--radius-sm);
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 9px;
   font-size: var(--fs-control);
   color: var(--ink-body);
   text-align: left;
@@ -79,7 +70,12 @@ button.menuItem.danger:is(:hover, :focus-visible):enabled,
   color: var(--blue);
   flex: none;
 }
-.ctxCheck svg { width: 13px; height: 13px; }
+.ctxIcon { width: 14px; height: 14px; }
+.ctxItem:not(:hover, :focus-visible, .checked, .danger) .ctxCheck { color: var(--muted); }
+.ctxItem:not(:hover, :focus-visible) .ctxIcon.start { color: var(--green); }
+.ctxItem:not(:hover, :focus-visible) .ctxIcon.stop { color: var(--red); }
+.ctxItem:not(:hover, :focus-visible) .ctxIcon.restart { color: var(--blue); }
+.ctxItem.danger .ctxCheck { color: inherit; }
 .ctxLabel {
   flex: 1;
   min-width: 0;

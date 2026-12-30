@@ -96,12 +96,12 @@ export function remoteWorkspaces(state: PanelState, api: ReturnType<typeof creat
   function moveActions(s: Session): ContextMenuItem[] {
     if (s.ID <= 0 || s.Project === standaloneChat || s.Detached || s.ParentID || s.Parallel || s.WorktreeDir || s.Follows?.length || s.ActiveSubtasks?.length || s.Status === '已归档' || state.busy(s)) return []
     return hosts.value.filter(h => h.Online && h.Worker && !h.Unavailable).map(h => ({
-      label:'移至服务器 · ' + h.Name, disabled:moving.value, run:() => move(h,s,true),
+      label:'移至服务器 · ' + h.Name, icon: 'move', disabled:moving.value, run:() => move(h,s,true),
     }))
   }
   function remoteMenu(e: MouseEvent, h: Host, s: Chat) {
     if (!h.Worker || ['运行中','待回复'].includes(s.Status)) return
-    services.showContextMenu(e.clientX,e.clientY,[{label:'移至本机',disabled:moving.value,run:() => move(h,s,false)}])
+    services.showContextMenu(e.clientX,e.clientY,[{label:'移至本机', icon: 'move',disabled:moving.value,run:() => move(h,s,false)}])
   }
   return { remoteHosts, remoteMenu, openRemote, moveActions, refreshHosts, hostsError:error, hostsLoading:loading, movingChat:moving }
 }

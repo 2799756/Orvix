@@ -3477,8 +3477,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     e.stopPropagation()
     const src = img.src
     services.showContextMenu(e.clientX, e.clientY, [
-      { label: '复制图片', run: () => void copyPreviewImage(img) },
-      { label: '下载图片', run: () => {
+      { label: '复制图片', icon: 'copy', run: () => void copyPreviewImage(img) },
+      { label: '下载图片', icon: 'download', run: () => {
         const link = document.createElement('a')
         link.href = src
         link.download = new URL(src).searchParams.get('path')?.split('/').pop() || '图片'

@@ -486,11 +486,49 @@ export type ProjectSettingsPayload = {
   plan: RuntimePlan
 }
 export type EnvRow = { key: string; value: string; secret: boolean; revealed: boolean }
+export const contextIcons = {
+  wrap: 'M2 3h12M2 7h9a3 3 0 0 1 0 6H7m2-2-2 2 2 2M2 11h2',
+  clock: 'M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0M8 4v4l3 2',
+  start: 'M4 2.5 13 8 4 13.5Z',
+  restart: 'M2 2v4h4M2.5 6A5.8 5.8 0 1 1 2.6 10',
+  folder: 'M1.5 4a1 1 0 0 1 1-1H6l1.6 2h5.9a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1Z',
+  copy: 'M5.5 5.5H14V14H5.5ZM10.5 3V2H2v8.5h1',
+  editor: 'm4.5 4.5-3 3.5 3 3.5m7-7 3 3.5-3 3.5M9.5 2 6.5 14',
+  hide: 'm2 2 12 12M4 5Q2 6 1 8q4 6 10 4M6.5 4Q12 3 15 8l-2 2M6 6a2.8 2.8 0 0 0 4 4',
+  settings: 'M2 5h3m4 0h5M2 11h6m4 0h2M9 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm3 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
+  stop: 'M3 3h10v10H3Z',
+  terminal: 'M2 4l4 4-4 4m6 0h6',
+  git: 'M4 5v6m0-2c5 0 8 0 8-4M2 3a2 2 0 1 0 4 0 2 2 0 1 0-4 0M2 13a2 2 0 1 0 4 0 2 2 0 1 0-4 0M10 3a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+  open: 'M9 2h5v5m0-5L7 9M6 3H2v11h11v-4',
+  check: 'M2 8l4 4 8-8',
+  split: 'M1.5 3h13v10h-13ZM8 3v10',
+  trash: 'M2 4h12M6 4V2h4v2M4 4l1 10h6l1-10M7 7v4m2-4v4',
+  edit: 'M2 14l1-4L11 2l3 3-8 8ZM9 4l3 3',
+  archive: 'M2 2h12v3H2ZM3 5v9h10V5M6 8h4',
+  undo: 'M2 7l4-4M2 7l4 4M2 7h8a4 4 0 0 1 0 8',
+  close: 'M3 3l10 10M3 13L13 3',
+  link: 'M7 5l2-2a3 3 0 0 1 4 4l-2 2M5 7L3 9a3 3 0 0 0 4 4l2-2M6 10l4-4',
+  download: 'M8 2v8M4 6l4 4 4-4M2 11v3h12v-3',
+  search: 'M11 6.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0Zm-1 3.5 4 4',
+  plus: 'M8 2v12M2 8h12',
+  move: 'M2 8h12M9 3l5 5-5 5',
+  cut: 'M5 5l9 9M5 11l9-9M6 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0M6 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  paste: 'M5 3H3v11h10V3h-2M6 1.5h4v3H6ZM6 8h4m-4 3h3',
+  select: 'M2 5V2h3m6 0h3v3m0 6v3h-3m-6 0H2v-3M5 5h6v6H5Z',
+  lock: 'M3 7h10v7H3ZM5 7V5a3 3 0 0 1 6 0v2M8 10v1',
+  grid: 'M2 2h5v5H2ZM9 2h5v5H9ZM2 9h5v5H2ZM9 9h5v5H9Z',
+  flag: 'M3 15V2h10l-2 3 2 3H3',
+  filter: 'M1 2h14l-5.5 6v5l-3 1V8Z',
+  chat: 'M2 2h12v10H7l-4 2v-2H2Z',
+  compress: 'M2 6h4V2M2 2l4 4m8 4h-4v4m4 0-4-4',
+} as const
+
 export type ContextMenuItem =
   | { divider: true }
   | {
       divider?: false
       label: string
+      icon?: keyof typeof contextIcons
       shortcut?: string
       danger?: boolean
       disabled?: boolean

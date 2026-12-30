@@ -570,20 +570,20 @@ function setup() {
   function openGitCommitMenu(e: MouseEvent, { ID, Short, Subject }: GitHistoryCommit) {
     git.gitMenu.value = ''
     const items: ContextMenuItem[] = [
-      { label: '复制完整哈希', run: () => api.copyPlainText(ID, '已复制完整哈希') },
-      { label: '复制短哈希', run: () => api.copyPlainText(Short, '已复制短哈希') },
+      { label: '复制完整哈希', icon: 'copy', run: () => api.copyPlainText(ID, '已复制完整哈希') },
+      { label: '复制短哈希', icon: 'copy', run: () => api.copyPlainText(Short, '已复制短哈希') },
     ]
-    if (Subject) items.push({ label: '复制提交标题', run: () => api.copyPlainText(Subject, '已复制提交标题') })
+    if (Subject) items.push({ label: '复制提交标题', icon: 'copy', run: () => api.copyPlainText(Subject, '已复制提交标题') })
     services.showContextMenu(e.clientX, e.clientY, items, Short)
   }
   // 在右键位置显示对应文件的操作菜单。
   function openAccountFolderMenu(e: MouseEvent, Name: string, field: string, path: string) {
     services.showContextMenu(e.clientX, e.clientY, [
-      { label: '打开文件夹', run: async () => {
+      { label: '打开文件夹', icon: 'folder', run: async () => {
         try { await api.apiRequest('/api/dialog/instance', 'POST', { Name, Kind: 'open' + field }) }
         catch { api.showToast('无法打开文件夹，请检查目录是否存在') }
       } },
-      { label: '复制路径', run: () => api.copyPlainText(path, '已复制目录路径') },
+      { label: '复制路径', icon: 'copy', run: () => api.copyPlainText(path, '已复制目录路径') },
     ], path)
   }
 
@@ -595,16 +595,16 @@ function setup() {
     const local=!state.active.value?.Detached
     const items:ContextMenuItem[]=[]
     git.gitMenu.value=''
-    if(path!==r.Path)items.push({label:'查看差异',run:()=>git.openChanges(r.Mode,path,'review','',true)})
-    if(local && file?.Kind!=='D')items.push({label:'在编辑器中打开',run:()=>services.openEditorFile(r.Project,path,0)})
-    items.push({label:'复制相对路径',run:()=>api.copyPlainText(path)})
+    if(path!==r.Path)items.push({label:'查看差异', icon: 'search',run:()=>git.openChanges(r.Mode,path,'review','',true)})
+    if(local && file?.Kind!=='D')items.push({label:'在编辑器中打开', icon: 'editor',run:()=>services.openEditorFile(r.Project,path,0)})
+    items.push({label:'复制相对路径', icon: 'copy',run:()=>api.copyPlainText(path)})
     if(['work','index'].includes(r.Mode) && r.Git && !git.gitRemoteBusy.value){
       items.push({divider:true})
-      if(conflict && local)items.push({label:'解决冲突…',run:()=>git.openMerge(path)})
+      if(conflict && local)items.push({label:'解决冲突…', icon: 'edit',run:()=>git.openMerge(path)})
       else if(!conflict){
-        items.push({label:r.Mode==='index'?'取消暂存':'暂存文件',run:()=>git.stageFromMenu(path)})
+        items.push({label:r.Mode==='index'?'取消暂存':'暂存文件', icon: r.Mode==='index'?'undo':'plus',run:()=>git.stageFromMenu(path)})
         if(local && r.Mode==='work' && file && ['M','D'].includes(file.Kind))
-          items.push({divider:true},{label:'丢弃修改…',danger:true,run:()=>git.runGitRemoteOp('discardFile',path)})
+          items.push({divider:true},{label:'丢弃修改…', icon: 'trash',danger:true,run:()=>git.runGitRemoteOp('discardFile',path)})
       }
     }
     services.showContextMenu(e.clientX,e.clientY,items,path)
