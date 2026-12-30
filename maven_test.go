@@ -49,7 +49,8 @@ func TestMavenReactor(t *testing.T) {
 func TestMavenMultipleServices(t *testing.T) {
 	d := t.TempDir()
 	a := &App{}
-	writeMavenFile(t, d, "mvnw.cmd", "")
+	writeMavenFile(t, d, "mvnw.cmd", "@echo off")
+	writeMavenFile(t, d, ".mvn/wrapper/maven-wrapper.properties", "distributionUrl=https://example.org/maven.zip")
 	writeMavenFile(t, d, "pom.xml", "<project/>")
 	if p := a.Detect(d); p.Tasks[0].Command != "mvnw.cmd spring-boot:run" {
 		t.Fatal(p.Tasks)

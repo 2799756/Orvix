@@ -25,26 +25,11 @@ func readScripts(dir, manager string) (map[string]Task, bool) {
 	if err != nil || json.Unmarshal(b, &pkg) != nil {
 		return nil, false
 	}
-	pm, _, _ := strings.Cut(pkg.PackageManager, "@")
-	if manager == "npm" || manager == "pnpm" || manager == "yarn" || manager == "bun" {
-		pm = manager
-	}
-	if pm != "npm" && pm != "pnpm" && pm != "yarn" && pm != "bun" {
-		pm = "npm"
-		if _, err := os.Stat(filepath.Join(dir, "pnpm-lock.yaml")); err == nil {
-			pm = "pnpm"
-		} else if _, err := os.Stat(filepath.Join(dir, "yarn.lock")); err == nil {
-			pm = "yarn"
-		} else if _, err := os.Stat(filepath.Join(dir, "bun.lock")); err == nil {
-			pm = "bun"
-		} else if _, err := os.Stat(filepath.Join(dir, "bun.lockb")); err == nil {
-			pm = "bun"
-		}
-	}
+	pm := detectNodeManagerFromPlan(dir, manager, pkg.PackageManager, true)
 	prefix := pm + " run "
 	primary := ""
 	for _, k := range []string{"dev", "start", "serve"} {
-		if strings.TrimSpace(pkg.Scripts[k]) != "" {
+		if strings.TrimSpace(pkg.Scripts[k]) != "" && !webpackBuild(pkg.Scripts[k]) {
 			primary = k
 			break
 		}
@@ -67,7 +52,55 @@ func readScripts(dir, manager string) (map[string]Task, bool) {
 		}
 		out[k] = Task{Name: label, Command: prefix + k, Service: k == primary}
 	}
+	if primary == "" && webpackBuild(pkg.Scripts["dev"]) {
+		// 沿用原启动任务的编号、收藏和依赖，另保留根目录的单次编译入口。
+		www := filepath.Join(dir, "www")
+		var site struct {
+			Scripts        map[string]string
+			PackageManager string
+		}
+		data, err := os.ReadFile(filepath.Join(www, "package.json"))
+		if err == nil && json.Unmarshal(data, &site) == nil && strings.TrimSpace(site.Scripts["serve"]) != "" && !webpackBuild(site.Scripts["serve"]) {
+			out[":dev"] = out["dev"]
+			pm := detectNodeManagerFromPlan(www, manager, site.PackageManager, true)
+			out["dev"] = Task{Name: "启动前端", Dir: "www", Command: pm + " run serve", Service: true}
+		}
+	}
 	return out, true
+}
+
+func webpackBuild(script string) bool {
+	args := strings.Fields(script)
+	if len(args) == 0 || args[0] != "webpack" || strings.ContainsAny(script, "&|;") {
+		return false
+	}
+	for _, arg := range args[1:] {
+		if arg == "serve" || arg == "watch" || arg == "--watch" || arg == "-w" || strings.HasPrefix(arg, "--watch=") {
+			return false
+		}
+	}
+	return true
+}
+
+// 旧项目仅更新未手改的 webpack 启动项，不在启动时同步其他脚本。
+func (p *Project) upgradeWebpackStart() {
+	old, ok := p.Scripts["dev"]
+	if !ok || !old.Service || old.Dir != "" {
+		return
+	}
+	next, ok := readScripts(p.Dir, p.Runtime.Manager)
+	if !ok || next["dev"].Dir != "www" {
+		return
+	}
+	for _, task := range p.Tasks {
+		if task.ID == old.ID && reflect.DeepEqual(task, old) {
+			scripts := maps.Clone(p.Scripts)
+			scripts["dev"] = next["dev"]
+			scripts[":dev"] = next[":dev"]
+			mergeScripts(p, scripts, nil)
+			return
+		}
+	}
 }
 
 // buildScript 区分编译命令和其他可选脚本。
@@ -176,7 +209,7 @@ func diffProjectTasks(before, after []Task) (added, updated, removed []string) {
 		old, existed := oldByID[t.ID]
 		if !existed {
 			added = append(added, t.Name)
-		} else if old.Command != t.Command || old.Name != t.Name || old.Service != t.Service {
+		} else if old.Command != t.Command || old.Name != t.Name || old.Service != t.Service || old.Dir != t.Dir {
 			updated = append(updated, t.Name)
 		}
 	}

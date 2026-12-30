@@ -95,10 +95,7 @@ func detectProject(dir, manager string) Project {
 	}
 	has := func(n string) bool { _, e := os.Stat(filepath.Join(dir, n)); return e == nil }
 	if has("pom.xml") {
-		m := "mvn"
-		if has("mvnw.cmd") {
-			m = "mvnw.cmd"
-		}
+		m := mavenCommand(dir)
 		for i, start := range mavenStarts(dir, m) {
 			seenCmd[strings.ToLower(strings.TrimSpace(start.Command))] = true
 			p.Tasks = append(p.Tasks, start)

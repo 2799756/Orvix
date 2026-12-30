@@ -5,7 +5,9 @@ import (
 	"encoding/xml"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -129,10 +131,57 @@ func mavenStarts(dir, mvn string) []Task {
 	return starts
 }
 
-// upgradeMavenStart 仅替换旧版生成的根启动命令，沿用任务编号及收藏。
+// 新版 Wrapper 可直接下载 Maven，不能仅凭缺少 jar 判定损坏。
+func mavenCommand(dir string) string {
+	present := func(name string) bool {
+		info, err := os.Stat(filepath.Join(dir, name))
+		return err == nil && info.Mode().IsRegular() && info.Size() > 0
+	}
+	if !present("mvnw.cmd") {
+		return "mvn"
+	}
+	if !present(".mvn/wrapper/maven-wrapper.properties") && !present(".mvn/wrapper/maven-wrapper.jar") {
+		if _, err := exec.LookPath("mvn"); err == nil {
+			return "mvn"
+		}
+	}
+	return "mvnw.cmd"
+}
+
+// upgradeMavenStart 仅替换旧版生成的命令，沿用任务编号及收藏。
 func (p *Project) upgradeMavenStart() {
+	if !slices.ContainsFunc(p.Tasks, func(t Task) bool {
+		return strings.HasPrefix(t.Command, "mvnw.cmd ") || t.Command == "mvn spring-boot:run"
+	}) {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(p.Dir, "pom.xml")); err != nil {
+		return
+	}
+	if mavenCommand(p.Dir) == "mvn" {
+		var modules []Task
+		for i, t := range p.Tasks {
+			if t.Dir != "" || !strings.HasPrefix(t.Command, "mvnw.cmd ") {
+				continue
+			}
+			if (t.Service && t.Name == "启动后端" && t.Command == "mvnw.cmd spring-boot:run") ||
+				(t.Name == "编译" && t.Command == "mvnw.cmd compile") ||
+				(t.Name == "打包" && t.Command == "mvnw.cmd package") {
+				p.Tasks[i].Command = strings.Replace(t.Command, "mvnw.cmd", "mvn", 1)
+			} else if t.Service && strings.HasPrefix(t.Command, "mvnw.cmd -pl ") {
+				if modules == nil {
+					modules = mavenStarts(p.Dir, "mvnw.cmd")
+				}
+				for _, start := range modules {
+					if t.Name == start.Name && t.Command == start.Command {
+						p.Tasks[i].Command = strings.ReplaceAll(t.Command, "mvnw.cmd ", "mvn ")
+					}
+				}
+			}
+		}
+	}
 	for i, t := range p.Tasks {
-		if t.Name != "启动后端" || !t.Service || (t.Command != "mvn spring-boot:run" && t.Command != "mvnw.cmd spring-boot:run") {
+		if t.Dir != "" || t.Name != "启动后端" || !t.Service || (t.Command != "mvn spring-boot:run" && t.Command != "mvnw.cmd spring-boot:run") {
 			continue
 		}
 		starts := mavenStarts(p.Dir, strings.TrimSuffix(t.Command, " spring-boot:run"))
