@@ -176,9 +176,32 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
 
   let paneRevision = 0
   let closingRevision = 0
+  // 聚焦走 WebMessage，操作走 HTTP。等宿主回传当前对话再重发明确被拒的请求。
+  let focusPending: Promise<void> | undefined
+  let finishFocus: (() => void) | undefined
+  function refocus(chatId: number) {
+    if (!focusPending) {
+      focusPending = new Promise<void>(resolve => {
+        const timer = setTimeout(() => finishFocus?.(), 1000)
+        finishFocus = () => {
+          clearTimeout(timer)
+          finishFocus = undefined
+          focusPending = undefined
+          resolve()
+        }
+      })
+      frameAction('browserFocus', { chatId })
+    }
+    return focusPending
+  }
+  if (getCurrentScope()) onScopeDispose(() => {
+    ++paneRevision
+    finishFocus?.()
+  })
   watch(state.current, chatId => {
     if (!framed.value || !frameAction) return
     ++paneRevision
+    finishFocus?.()
     closingRevision = 0
     browserOpen.value = false
     browserBusy.value = false
@@ -201,8 +224,15 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
       return null
     }
     const revision = paneRevision
+    const chatId = state.current.value
+    const send = async () => apiRequest<T>('/api/browser/action', 'POST', { ...payload, chatId })
     try {
-      const result = await apiRequest<T>('/api/browser/action', 'POST', { ...payload, chatId: state.current.value })
+      const result = await send().catch(async e => {
+        if (revision !== paneRevision || !framed.value || e?.message !== '当前对话已切换') throw e
+        await refocus(chatId)
+        if (revision !== paneRevision) return null
+        return send()
+      })
       if (revision !== paneRevision) return null
       return result
     } catch (e: any) {
@@ -285,6 +315,7 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   // 接收 SSE 推送的浏览器最新状态。
   function receiveBrowserState(next: BrowserState) {
     if (next?.chatId != null && next.chatId !== state.current.value) return
+    if (next?.chatId === state.current.value) finishFocus?.()
     // 只有宿主主动推送的打开事件能自动展开，普通操作的返回值只更新标签。
     if (next?.open && !closingRevision && !browserState.value.open && !browserOpen.value) {
       browserOpen.value = true

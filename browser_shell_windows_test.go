@@ -3,9 +3,56 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"syscall"
 	"testing"
 	"time"
 )
+
+func TestBrowserControllerTimeout(t *testing.T) {
+	var callbacks []*browserComHandler
+	vtbl := &[128]uintptr{}
+	vtbl[3] = syscall.NewCallback(func(_, _ uintptr, h *browserComHandler) uintptr {
+		callbacks = append(callbacks, h)
+		return 0
+	})
+	b := &browserShell{currentChat: 1, env: &shellComObj{vtbl: vtbl}, creating: make(map[*browserComHandler]struct{})}
+	var results []error
+	b.createTab(1, true, "about:blank", func(_ *browserTab, err error) { results = append(results, err) })
+	tab := b.tabs[0]
+	if len(callbacks) != 1 || tab.createTimer == nil {
+		t.Fatal("控制器创建未设置超时")
+	}
+	tab.createTimer.Stop()
+	b.expireController(callbacks[0], true)
+	if len(callbacks) != 2 || len(b.tabs) != 1 || b.tabs[0] != tab || tab.createTimer == nil {
+		t.Fatal("重试应复用原标签并重新计时")
+	}
+	onBrowserCtrlCompleted(callbacks[0], 1, nil)
+	if len(results) != 0 || len(b.tabs) != 1 || tab.closing {
+		t.Fatal("旧回调干扰重试")
+	}
+	tab.createTimer.Stop()
+	b.expireController(callbacks[1], false)
+	onBrowserCtrlCompleted(callbacks[1], 1, nil)
+	if len(results) != 1 || results[0] == nil || len(b.creating) != 0 || len(b.tabs) != 0 || !tab.closing || !b.view(1).paneOpen || b.view(1).agentTab != "" {
+		t.Fatal("超时后应清除标签、保留提示面板并只报告一次失败")
+	}
+	b.createTab(1, true, "about:blank", func(_ *browserTab, err error) { results = append(results, err) })
+	next := b.tabs[0]
+	b.deleteChat(1)
+	b.expireController(callbacks[2], true)
+	onBrowserCtrlCompleted(callbacks[2], 1, nil)
+	if next.createTimer != nil || len(callbacks) != 3 || len(results) != 2 || len(b.tabs) != 0 {
+		t.Fatal("删除后不得重试或恢复标签")
+	}
+	b.createTab(2, true, "about:blank", func(_ *browserTab, err error) { results = append(results, err) })
+	background := b.tabs[0]
+	onBrowserCtrlCompleted(callbacks[3], 1, nil)
+	b.expireController(callbacks[3], true)
+	if len(callbacks) != 4 || len(results) != 3 || results[2] == nil || background.createTimer != nil || b.view(2).paneOpen || len(b.tabs) != 0 {
+		t.Fatal("后台创建失败应停止计时并清除标签")
+	}
+}
 
 func TestBrowserChatDeleteDuringCreation(t *testing.T) {
 	b := &browserShell{currentChat: 2}

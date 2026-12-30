@@ -10305,6 +10305,51 @@ test('内联子线程卡片、右侧分栏抽屉直接续聊与审批、Esc 关�
   assert.equal(vm.activeSubtask, undefined)
 })
 
+test('右侧内置浏览器仅在当前对话重新聚焦后重试一次被拒操作', async () => {
+  const sandbox = {module:{exports:{}}, require:()=>vue, window:{addEventListener(){}}, setTimeout, clearTimeout}
+  moduleScript('./browser.ts').runInNewContext(sandbox)
+  const current = vue.ref(1), focus = [], calls = []
+  let error = '当前对话已切换'
+  const browser = sandbox.module.exports.createBrowser(
+    {isBrowser:true, current, projects:vue.ref([]), project:vue.ref()},
+    {apiRequest:async (_, __, payload) => {
+      calls.push(payload.chatId)
+      if (error) throw Error(error)
+      return {chatId:1,open:true,tabs:[{id:'ok'}],activeTabId:'ok'}
+    }},
+    {framed:vue.ref(true), obscured:vue.ref(false), frameAction(op, data) {
+      if (op === 'browserFocus') focus.push(data.chatId)
+      return true
+    }},
+  )
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  const opening = browser.browserNewTab()
+  await tick()
+  assert.deepEqual(focus,[1,1])
+  browser.receiveBrowserState({chatId:2,tabs:[]})
+  await tick()
+  assert.deepEqual(calls,[1])
+  error = ''
+  browser.receiveBrowserState({chatId:1,tabs:[]})
+  await opening
+  assert.equal(browser.browserState.value.activeTabId,'ok')
+  error = '当前对话已切换'
+  const stale = browser.browserNewTab()
+  await tick()
+  current.value = 2
+  await stale
+  assert.deepEqual(calls,[1,1,1])
+  assert.equal(browser.browserError.value,'')
+  const rejected = browser.browserNewTab()
+  await tick()
+  browser.receiveBrowserState({chatId:2,tabs:[]})
+  await rejected
+  assert.equal(browser.browserError.value,error)
+  error = '操作超时'
+  await browser.browserNewTab()
+  assert.deepEqual(calls,[1,1,1,2,2,2])
+})
+
 test('右侧内置浏览器按对话恢复，忽略后台状态、拾取和迟到响应', async () => {
   const sandbox = {module:{exports:{}}, require:()=>vue, window:{addEventListener(){}}}
   moduleScript('./browser.ts').runInNewContext(sandbox)

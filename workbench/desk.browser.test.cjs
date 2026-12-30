@@ -298,6 +298,29 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       window.receiveBrowserState({chatId:1,open:false,tabs:[]});await wait()
       if($('.browserPane'))throw Error('关闭最后一个标签后面板仍展开')
       show(1);await wait()
+      const originalFetch=window.fetch
+      let attempts=0,focus=0
+      window.chrome.webview.postMessage=raw=>{
+        const m=JSON.parse(raw)
+        if(m.op==='browserFocus'&&m.chatId===1){
+          focus++
+          setTimeout(()=>show(1),20)
+        }
+      }
+      window.fetch=(url,opt)=>{
+        if(url!=='/api/browser/action')return originalFetch(url,opt)
+        const q=JSON.parse(opt.body)
+        if(q.op!=='newTab'||q.chatId!==1)throw Error('标签请求归属异常')
+        if(++attempts===1)return Promise.resolve(new Response(JSON.stringify({error:'当前对话已切换'}),{status:400}))
+        return Promise.resolve(new Response(JSON.stringify({chatId:1,open:true,activeTabId:'new',tabs:[
+          {id:'own',title:Chats[0].Title,url:'about:blank'},
+          {id:'new',public:true,title:'新标签页',url:'about:blank'}
+        ]})))
+      }
+      const add=$('.browserNewTabBtn')
+      add.focus();add.click();await wait()
+      if(focus!==1||attempts!==2||$('.browserNotice.warn')||!$('.browserTab.active')?.innerText.includes('新标签页')||document.activeElement!==add)
+        throw Error('重新聚焦后未恢复标签或按钮焦点')
       return
     }
     if(location.hash==='#linkMenu'){

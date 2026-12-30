@@ -238,6 +238,7 @@ type browserPendingCDP struct {
 }
 
 type browserTab struct {
+	createTimer  *time.Timer
 	owner        int
 	idle         *time.Timer
 	frozen       bool
@@ -592,23 +593,66 @@ func (b *browserShell) createTab(chat int, agent bool, initialURL string, done f
 		})
 		b.tabs = append(b.tabs, tab)
 		view.selectTab(tab, agent)
-		h := (&browserComHandler{vtbl: &browserCtrlVtbl, shell: b, tab: tab}).pin()
-		// 对话可能先于控制器创建完成被删除，回调由宿主持有到 COM 返回。
-		b.creating[h] = struct{}{}
-		r, _, _ := syscall.SyscallN(b.env.vtbl[3], uintptr(unsafe.Pointer(b.env)), uintptr(b.hostHWND), uintptr(unsafe.Pointer(h)))
-		if int32(r) < 0 {
-			delete(b.creating, h)
-			h.unpin()
-			b.removeTabRef(tab.id)
-			tab.finishReady(fmt.Errorf("创建浏览器标签页失败: 0x%x", uint32(r)))
-			b.emitState()
-			return
-		}
-		b.emitState()
+		b.createController(tab, true)
 	})
 }
 
+func (b *browserShell) createController(tab *browserTab, retry bool) {
+	// 运行时不回调时限制仍需固定的 COM 对象数量。
+	if len(b.creating) >= 2*maxBrowserTabs {
+		b.failController(tab, fmt.Errorf("等待浏览器初始化的请求过多，请稍后重试"))
+		return
+	}
+	h := (&browserComHandler{vtbl: &browserCtrlVtbl, shell: b, tab: tab}).pin()
+	// 超时或删除后 COM 仍可能回调，宿主持有直到回调返回或退出。
+	b.creating[h] = struct{}{}
+	r, _, _ := syscall.SyscallN(b.env.vtbl[3], uintptr(unsafe.Pointer(b.env)), uintptr(b.hostHWND), uintptr(unsafe.Pointer(h)))
+	if int32(r) < 0 {
+		delete(b.creating, h)
+		h.unpin()
+		b.failController(tab, fmt.Errorf("创建浏览器标签页失败: 0x%x", uint32(r)))
+		return
+	}
+	// 两次创建加导航的 10 秒上限留在桥接的 20 秒预算内。
+	tab.createTimer = time.AfterFunc(4*time.Second, func() {
+		b.postUI(func() { b.expireController(h, retry) })
+	})
+	b.emitState()
+}
+
+func (b *browserShell) expireController(h *browserComHandler, retry bool) {
+	tab := h.tab
+	if _, pending := b.creating[h]; !pending || tab == nil || tab.closing {
+		return
+	}
+	// 旧回调只关闭迟到的控制器，不再导航或修改新控制器。
+	h.tab = nil
+	tab.createTimer = nil
+	if retry {
+		b.createController(tab, false)
+		return
+	}
+	b.failController(tab, fmt.Errorf("浏览器标签页初始化超时，已重试一次，请重新打开"))
+}
+
+func (b *browserShell) failController(tab *browserTab, err error) {
+	v := b.view(b.currentChat)
+	keepOpen := v.paneOpen && v.activeTabID == tab.id
+	b.removeTabRef(tab.id)
+	if keepOpen {
+		v.paneOpen = true
+	}
+	tab.finishReady(err)
+	tab.closeCOM()
+	b.syncLayout()
+	b.emitState()
+}
+
 func (tab *browserTab) finishReady(err error) {
+	if tab.createTimer != nil {
+		tab.createTimer.Stop()
+		tab.createTimer = nil
+	}
 	if err == nil {
 		tab.ready = true
 	}
@@ -639,9 +683,7 @@ func onBrowserCtrlCompleted(this *browserComHandler, hr uintptr, ctrl *shellComO
 		return 0
 	}
 	if int32(hr) < 0 || ctrl == nil {
-		b.removeTabRef(tab.id)
-		tab.finishReady(fmt.Errorf("初始化浏览器标签页失败: 0x%x", uint32(hr)))
-		b.emitState()
+		b.failController(tab, fmt.Errorf("初始化浏览器标签页失败: 0x%x", uint32(hr)))
 		return 0
 	}
 	ctrlPtr := uintptr(unsafe.Pointer(ctrl))
@@ -658,10 +700,7 @@ func onBrowserCtrlCompleted(this *browserComHandler, hr uintptr, ctrl *shellComO
 	var wv *shellComObj
 	r, _, _ = syscall.SyscallN(ctrl.vtbl[25], ctrlPtr, uintptr(unsafe.Pointer(&wv)))
 	if int32(r) < 0 || wv == nil {
-		tab.closeCOM()
-		b.removeTabRef(tab.id)
-		tab.finishReady(fmt.Errorf("无法获取内置浏览器 WebView 实例"))
-		b.emitState()
+		b.failController(tab, fmt.Errorf("无法获取内置浏览器 WebView 实例"))
 		return 0
 	}
 	wvPtr := uintptr(unsafe.Pointer(wv))
