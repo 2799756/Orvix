@@ -1290,6 +1290,13 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				continue
 			}
 		case cmd := <-commands:
+			if c := cmd.side; c != nil {
+				if err := c.start(store, &packet, agyProfiles, dispatch); err != nil {
+					c.reply <- sideResult{err: err}
+					continue
+				}
+				break
+			}
 			if c := cmd.handoff; c != nil {
 				err := c.execute(store, &packet, writable)
 				c.reply <- err

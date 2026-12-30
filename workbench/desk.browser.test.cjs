@@ -268,6 +268,58 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     }
     window.receiveWorkspace({Chats,InstanceReady:location.hash.startsWith('#hub'),AgyCatalog:{Models:['gemini-helium','gemini-4-hydrogen'],DefaultModel:'gemini-helium'},State:{Projects:[{ID:'p',Name:'Orvix'}]},Models:location.hash.startsWith('#automation')?[{Model:'gpt-5'},{Model:'m-fast',ServiceTiers:[{ID:'priority'}],SupportedReasoningEfforts:[{ReasoningEffort:'high'}]}]:[{Model:'gpt-5',InputModalities:['text','image']}],Selected:1})
     await wait();document.querySelectorAll('.brandLogo img').forEach(i=>i.src=logo)
+    if(location.hash.startsWith('#sideChat')){
+      const original=window.fetch, requests=[]
+      window.fetch=async(url,opt)=>{
+        if(url!=='/api/chat/side')return original(url,opt)
+        const req=JSON.parse(opt.body)
+        requests.push(req)
+        if(req.Question==='等待')return new Promise((_,reject)=>opt.signal.addEventListener('abort',()=>reject(Error('取消'))))
+        if(req.Question==='失败')throw Error('模拟失败')
+        return new Response(JSON.stringify({Answer:'**结论** '+requests.length}))
+      }
+      const field=()=>$('.sideChat textarea')
+      input($('.composerInput'),'已有草稿')
+      const selectWord=async menu=>{
+        const body=$('.msgItem.isAgent .mdBody'),node=body.querySelector('p')?.firstChild||body.firstChild
+        const i=node.textContent.indexOf('登录页')
+        const range=new Range()
+        range.setStart(node,i);range.setEnd(node,i+3)
+        getSelection().removeAllRanges();getSelection().addRange(range)
+        const rect=range.getBoundingClientRect()
+        body.dispatchEvent(new MouseEvent(menu?'contextmenu':'click',{bubbles:true,cancelable:true,clientX:rect.left,clientY:rect.top}))
+        await wait()
+        const button=menu?[...document.querySelectorAll('.ctxItem')].find(b=>b.innerText.includes('侧聊提问')):$('.sideAsk:popover-open')
+        if(!button)throw Error('未显示选词提问')
+        const b=button.getBoundingClientRect()
+        if(!button.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)))throw Error('提问被遮挡')
+        button.click();await wait()
+        if($('.sideQuote span')?.textContent!=='登录页'||requests.length)throw Error('选词引用异常')
+      }
+      await selectWord(false)
+      input(field(),'保留问题')
+      await click('移除引用')
+      await click('收起侧聊')
+      await selectWord(true)
+      if(field().value!=='保留问题')throw Error('选词覆盖草稿')
+      if(document.activeElement!==field())throw Error('侧聊焦点')
+      const send=async text=>{input(field(),text);await wait();$('.sideChat footer > button').click();await wait()}
+      await send('为什么？')
+      if(!requests[0].Question.includes('登录页')||!requests[0].Question.includes('为什么？')||$('.sideQuote'))throw Error('侧聊未携带选词')
+      await send('再解释一下')
+      if(requests[1].ID!==1||requests[1].History[0].Answer!=='**结论** 1'||sends.length)throw Error('上下文隔离')
+      await send('失败')
+      if(field().value!=='失败'||!$('.sideChat [role=alert]'))throw Error('拒发恢复')
+      await send('等待')
+      $('.sideChat footer > button').click();await wait()
+      if(field().value!=='等待')throw Error('取消恢复')
+      await click('收起侧聊')
+      await click('侧聊')
+      if(field().value!=='等待'||$('.composerInput').value!=='已有草稿')throw Error('草稿串话')
+      await click('带回主输入框')
+      if(!$('.composerInput').value.startsWith('已有草稿')||!$('.composerInput').value.includes('**结论** 1')||sends.length||document.activeElement!==$('.composerInput'))throw Error('带回失败')
+      return
+    }
     if(location.hash==='#verification'){
       if($('.testResult')||!$('.sessionItem.active .sessionDone'))throw Error('完成状态异常')
       const done=$('.sessionItem.active .sessionDone')
@@ -1590,6 +1642,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   check().then(()=>{if(!document.title.startsWith('ERROR'))document.title='CHECK_OK'}).catch(e=>document.title='ERROR '+e.message)
   </script>`)
   for(const [name,size] of [
+    ['sideChat','1380,820'],['sideChatSmall','640,600'],
     ['browserEmpty','1400,820'],['browserLayout','1400,820'],['browserLayoutSmall','850,720'],
     ['browserChats','1400,820'],['browserChatsSmall','850,720'],
     ['frame','1150,810'],

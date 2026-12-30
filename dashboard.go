@@ -912,6 +912,8 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 	switch r.URL.Path {
 	case "/api/desktop":
 		return d.handleDesktop(r)
+	case "/api/chat/side":
+		return d.sideChat(r)
 	case "/api/git/commit-suggest", "/api/git/worktrees", "/api/git/op", "/api/git/conflict", "/api/git/pr", "/api/projects/open-file", "/api/projects/reveal-file":
 		return d.projectResource(r)
 	case "/api/chat/open-local", "/api/chat/reveal-local":

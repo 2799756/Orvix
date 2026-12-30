@@ -289,6 +289,10 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			} else {
 				q.idle.observe(event)
 			}
+			// 侧聊通过独立 HTTP 请求返回结果，过程增量无需刷新主工作台。
+			if q.side && !event.Done && event.Approval == "" && event.Interaction == nil {
+				return
+			}
 			// 密钥可能跨增量分片，等完整回复脱敏后再展示。
 			if mask.active() {
 				if event.Delta != "" && !event.Done && event.ActivityItem == nil && event.Stat == nil && event.Interaction == nil && event.Approval == "" {

@@ -62,6 +62,7 @@ func (q agentRequest) images() []string {
 }
 
 type agentRequest struct {
+	side             bool
 	attachmentOffset int
 	nativeAudio      bool
 	timing           *outputTiming
@@ -285,7 +286,7 @@ func (q agentRequest) fileCount() int {
 
 // validate 校验会话、项目归属与协作角色。
 func (q agentRequest) validate(dir string) error {
-	if q.ID <= 0 || q.Project == "" || !filepath.IsAbs(dir) {
+	if q.ID == 0 || (q.ID < 0) != q.side || q.Project == "" || !filepath.IsAbs(dir) {
 		return fmt.Errorf("项目已移除或目录无效")
 	}
 	if q.Lead == "API" && (q.RelayID == "" || q.Helper != "" || q.Second != "" || q.Write || q.Compact || len(q.AttachedFiles) > 0 || q.Thread != "") {
@@ -492,6 +493,9 @@ type agentSessions map[int]*agentJob
 // reconcile 在项目移除、目录变化或主程序退出时取消所属调用。
 func (store *chatStore) reconcile(dirs map[string]string) {
 	for id, job := range store.jobs {
+		if id < 0 {
+			id = -id // 侧聊随所属主会话检查目录和生命周期。
+		}
 		s := store.find(id)
 		if s == nil || !s.belongsTo(dirs) || s.Dir != job.dir || s.Project != job.project {
 			job.stopping = true

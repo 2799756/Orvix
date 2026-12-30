@@ -6,6 +6,7 @@ import { createSettings } from './settings'
 import { remoteSettings } from './remoteSettings'
 import { remoteWorkspaces } from './remoteWorkspaces'
 import { createChat } from './chat'
+import { createSideChat } from './sideChat'
 import { createDesk } from './desk'
 import { createWorkflow } from './workflow'
 import { createAutomation } from './automation'
@@ -569,10 +570,12 @@ function setup() {
     },
     openSecrets: () => chat.openSecrets(),
     rememberPreference: (id,text) => void workflow.capture(id,text),
+    sideSelection: () => sideTools.sideSelection(),
     resetSession: () => chat.resetSession(),
     relink: id => { state.targetProject.value = id; chat.relink() },
   }
   const api = createApi(state)
+  const sideTools = createSideChat(state,api,()=>chat.closeSubtaskDrawer())
   const settings = createSettings(state, api)
   const git = createGit(state, api, settings)
   const usage = createUsage(state, api, settings)
@@ -741,6 +744,7 @@ function setup() {
     })
   }
   const bindings = {
+    ...sideTools,
     ...state, ...services, ...settings, ...remoteControl, ...workspaces, ...usage, ...git, ...controls, ...chatBindings, ...browser,
     mountSelectLabel, revealModalTab, toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
     openAccountFolderMenu, openGitFileMenu, openGitCommitMenu, ...hub, standaloneChat, workflow, automation, desk, sessionDrag:desk, mark:desk.markup,

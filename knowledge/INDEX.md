@@ -3,6 +3,7 @@
 | 模块 / 症状 | 修改后怎么验证 |
 | --- | --- |
 | 主 Agent 长时间无进展、自动派发的子线程不可见 | 主线程只按自身可见事件计时。Codex 按实例和父线程从 thread_spawn_edges 查直接子线程，不能用 open 判断仍在执行。Claude Code 通过 Agent/Task 的工具编号关联子消息和后台通知。用 TestCodexChildren、TestClaudeChildren 和 desk.browser.test.cjs 的 codexChild、codexChildSmall、claudeChild、claudeChildSmall 检查状态、消息、切回和恢复。窄屏收起分栏时 visibility 过渡会阻止输入框聚焦，用 childrenSmall 验证。 |
+| 双击选词后侧聊按钮闪退、引用丢失 | 在真实浏览器双击正文，确认原生弹层在 click 后保留。用 desk.browser.test.cjs 的 sideChat、sideChatSmall 检查浮动按钮和右键入口、引用移除、草稿保留及失败恢复。 |
 | 工作台卡死、鼠标保持手形且点击无效 | 查 CrashLogs 的 lifecycle 日志中 shell_health。window_timeout 表示原生消息未应答，page_timeout 表示窗口仍应答但页面回执超时。LastPage 是最后一次回执，不能当作卡住后的实时状态。用 TestShellHealth 验证超时、恢复、去重与日志字段。临时 WebView2 窗口中阻塞页面 10 秒，确认可见但未获前台焦点时仍记录超时和恢复，最小化时暂停。 |
 | 点击模型后菜单偏到右侧、对话区移位 | 用 desk.browser.test.cjs 的 fullAccess 和 fullAccessMenu 验证输入卡片带 transform 时打开菜单，按钮位置不变、菜单贴近按钮，切换权限后 Esc 恢复焦点。用 splitPicker 和 splitPickerWide 检查分屏窗口按钮不被遮挡。 |
 | 协作者误带到下一轮、子代理切换时丢草稿 | 用「手选协作者」用例验证发送后立即清空选择、拒发恢复、旧回执保留新选择。用 desk.browser.test.cjs 的 children 和 childrenSmall 验证分屏内直接切换、独立草稿、窄屏覆盖时后台控件不可聚焦及关闭后恢复。用 childrenSingle 检查深色输入栏内的协作者，配合 childrenList 确认宽屏任务靠正文右上侧、不遮挡消息，分屏时标题只显示一次。 |

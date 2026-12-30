@@ -1645,9 +1645,11 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
 
   // 消息菜单只处理点击内容，会话操作留在对话区空白处。
   function openMessageContextMenu(e: MouseEvent, m?: Message, idx?: number, pane?:{session?:Session;compact:()=>void;canCompact:ChatActions['canCompact']}) {
+    const ask = !pane && actions.sideSelection?.()
     const file = chatFileActions(e,pane?.session)
     if (file) {
       showContextMenu(e.clientX, e.clientY, [
+        ...(ask ? [{label:'侧聊提问', icon:'chat' as const, run:ask}] : []),
         {label:'打开', icon: 'open', run:file.open},
         ...(file.source ? [{label:'查看源码', icon: 'editor' as const,run:file.source}] : []),
         {label:'在文件资源管理器中打开', icon: 'folder', run:file.reveal},
@@ -1663,6 +1665,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       items.push({ label: '复制链接', icon: 'copy', run: () => copyPlainText(href, '链接已复制', !s?.Detached) })
     }
     if (sel) {
+      if (ask) items.push({label:'侧聊提问', icon:'chat', run:ask})
       items.push({ label: '复制选中文本', icon: 'copy', shortcut: 'Ctrl+C', run: () => void copyPlainText(sel, '已复制选中内容', !s?.Detached) })
       if (s && !s.Detached && s.Project !== standaloneChat && actions.rememberPreference)
         items.push({label:'记为项目偏好', icon: 'flag',run:()=>actions.rememberPreference?.(s.Project,sel)})

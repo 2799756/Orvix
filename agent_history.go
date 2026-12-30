@@ -184,6 +184,7 @@ type chatSession struct {
 const maxChatPromptBytes = 16000
 
 type chatCommand struct {
+	side                                        *sideRequest
 	SnapshotOwners                              []int
 	handoff                                     *desktopHandoff
 	remoteCommand                               *remoteCommand

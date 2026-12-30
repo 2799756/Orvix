@@ -712,6 +712,7 @@ export interface ChatActions {
   openCheckpoint(s: Session): void
   openSecrets(): void
   rememberPreference?(project:string,text:string): void
+  sideSelection?(): (()=>void) | undefined
   resetSession(): void
   relink(id: string): void
 }
