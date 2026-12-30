@@ -12,7 +12,7 @@ export function defaultGlobalSettings(): GlobalSettings {
     appearance: { theme:'system', fontSize:'md', fontSans:'', fontMono:'', density:'normal' },
     workbench: { sidebarOpen:true, sidebarWidth:256, dockOpen:false, dockHeight:220, fileDrawerOpen:false,
       windowW:0, windowH:0, windowX:0, windowY:0, rememberLayout:true },
-    agent: { defaultLead:'Codex', defaultModels:{}, defaultEfforts:{}, defaultFast:'', sendKey:'enter', defaultWrite:false, defaultFull:false, steerByDefault:true, promptSuggestions:false, uiReview:true, parallelLimit:3, customPrompts:[], recentModels:{} },
+    agent: { defaultLead:'Codex', defaultModels:{}, defaultEfforts:{}, defaultFast:'', sendKey:'enter', defaultWrite:false, defaultFull:false, steerByDefault:true, promptSuggestions:false, uiReview:true, parallelLimit:3, globalInstructions:'', customPrompts:[], recentModels:{} },
     context: { warn70:70, warn85:85, warn95:95, autoCompactHint:true, detectRuleFiles:true },
     usage: { defaultRange:'本月', dailyTokenWarn:0, monthlyUSDWarn:0, quotaLowPercent:20 },
     git: { developmentMode:'local', branchPrefix:'feat/', commitTemplate:'', worktreeDir:'' },
@@ -69,6 +69,7 @@ const settingsTabSpecs: TabSpec[] = [
       { id:'sendKey', section:'agent', keywords:'发送快捷键 Enter Ctrl+Enter 换行 发送' },
       { id:'promptSuggestions', section:'agent', keywords:'下一句建议 预测 对话 补全 Tab Codex Claude Code' },
       { id:'parallelLimit', section:'agent', keywords:'并行任务上限 并发' },
+      { id:'globalInstructions', section:'agent', keywords:'全局指令 自定义指令 全局提示词 回复偏好' },
       { id:'customPrompts', section:'agent', keywords:'常用提示词 快捷 模板' },
     ],
   },
@@ -433,6 +434,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   // 跨分类校验数值，避免隐藏页面中的空值导致整份设置保存失败。
   const settingsIssue=computed(()=>{
     const {agent:a,usage:u,terminal:t,privacy:p,advanced:d}=globalDraft.value
+    if(Array.from(a.globalInstructions?.trim() || '').length>4000) return {tab:'agent',message:'全局指令不能超过 4000 字符'}
     const ranges:[TabKey,string,number,number,number][]=[
       ['agent','并行任务上限',a.parallelLimit,1,8],
       ['git','终端字号',t.fontSize,10,18],

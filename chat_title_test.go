@@ -69,6 +69,24 @@ func TestReplyGuidance(t *testing.T) {
 	}
 }
 
+func TestGlobalInstructions(t *testing.T) {
+	old := currentSettings()
+	defer storeSettings(old)
+	s := old
+	s.Agent.GlobalInstructions = "简短回答"
+	storeSettings(s)
+	q := agentRequest{Lead: "Codex"}
+	q.prepareReply("回答", "正文")
+	if q.codex.Role != replyGuidance+"\n\n[用户全局指令]\n简短回答" {
+		t.Fatal("全局指令未生效")
+	}
+	s.Agent.GlobalInstructions = ""
+	storeSettings(s)
+	if currentReplyGuidance() != replyGuidance {
+		t.Fatal("清空未恢复默认指令")
+	}
+}
+
 // TestChatHintsFallback 验证缺少提示、错误格式和旧版数据时的回退。
 func TestChatHintsFallback(t *testing.T) {
 	for _, suffix := range []string{"", "\n<!--orvix:bad-->", "\n<!--orvix:" + `{"next":"/review"}-->`} {

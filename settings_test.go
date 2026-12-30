@@ -138,6 +138,7 @@ func TestSettingsStorage(t *testing.T) {
 	}
 	s.Agent.UIReview = false
 	s.Notifications.FlashTaskbar = false
+	s.Agent.GlobalInstructions = "  先说结论。\n保持精简。  "
 	s.Agent.CustomPrompts = []customPrompt{{"1", "说明", "正文"}}
 	s.Terminal.FavoriteCommands = []favCommand{{"2", "测试", "go test", "项目"}}
 	saved, err := saveGlobalSettings(path, s)
@@ -145,6 +146,9 @@ func TestSettingsStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := loadGlobalSettings(path)
+	if got.Agent.GlobalInstructions != "先说结论。\n保持精简。" {
+		t.Fatal("全局指令重载失败")
+	}
 	if got.Agent.UIReview {
 		t.Fatal("重新加载后体验复核开关状态丢失")
 	}
@@ -236,6 +240,7 @@ func TestDiagnosticReportPrivacy(t *testing.T) {
 	const secret = "SENSITIVE_SENTINEL"
 	t.Setenv("ORVIX_TEST_SECRET", secret)
 	s := defaultGlobalSettings()
+	s.Agent.GlobalInstructions = secret
 	s.Agent.CustomPrompts = []customPrompt{{Content: secret}}
 	s.Git.WorktreeDir = filepath.Join(t.TempDir(), secret)
 	s.Terminal.FavoriteCommands = []favCommand{{Command: secret}}

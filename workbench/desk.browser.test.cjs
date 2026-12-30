@@ -673,6 +673,11 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     if(location.hash.startsWith('#settings')){
       await click('设置')
       await find()
+      const filter=reachable('.settingsFilter')
+      filter.click();await wait()
+      if(filter.getAttribute('aria-pressed')!=='true')throw Error('未筛选非默认')
+      filter.click();await wait()
+      await find()
       const search=reachable('.settingsSearch input')
       if(document.activeElement!==search)throw Error('未聚焦设置查找')
       input(search,'不存在的选项');await wait()

@@ -37,7 +37,9 @@
             <input type="search" v-model="settingsQuery" placeholder="搜索设置" aria-label="搜索设置" aria-keyshortcuts="Control+F">
             <span class="kbd" aria-hidden="true">Ctrl+F</span>
           </label>
-          <button v-if="modifiedOnly" class="ghostBtn sm settingsFilter" :aria-pressed="modifiedOnly" @click="modifiedOnly = false">显示全部</button>
+          <button class="iconBtn sm settingsFilter" :aria-pressed="modifiedOnly" aria-label="仅看非默认" :title="modifiedOnly ? '显示全部设置' : '仅看非默认'" @click="modifiedOnly = !modifiedOnly">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M4.5 8h7M7 12h2"/></svg>
+          </button>
         </div>
         <button class="iconBtn sm" type="button" aria-label="关闭设置" title="关闭 (Esc)" @click="requestCloseSettings()">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
@@ -171,6 +173,15 @@
                 <span class="settingUnit">1–8</span>
               </div>
             </div>
+          </section>
+
+          <section v-if="visibleSettings.has('globalInstructions')" class="settingGroupCard">
+            <div class="settingLabel">
+              <strong><label for="globalInstructions">全局指令</label></strong>
+              <small>保存后从各会话的下一轮回复开始生效，留空使用默认设置。</small>
+            </div>
+            <textarea id="globalInstructions" class="textField xs" rows="4" style="width:100%;resize:vertical"
+              v-model="globalDraft.agent.globalInstructions" placeholder="例如：先说结论，简单问题用一两句话回答。"></textarea>
           </section>
 
           <section v-if="visibleSettings.has('customPrompts')" class="settingGroupCard">

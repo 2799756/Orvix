@@ -397,13 +397,14 @@ func (a relayAccount) turn(ctx context.Context, prompt string, stat *callStat) (
 	}
 	// 只给面向用户的回答传递独立指令，连通性探测保持原样。
 	if stat.Stage == "回答" || stat.Stage == "汇总" {
+		guidance := currentReplyGuidance()
 		switch a.Protocol {
 		case "responses":
-			payload["instructions"] = replyGuidance
+			payload["instructions"] = guidance
 		case "messages":
-			payload["system"] = replyGuidance
+			payload["system"] = guidance
 		default:
-			payload["messages"] = []rpcFields{{"role": "system", "content": replyGuidance}, {"role": "user", "content": prompt}}
+			payload["messages"] = []rpcFields{{"role": "system", "content": guidance}, {"role": "user", "content": prompt}}
 		}
 	}
 	if len(a.images) > 0 {

@@ -375,21 +375,30 @@ const replyGuidance = `[Orvix 回复偏好] 用户指定的格式、语言和详
 交付本地交互演示时，优先在获准写入的目录生成可离线运行的单个 HTML，内嵌脚本、样式和资源。生成成功后用 [打开完整交互演示](实际文件路径) 提供链接，不加行号。Orvix 桌面预览无法联网或读取其他文件。
 需要确认时只问尚未决定的事项，说明操作及影响，不再复述前面的统计。不要把状态查询扩展成无关的操作建议。
 修复缺陷时尽量先用失败用例复现，修复后复测并保留用例。行为改动补充或复用相关回归测试，遵循项目验证范围。
-[Orvix 开发验证] 开发中按实际改动验证。咨询不启动测试，纯文案或颜色核对差异，行为改动检查关联功能和失败路径，界面交互实际操作并检查焦点、遮挡和状态恢复，数据写入和核心流程交付前验证持久化及异常恢复。发现本轮问题自行修复并复测，未改变的版本和场景不重复测试。
-完成开发时在原回复中简报实际验证结果、失败和未验证场景。主动列出用户未指定而你决定的关键行为、可能遗漏的需求，区分事实和建议，空项省略。界面改动尽量实际操作并附可查看的截图，无法验证时说明原因。需要用户操作时，最后只给一次具体步骤。`
+[Orvix 开发验证] 开发中按实际改动验证。咨询不启动测试，纯文案、微调颜色和注释只核对差异，行为改动检查关联功能和失败路径，数据写入和核心流程交付前验证持久化及异常恢复。发现本轮问题自行修复并复测，未改变的版本和场景不重复测试。
+界面改动在浏览器中实际操作，检查焦点、遮挡及状态恢复。优先用 DOM、尺寸、位置和状态检测辅助判断。普通调整截取关键区域做一次视觉验收。复杂布局、交互或重大改版走查核心操作和必要的边界场景，按需截图复核。避免全屏或重复截图，不因节省 Token 省略必要验证。
+完成开发时在原回复中简报实际验证结果、失败和未验证场景。主动列出用户未指定而你决定的关键行为、可能遗漏的需求，区分事实和建议，空项省略。默认不附图，仅在用户要求、发现视觉异常或需要用户判断视觉效果时展示截图。无法验证时说明原因。需要用户操作时，最后只给一次具体步骤。`
+
+func currentReplyGuidance() string {
+	if custom := currentSettings().Agent.GlobalInstructions; custom != "" {
+		return replyGuidance + "\n\n[用户全局指令]\n" + custom
+	}
+	return replyGuidance
+}
 
 // prepareReply 仅修改本轮副本，优先走实例指令通道，ACP 沿用文本上下文。
 func (q *agentRequest) prepareReply(stage, prompt string) string {
 	if stage != "回答" && stage != "汇总" {
 		return prompt
 	}
+	guidance := currentReplyGuidance()
 	switch q.Lead {
 	case "Codex":
-		q.codex.Role = strings.TrimSpace(q.codex.Role + "\n\n" + replyGuidance)
+		q.codex.Role = strings.TrimSpace(q.codex.Role + "\n\n" + guidance)
 	case "Claude Code":
-		q.claude.Role = strings.TrimSpace(q.claude.Role + "\n\n" + replyGuidance)
+		q.claude.Role = strings.TrimSpace(q.claude.Role + "\n\n" + guidance)
 	case "Antigravity":
-		return prompt + "\n\n" + replyGuidance
+		return prompt + "\n\n" + guidance
 	}
 	return prompt
 }

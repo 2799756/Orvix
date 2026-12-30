@@ -66,24 +66,25 @@ type globalSettings struct {
 		RememberLayout   bool     `json:"rememberLayout"`
 	} `json:"workbench"`
 	Agent struct {
-		CLIPaths          map[string]string   `json:"cliPaths,omitempty"`
-		ModelOrder        map[string][]string `json:"modelOrder,omitempty"`
-		ModelEfforts      map[string]string   `json:"modelEfforts,omitempty"`
-		ModelFast         map[string]bool     `json:"modelFast,omitempty"`
-		Permissions       map[string]string   `json:"permissions,omitempty"`
-		DefaultLead       string              `json:"defaultLead"`
-		DefaultModels     map[string]string   `json:"defaultModels"`
-		DefaultEfforts    map[string]string   `json:"defaultEfforts"`
-		DefaultFast       string              `json:"defaultFast,omitempty"`
-		SendKey           string              `json:"sendKey,omitempty"`
-		PromptSuggestions bool                `json:"promptSuggestions"`
-		UIReview          bool                `json:"uiReview"`
-		SteerByDefault    bool                `json:"steerByDefault"`
-		DefaultFull       bool                `json:"defaultFull"`
-		DefaultWrite      bool                `json:"defaultWrite"`
-		ParallelLimit     int                 `json:"parallelLimit"`
-		CustomPrompts     []customPrompt      `json:"customPrompts"`
-		RecentModels      map[string][]string `json:"recentModels"`
+		CLIPaths           map[string]string   `json:"cliPaths,omitempty"`
+		ModelOrder         map[string][]string `json:"modelOrder,omitempty"`
+		ModelEfforts       map[string]string   `json:"modelEfforts,omitempty"`
+		ModelFast          map[string]bool     `json:"modelFast,omitempty"`
+		Permissions        map[string]string   `json:"permissions,omitempty"`
+		DefaultLead        string              `json:"defaultLead"`
+		DefaultModels      map[string]string   `json:"defaultModels"`
+		DefaultEfforts     map[string]string   `json:"defaultEfforts"`
+		DefaultFast        string              `json:"defaultFast,omitempty"`
+		SendKey            string              `json:"sendKey,omitempty"`
+		PromptSuggestions  bool                `json:"promptSuggestions"`
+		UIReview           bool                `json:"uiReview"`
+		SteerByDefault     bool                `json:"steerByDefault"`
+		DefaultFull        bool                `json:"defaultFull"`
+		DefaultWrite       bool                `json:"defaultWrite"`
+		ParallelLimit      int                 `json:"parallelLimit"`
+		GlobalInstructions string              `json:"globalInstructions"`
+		CustomPrompts      []customPrompt      `json:"customPrompts"`
+		RecentModels       map[string][]string `json:"recentModels"`
 	} `json:"agent"`
 	Context struct {
 		Warn70          int  `json:"warn70"`
@@ -364,6 +365,10 @@ func normalizeSettings(s globalSettings) (globalSettings, error) {
 	}
 	if dir := s.Git.WorktreeDir; dir != "" && (!filepath.IsAbs(dir) || strings.ContainsRune(dir, 0)) {
 		return d, errors.New("工作树目录必须为绝对路径")
+	}
+	s.Agent.GlobalInstructions = strings.TrimSpace(s.Agent.GlobalInstructions)
+	if utf8.RuneCountInString(s.Agent.GlobalInstructions) > 4000 {
+		return d, errors.New("全局指令不能超过 4000 字符")
 	}
 	if len(s.Agent.CustomPrompts) > 50 || len(s.Terminal.FavoriteCommands) > 100 {
 		return d, errors.New("提示词或常用命令数量超限")

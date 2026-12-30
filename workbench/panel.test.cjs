@@ -3475,7 +3475,8 @@ test('管理中心与设置模板可在真实 Vue 渲染器中展开',async()=>{
   vm.openGlobalSettings('shortcuts')
   const html=await renderPanel(vm)
   assert.match(html,/Agent 管理/)
-  assert.doesNotMatch(html,/本页恢复默认|全部恢复默认|仅看非默认/)
+  assert.doesNotMatch(html,/本页恢复默认|全部恢复默认/)
+  assert.match(html,/aria-label="仅看非默认"/)
   assert.match(html,/Ctrl\+,/)
 })
 
