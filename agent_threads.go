@@ -13,6 +13,7 @@ type nativeOwner struct {
 
 // nativeProgress 记录原生线程已消费的本地消息位置及最近一次窗口用量。
 type nativeProgress struct {
+	Parts      *contextParts `json:",omitempty"`
 	Seen       int
 	Size, Used int64
 	Model      string

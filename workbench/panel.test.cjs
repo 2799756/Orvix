@@ -3380,6 +3380,23 @@ test('新会话优先采用项目模型与等级，清空后继承全局偏好',
   assert.equal(vm.draft.ce,'medium')
 })
 
+test('上下文分项按占用排序，执行中可查看，旧记录和清空后不沿用估算',async()=>{
+  const {vm,push}=panel()
+  push([{...vm.active,Native:true,Status:'进行中',Stats:[{Agent:'Codex',ContextSize:1000,ContextUsed:800,ContextParts:{System:120,Chat:400,Tools:200,Attachments:39}}]}])
+  await vue.nextTick()
+  vm.contextOpen=true
+  assert.deepEqual(Array.from(vm.contextRows,r=>r.tokens),[400,200,120,39,41])
+  assert.equal(vm.canCompact(vm.active),false)
+  const html=await renderPanel(vm)
+  assert.match(html,/来源 · 估算/)
+  assert.match(html,/历史对话/)
+  vm.active.Messages=[{Role:'clear'}]
+  assert.equal(vm.contextRows.length,0)
+  vm.active.Messages=[]
+  delete vm.lastCall.ContextParts
+  assert.match(await renderPanel(vm),/暂无分项数据/)
+})
+
 test('上下文阈值按原始占比判断，压缩节省计入当前会话用量',async()=>{
   const {vm,push}=panel()
   push([{...vm.active,Native:true,Stats:[{ContextSize:1000,ContextUsed:699}],Compactions:[{At:1,Before:99,After:44,Saved:55}]}])
@@ -10261,7 +10278,8 @@ test('同会话原位切换 CLI Agent 与账号：能力自适应、SSE 抗覆�
   assert.match(vm.notice, /取消切换或发送后再压缩原生上下文/)
   vm.active.Stats = [{ Agent: 'Codex', ContextSize: 100000, ContextUsed: 45000 }]
   const ctxHtml = await renderPanel(vm)
-  assert.match(ctxHtml, /class="ctxMiniChip"[^>]*\bdisabled\b[^>]*title="[^"]*取消待生效原位切换后再压缩原生上下文"/)
+  assert.match(ctxHtml, /class="ctxMiniChip"[^>]*aria-haspopup="dialog"[^>]*title="[^"]*取消待生效原位切换后再压缩原生上下文"/)
+  assert.equal(vm.canCompact(vm.active),false)
   vm.compact(vm.active)
   assert.equal(actions.some(a => a.Action === 'send' && a.Request?.Compact), false)
 

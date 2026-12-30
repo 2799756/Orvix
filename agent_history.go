@@ -670,7 +670,7 @@ func (store *chatStore) update(e agentEvent) {
 			if s.NativeProgress == nil {
 				s.NativeProgress = &nativeProgress{Seen: len(s.Messages)}
 			}
-			s.NativeProgress.Size, s.NativeProgress.Used, s.NativeProgress.Model = stat.ContextSize, stat.ContextUsed, stat.Model
+			s.NativeProgress.recordContext(&stat)
 		}
 		if stat.Agent == "Claude Code" && (s.Helper == "" || stat.Stage == "汇总") {
 			total := stat.USD
@@ -1364,6 +1364,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 			return err
 		}
 		q.attachmentBytes = len(block)
+		q.attachmentTokens = estimateContextTokens(block)
 		q.Prompt = block + q.Prompt
 	}
 	if s != nil {

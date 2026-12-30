@@ -22,6 +22,7 @@ test('底部状态栏浏览器：主流桌面宽度保持单行不截断，窄�
     fs.writeFileSync(html, `<!doctype html>
 <meta charset=utf-8>
 <link rel=stylesheet href=ui.css>
+<style>* { transition: none !important; }</style>
 <div id=app></div>
 <script>
 window.__orvixShell = true
@@ -55,7 +56,7 @@ const wait = (ms = 60) => new Promise(r => setTimeout(r, ms))
       Chats: [{
         ID: 1, Project: 'p', Title: '布局检查', Lead: lead, Status: running ? '进行中' : '已完成',
         Started: now, Partial: '',
-        Stats: [{ Agent: lead, ContextSize: 100000, ContextUsed: 8000 }]
+        Stats: [{ Agent: lead, ContextSize: 100000, ContextUsed: 8000, ContextParts: { System: 1500, Chat: 3500, Tools: 2100, Attachments: 120 } }]
       }],
       WeekTokens: [0, 0, 0, 0, 0, 0, 6400000],
       TotalTokens: 328900000,
@@ -75,7 +76,7 @@ const wait = (ms = 60) => new Promise(r => setTimeout(r, ms))
   push('Antigravity', agyLimits)
   await wait(240)
 
-  const app = document.getElementById('app')
+  const app = document.querySelector('.appShell')
   const measure = async (width, fontSize = '') => {
     if (fontSize) document.documentElement.dataset.fontSize = fontSize
     else delete document.documentElement.dataset.fontSize
@@ -84,6 +85,7 @@ const wait = (ms = 60) => new Promise(r => setTimeout(r, ms))
     const bar = document.querySelector('.appStatusBar')
     const r = el => el ? el.getBoundingClientRect() : null
     const barR = r(bar)
+    if (Math.abs(barR.width - width) > 1) throw Error('状态栏未应用测试宽度 ' + width + '，实际 ' + barR.width)
     const leftR = r(bar.querySelector('.statusBarLeft'))
     const gitR = r(bar.querySelector('.statusGit'))
     const ctxR = r(bar.querySelector('.ctxMiniChip'))
@@ -162,6 +164,16 @@ const wait = (ms = 60) => new Promise(r => setTimeout(r, ms))
   checkIdle()
   push('Antigravity', agyLimits, true)
   await wait()
+  const chip = document.querySelector('.ctxMiniChip')
+  chip.focus()
+  chip.click()
+  await wait()
+  const dialog = document.querySelector('.contextDialog[open]')
+  if (!dialog || dialog.querySelectorAll('.contextRow').length !== 5 || dialog.querySelector('.primaryBtn') ||
+      dialog.scrollWidth > dialog.clientWidth || !dialog.contains(document.activeElement)) throw Error('运行中上下文分析异常')
+  dialog.querySelector('button').click()
+  await wait()
+  if (document.activeElement !== chip) throw Error('关闭上下文分析后焦点丢失')
   receiveDelta(1, '首包')
   await wait(100)
   receiveDelta(1, '实时输出速度测试'.repeat(5))

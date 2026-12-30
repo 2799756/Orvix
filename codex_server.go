@@ -408,6 +408,7 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 				ExitCode                                                                                 *int
 				DurationMs                                                                               *int64
 				Changes                                                                                  []reportedChange
+				Result                                                                                   json.RawMessage
 			}
 			Turn struct {
 				ID, Status string
@@ -506,6 +507,18 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 				continue
 			}
 			it := p.Item
+			if parts := q.contextParts; parts != nil && f.Method == "item/completed" {
+				switch it.Type {
+				case "commandExecution":
+					parts.Tools += estimateContextTokens(it.AggregatedOutput)
+				case "mcpToolCall":
+					parts.addMCP(it.Server, it.Tool, it.Result)
+				case "contextCompaction":
+					if it.Status != "failed" {
+						*parts = contextParts{System: parts.System, reset: true}
+					}
+				}
+			}
 			if it.Type == "contextCompaction" && f.Method == "item/completed" && it.Status != "failed" && !q.Compact && q.Helper == "" {
 				beforeCompact = lastUsage
 			}

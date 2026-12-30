@@ -2654,8 +2654,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const base = `${used.toLocaleString()} / ${size.toLocaleString()} Token（已用 ${percent}%${warning ? ' · ' + warning : ''}）`
     if (busy(s)) return base + ' · 任务执行中'
     if (pendingSwitch.value) return base + ' · 取消待生效原位切换后再压缩原生上下文'
-    if (canCompact(s)) return base + ` · 点击压缩 ${s.Lead} 原生上下文`
-    return base
+    return base + ' · 点击查看占用明细'
   })
 
   // 确认后解除原生线程关联，保留当前草稿与实例，下一轮默认只读。

@@ -21,6 +21,7 @@ type acpToolCall struct {
 }
 
 type acpTool struct {
+	attachment   bool
 	activity     agentActivity
 	preview      *fileApproval
 	name         string
@@ -164,6 +165,12 @@ func (t *acpTurn) toolUpdate(v acpToolCall) error {
 	if len(input) == 0 {
 		input = v.Args
 	}
+	if t.q.contextParts != nil && tool.name == "call_mcp_tool" && len(input) > 0 {
+		var ref struct{ ServerName, ToolName string }
+		if json.Unmarshal(input, &ref) == nil && ref.ServerName == "orvix_browser" && ref.ToolName == "attachment_read" {
+			tool.attachment = true
+		}
+	}
 	if len(input) > 0 && len(input) <= 65536 && (tool.name == "ask_question" || tool.name == "update_steps") {
 		tool.input = input
 	}
@@ -219,6 +226,13 @@ func (t *acpTurn) toolUpdate(v acpToolCall) error {
 		}
 	}
 	if v.Status == "completed" || v.Status == "failed" || v.Status == "cancelled" || v.Status == "declined" {
+		if parts := t.q.contextParts; parts != nil {
+			for _, part := range v.Content {
+				if part.Type == "content" && part.Content.Type == "text" {
+					parts.addToolText(tool.attachment, part.Content.Text)
+				}
+			}
+		}
 		delete(t.tools, v.ToolCallID)
 		done := a.finish(nil)
 		event := agentEvent{ID: t.q.ID, Agent: "Antigravity", ActivityItem: done}

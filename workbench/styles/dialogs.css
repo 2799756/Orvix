@@ -308,6 +308,16 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .usageModal progress::-webkit-progress-bar { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 .usageModal progress::-webkit-progress-value { background: var(--blue); border-radius: var(--radius-pill); }
 .usageContext { display: grid; gap: 8px; }
+.contextDialog { background:var(--modal-bg); font-variant-numeric:tabular-nums; }
+.contextDialog header { justify-content:space-between; }
+.contextDialog header strong { color:var(--blue); }
+.contextDialog section { display:grid; gap:10px; overflow:auto; padding:12px 20px 18px; font-size:var(--fs-label); }
+.contextDialog progress { width:100%; height:8px; accent-color:var(--blue); }
+.contextCaption, .contextDialog small { margin-top:6px; color:var(--ink-2); line-height:1.6; }
+.contextRow { display:grid; grid-template-columns:6em 1fr 6em; align-items:center; gap:8px; }
+.contextRow b { text-align:right; }
+.contextTrack { height:6px; border-radius:4px; background:var(--surface-2); overflow:hidden; }
+.contextTrack i { display:block; height:100%; border-radius:inherit; }
 .usageContext progress { width: 100%; height: 7px; accent-color: var(--blue); }
 .usageHistoryHead {
   display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap;

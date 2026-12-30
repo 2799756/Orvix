@@ -348,6 +348,21 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   // 多 Agent 协作时只展示主 Agent 的上下文。
   const activeStats = computed(() => active.value?.Stats?.filter(s=>!s.Agent || s.Agent===active.value?.Lead) ?? [])
   const lastCall = computed(() => activeStats.value.at(-1))
+  const contextOpen = ref(false)
+  watch(current, () => { contextOpen.value = false })
+  const contextRows = computed(() => {
+    const parts = lastCall.value?.ContextParts
+    const used = contextMeter.value.used
+    if (!parts || !used) return []
+    const rows = [
+      {label:'系统提示词', tokens:parts.System, color:'var(--blue)'},
+      {label:'历史对话', tokens:parts.Chat, color:'#11a58b'},
+      {label:'工具输出', tokens:parts.Tools, color:'#9472dc'},
+      {label:'附件', tokens:parts.Attachments, color:'var(--amber)'}
+    ].sort((a,b)=>b.tokens-a.tokens)
+    rows.push({label:'未归类', tokens:Math.max(0,used-rows.reduce((n,r)=>n+r.tokens,0)),color:'var(--muted)'})
+    return rows
+  })
 
   const agentHubOpen=ref(false), diagnostics=ref<CLIDiagnostic[]>([]), missing=ref<string[]>([])
   const modelSearch=ref<Record<string,string>>({})
@@ -1261,7 +1276,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     filtered, recentCalls, recentCallRows, recentCallLimit, totals, trend, trendMetric, showUsage, keyOf, favorite, modelSelection, globalDefault,
     pickerQuery,
     choices, modelInfo, diagnostics, missing, agentHubCards, agentHubOpen, openAgentHub, refreshAgentHub, modelGroups, modelSearch, rememberModel,
-    effortOptions, projectDefaultModel, projectDefaultEffort, contextMeter, compactions,
+    effortOptions, projectDefaultModel, projectDefaultEffort, contextMeter, contextOpen, contextRows, compactions,
     quotaForecast, knownLimits, profileLimits, quotaStatus, composerUsage, buildQuotaOverview,
     setGlobalDefaultModel:(a:string,v:string)=>setGlobal(a,v,true),
     setGlobalDefaultEffort:(a:string,v:string)=>setGlobal(a,v,false),

@@ -47,6 +47,7 @@ type callStat struct {
 	Tokens                   *tokenCount
 	USD                      *float64
 	ContextSize, ContextUsed int64
+	ContextParts             *contextParts `json:",omitempty"`
 	Failed                   bool
 }
 

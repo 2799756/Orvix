@@ -65,6 +65,8 @@ type agentRequest struct {
 	attachmentOffset int
 	nativeAudio      bool
 	timing           *outputTiming
+	contextParts     *contextParts
+	attachmentTokens int64
 	requireOriginal  bool
 	remoteMode       string
 	remote           bool // 远程请求禁止挂载桌面浏览器或密钥工具。

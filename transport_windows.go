@@ -447,6 +447,9 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 						}
 					}
 				}
+				if stat.ContextParts != nil {
+					stat.ContextParts.Chat += estimateContextTokens(answer)
+				}
 				emit(agentEvent{ID: targetID, Agent: name, Stat: &stat, Meter: meter, Model: stat.Model})
 			}()
 			if name == "API" {
@@ -467,7 +470,16 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			turn := q
 			turn.ID = targetID
 			turn.timing = &timing
+			input := prompt
 			prompt = turn.prepareReply(stage, prompt)
+			if !turn.Compact && name == q.Lead && (name == "Codex" || name == "Antigravity") && (stage == "回答" || stage == "汇总") {
+				role := turn.codex.Role
+				if name == "Antigravity" {
+					role = prompt[len(input):]
+				}
+				turn.contextParts = newContextParts(role, input, turn.attachmentTokens)
+				stat.ContextParts = turn.contextParts
+			}
 			turn.verifyTests = !childMode && name == q.Lead && (stage == "回答" || stage == "汇总")
 			decisions := job.decisions
 			if childMode {
