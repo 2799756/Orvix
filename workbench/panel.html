@@ -9,11 +9,18 @@
       <progress max="100" :value="contextMeter.percent" aria-label="已用上下文"></progress>
       <template v-if="contextRows.length">
         <div class="rowBetween contextCaption"><span>来源 · 估算</span><span>Token</span></div>
-        <div class="contextRow" v-for="row in contextRows" :key="row.label">
-          <span>{{ row.label }}</span>
-          <span class="contextTrack"><i :style="{width:row.tokens*100/contextMeter.used+'%',background:row.color}"></i></span>
-          <b>{{ row.tokens.toLocaleString() }}</b>
-        </div>
+        <template v-for="row in contextRows" :key="row.label">
+          <div class="contextRow">
+            <span>{{ row.label }}</span>
+            <span class="contextTrack"><i :style="{width:row.tokens*100/contextMeter.used+'%',background:row.color}"></i></span>
+            <b>{{ row.tokens.toLocaleString() }}</b>
+          </div>
+          <div v-if="row.sources?.length" class="contextSources">
+            <div v-for="source in row.sources" :key="source.label" class="rowBetween">
+              <span>{{ source.label }}</span><span>{{ source.tokens.toLocaleString() }}</span>
+            </div>
+          </div>
+        </template>
         <small>总量由模型上报，分项按可见文本估算。附件含引用说明和读取工具返回的文本。内置指令、图片及压缩摘要等计入未归类。</small>
       </template>
       <small v-else>{{ contextMeter.used ? '本次记录只有总量，暂无分项数据。' : '当前上下文为空。' }}</small>

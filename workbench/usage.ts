@@ -354,10 +354,17 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     const parts = lastCall.value?.ContextParts
     const used = contextMeter.value.used
     if (!parts || !used) return []
+    const {BuiltinTools=0, OrvixTools=0, OtherMCP=0} = parts
+    const sources = [
+      {label:(lastCall.value?.Agent || active.value?.Lead || '模型')+' 内置工具', tokens:BuiltinTools},
+      {label:'Orvix 工具', tokens:OrvixTools},
+      {label:'其他 MCP', tokens:OtherMCP},
+      {label:'来源未知', tokens:parts.Tools-BuiltinTools-OrvixTools-OtherMCP},
+    ].filter(s=>s.tokens>0).sort((a,b)=>b.tokens-a.tokens)
     const rows = [
       {label:'系统提示词', tokens:parts.System, color:'var(--blue)'},
       {label:'历史对话', tokens:parts.Chat, color:'#11a58b'},
-      {label:'工具输出', tokens:parts.Tools, color:'#9472dc'},
+      {label:'工具输出', tokens:parts.Tools, color:'#9472dc', sources},
       {label:'附件', tokens:parts.Attachments, color:'var(--amber)'}
     ].sort((a,b)=>b.tokens-a.tokens)
     rows.push({label:'未归类', tokens:Math.max(0,used-rows.reduce((n,r)=>n+r.tokens,0)),color:'var(--muted)'})

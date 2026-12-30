@@ -193,6 +193,9 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   const input=(el,v)=>{el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}))}
   async function check(){
     const Chats=['登录页交互','检查服务启动','校验权限','整理接口文档'].map((Title,i)=>({Title,Partial:'',ID:i+1,SendID:10+i,Project:'p',Lead:'Codex',Status:['已完成','进行中','待确认','失败'][i],Model:'gpt-5',Messages:[{User:true,Body:Title},{Label:'Codex',Body:['已调整登录页表单，等待验收。','正在检查前端启动命令和后端健康检查。','需要你确认操作。','服务启动失败。'][i]}]}))
+    if(location.hash.startsWith('#browserLayout'))Chats[0].Stats=[{Agent:'Codex',ContextSize:258400,ContextUsed:56192,
+      ContextParts:{Tools:14000,BuiltinTools:8000,OrvixTools:6000,Chat:7500,System:900,Attachments:0}}]
+    if(location.hash==='#apiPermission')Object.assign(Chats[0],{Lead:'API',RelayID:'r1'})
     if(location.hash.startsWith('#claudeChild'))Object.assign(Chats[0],{Lead:'Claude Code',Status:'进行中',Started:Date.now()-600000,LastActivityAt:Date.now()-480000,
       ClaudeChildren:[{ID:'toolu_a',Role:'paste',Status:'进行中',Model:'sonnet',Steps:[{At:new Date().toISOString(),Title:'回复',Detail:'已核对粘贴行为'}]}]})
     if(location.hash.startsWith('#codexChild'))Object.assign(Chats[0],{Native:true,Status:'进行中',Started:Date.now()-600000,LastActivityAt:Date.now()-480000})
@@ -365,6 +368,14 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         if(!layout?.visible||layout.left!==px(r.left)||layout.right!==px(r.right)||layout.top!==px(r.top)||layout.bottom!==px(r.bottom))throw Error('网页区域与面板不一致')
         if(layout.clientWidth!==px(innerWidth)||layout.clientHeight!==px(innerHeight))throw Error('缺少客户区尺寸')
       }
+      checkLayout()
+      const chip=$('.ctxMiniChip')
+      chip.focus();chip.click();await wait()
+      const dialog=$('.contextDialog[open]')
+      if(layout.visible||!layout.paneOpen)throw Error('上下文弹窗未暂隐原生网页 '+JSON.stringify(layout))
+      if(!dialog?.contains(document.activeElement))throw Error('上下文弹窗未聚焦 '+document.activeElement.className)
+      dialog.querySelector('button').click();await wait()
+      if($('.contextDialog')||document.activeElement!==chip)throw Error('关闭上下文后焦点未恢复')
       checkLayout()
       if($('.browserNewTabBtn').getBoundingClientRect().left-$('.browserTab').getBoundingClientRect().right>10)throw Error('新建按钮未紧跟标签')
       pane.style.right='36px';await wait();checkLayout()

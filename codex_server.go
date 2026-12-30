@@ -510,7 +510,7 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 			if parts := q.contextParts; parts != nil && f.Method == "item/completed" {
 				switch it.Type {
 				case "commandExecution":
-					parts.Tools += estimateContextTokens(it.AggregatedOutput)
+					parts.addToolText(builtinTool, it.AggregatedOutput)
 				case "mcpToolCall":
 					parts.addMCP(it.Server, it.Tool, it.Result)
 				case "contextCompaction":

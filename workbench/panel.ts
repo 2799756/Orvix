@@ -640,7 +640,7 @@ function setup() {
   // 任意全屏弹层、模态确认框、菜单或图片灯箱打开时自动暂隐右侧原生 WebView2，避免原生子窗口穿透覆盖弹层。
   const browserObscured = computed(() =>
     !!desk.mode || !!desk.markup.src || workflow.visible || automation.visible || confirmOpen.value || chat.secretOpen.value || services.filePreviewOpen.value || settings.globalSettingsOpen.value || usage.agentHubOpen.value ||
-    chat.palette.value || usage.dashboard.value || !!git.review.value || services.settingsOpen.value ||
+    chat.palette.value || usage.dashboard.value || usage.contextOpen.value || !!git.review.value || services.settingsOpen.value ||
     !!chat.controls.lightbox.value || chat.treePicker.value || !!chat.treePreview.value || services.ctxMenu.value.open ||
     services.svcPickerOpen.value || services.filterMenuOpen.value,
   )

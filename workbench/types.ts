@@ -183,7 +183,7 @@ export type Stat = {
   Session: number
   ContextSize: number
   ContextUsed: number
-  ContextParts?: {System:number; Chat:number; Tools:number; Attachments:number}
+  ContextParts?: {System:number; Chat:number; Tools:number; Attachments:number; BuiltinTools?:number; OrvixTools?:number; OtherMCP?:number}
   Tokens: null | {
     inputTokens: number
     outputTokens: number

@@ -21,7 +21,7 @@ type acpToolCall struct {
 }
 
 type acpTool struct {
-	attachment   bool
+	source       toolSource
 	activity     agentActivity
 	preview      *fileApproval
 	name         string
@@ -165,10 +165,14 @@ func (t *acpTurn) toolUpdate(v acpToolCall) error {
 	if len(input) == 0 {
 		input = v.Args
 	}
-	if t.q.contextParts != nil && tool.name == "call_mcp_tool" && len(input) > 0 {
-		var ref struct{ ServerName, ToolName string }
-		if json.Unmarshal(input, &ref) == nil && ref.ServerName == "orvix_browser" && ref.ToolName == "attachment_read" {
-			tool.attachment = true
+	if t.q.contextParts != nil {
+		if tool.name == "call_mcp_tool" {
+			var ref struct{ ServerName, ToolName string }
+			if len(input) > 0 && json.Unmarshal(input, &ref) == nil && ref.ServerName != "" {
+				tool.source = mcpSource(ref.ServerName, ref.ToolName)
+			}
+		} else if tool.name != "" {
+			tool.source = builtinTool
 		}
 	}
 	if len(input) > 0 && len(input) <= 65536 && (tool.name == "ask_question" || tool.name == "update_steps") {
@@ -229,7 +233,7 @@ func (t *acpTurn) toolUpdate(v acpToolCall) error {
 		if parts := t.q.contextParts; parts != nil {
 			for _, part := range v.Content {
 				if part.Type == "content" && part.Content.Type == "text" {
-					parts.addToolText(tool.attachment, part.Content.Text)
+					parts.addToolText(tool.source, part.Content.Text)
 				}
 			}
 		}

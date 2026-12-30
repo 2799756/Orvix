@@ -56,7 +56,7 @@ const wait = (ms = 60) => new Promise(r => setTimeout(r, ms))
       Chats: [{
         ID: 1, Project: 'p', Title: '布局检查', Lead: lead, Status: running ? '进行中' : '已完成',
         Started: now, Partial: '',
-        Stats: [{ Agent: lead, ContextSize: 100000, ContextUsed: 8000, ContextParts: { System: 1500, Chat: 3500, Tools: 2100, Attachments: 120 } }]
+        Stats: [{ Agent: lead, ContextSize: 100000, ContextUsed: 8000, ContextParts: { System: 1500, Chat: 3500, Tools: 2100, BuiltinTools: 1200, OrvixTools: 700, OtherMCP: 200, Attachments: 120 } }]
       }],
       WeekTokens: [0, 0, 0, 0, 0, 0, 6400000],
       TotalTokens: 328900000,
@@ -171,6 +171,9 @@ const wait = (ms = 60) => new Promise(r => setTimeout(r, ms))
   const dialog = document.querySelector('.contextDialog[open]')
   if (!dialog || dialog.querySelectorAll('.contextRow').length !== 5 || dialog.querySelector('.primaryBtn') ||
       dialog.scrollWidth > dialog.clientWidth || !dialog.contains(document.activeElement)) throw Error('运行中上下文分析异常')
+  const sources = dialog.querySelector('.contextSources')
+  if (sources?.children.length !== 3 || !sources.innerText.includes('Antigravity 内置工具') ||
+      !sources.innerText.includes('Orvix 工具') || sources.scrollWidth > sources.clientWidth) throw Error('工具来源显示异常')
   dialog.querySelector('button').click()
   await wait()
   if (document.activeElement !== chip) throw Error('关闭上下文分析后焦点丢失')
