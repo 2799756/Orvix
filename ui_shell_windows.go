@@ -38,6 +38,7 @@ const (
 	shellMarkActiveMsg = 0x802c
 	shellAllowFGMsg    = 0x802f
 	shellDialogMsg     = 0x8030
+	shellProbeMsg      = 0x8031
 
 	flashwTray      uint32 = 0x00000002
 	flashwTimerNoFG uint32 = 0x0000000C
@@ -342,6 +343,7 @@ type shellPendingDialog struct {
 }
 
 type uiShell struct {
+	health        shellHealth
 	inSizeMove    bool
 	lastMove      time.Time
 	movePending   bool
@@ -467,15 +469,12 @@ func onControllerCompleted(this *shellHandler, hr uintptr, ctrl *shellComObj) ui
 	syscall.SyscallN(wv.vtbl[1], wvPtr) // AddRef
 	s.webview = wv
 
-	// 配置精简与安全项：禁用状态栏、禁用默认右键菜单、禁用开发者工具。
+	// 首次导航前配置工作台，独立浏览器保留自己的网页交互。
 	var st *shellComObj
 	r, _, _ = syscall.SyscallN(wv.vtbl[3], wvPtr, uintptr(unsafe.Pointer(&st)))
 	if int32(r) >= 0 && st != nil {
-		stPtr := uintptr(unsafe.Pointer(st))
-		syscall.SyscallN(st.vtbl[10], stPtr, 0) // put_IsStatusBarEnabled(false)
-		syscall.SyscallN(st.vtbl[12], stPtr, 0) // put_AreDevToolsEnabled(false)
-		syscall.SyscallN(st.vtbl[14], stPtr, 0) // put_AreDefaultContextMenusEnabled(false)
-		syscall.SyscallN(st.vtbl[2], stPtr)     // Release
+		configureWorkbenchSettings(st)
+		syscall.SyscallN(st.vtbl[2], uintptr(unsafe.Pointer(st))) // Release
 	}
 
 	setWebViewLowMemory(wv, true)
@@ -493,12 +492,37 @@ func onControllerCompleted(this *shellHandler, hr uintptr, ctrl *shellComObj) ui
 		s.splashTimeout = time.AfterFunc(10*time.Second, func() { w.PostMessage(hwnd, shellPaintedMsg, 0, 0) })
 	}
 	// 仅在无边框主窗口注入宿主标记，避免内置预览浏览器中的页面误判为桌面主壳。
-	initScript := "window.__orvixShell=true;"
+	initScript := "window.__orvixShell=true;" + shellInputScript
 	hrScript, _, _ := syscall.SyscallN(wv.vtbl[27], wvPtr, uintptr(unsafe.Pointer(u(initScript))), uintptr(unsafe.Pointer(s.scriptHandler)))
 	if int32(hrScript) < 0 {
 		s.navigateInitial()
 	}
 	return 0
+}
+
+var (
+	iidSettings3 = windows.GUID{Data1: 0xfdb5ab74, Data2: 0xaf33, Data3: 0x4854, Data4: [8]byte{0x84, 0xf0, 0x0a, 0x63, 0x1d, 0xeb, 0x5e, 0xba}}
+	iidSettings5 = windows.GUID{Data1: 0x183e7052, Data2: 0x1d03, Data3: 0x43a0, Data4: [8]byte{0xab, 0x99, 0x98, 0xe0, 0x43, 0xb6, 0x6b, 0x39}}
+)
+
+func configureWorkbenchSettings(st *shellComObj) {
+	stPtr := uintptr(unsafe.Pointer(st))
+	syscall.SyscallN(st.vtbl[10], stPtr, 0) // put_IsStatusBarEnabled(false)
+	syscall.SyscallN(st.vtbl[12], stPtr, 0) // put_AreDevToolsEnabled(false)
+	syscall.SyscallN(st.vtbl[14], stPtr, 0) // put_AreDefaultContextMenusEnabled(false)
+	syscall.SyscallN(st.vtbl[18], stPtr, 0) // put_IsZoomControlEnabled(false)
+
+	// 仅关闭浏览器默认动作，页面仍能处理 Ctrl+F，输入框保留编辑快捷键。
+	if keys := webViewInterface(st, &iidSettings3); keys != nil {
+		ptr := uintptr(unsafe.Pointer(keys))
+		syscall.SyscallN(keys.vtbl[24], ptr, 0) // put_AreBrowserAcceleratorKeysEnabled(false)
+		syscall.SyscallN(keys.vtbl[2], ptr)
+	}
+	if pinch := webViewInterface(st, &iidSettings5); pinch != nil {
+		ptr := uintptr(unsafe.Pointer(pinch))
+		syscall.SyscallN(pinch.vtbl[30], ptr, 0) // put_IsPinchZoomEnabled(false)
+		syscall.SyscallN(pinch.vtbl[2], ptr)
+	}
 }
 
 // validateShellURL 仅放行本机回环 HTTP 地址，返回规范化的 origin。
@@ -630,21 +654,28 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 	windows.CoTaskMemFree(unsafe.Pointer(msgPtr))
 
 	var q struct {
-		Op       string `json:"op"`
-		Dark     *bool  `json:"dark"`
-		Visible  bool   `json:"visible"`
-		ChatID   int    `json:"chatId"`
-		PaneOpen bool   `json:"paneOpen"`
-		Left     int32  `json:"left"`
-		Top      int32  `json:"top"`
-		Right    int32  `json:"right"`
-		Bottom   int32  `json:"bottom"`
+		Probe        *pageProbe `json:"probe"`
+		Op           string     `json:"op"`
+		Dark         *bool      `json:"dark"`
+		Visible      bool       `json:"visible"`
+		ClientWidth  int32      `json:"clientWidth"`
+		ClientHeight int32      `json:"clientHeight"`
+		ChatID       int        `json:"chatId"`
+		PaneOpen     bool       `json:"paneOpen"`
+		Left         int32      `json:"left"`
+		Top          int32      `json:"top"`
+		Right        int32      `json:"right"`
+		Bottom       int32      `json:"bottom"`
 	}
 	if json.Unmarshal([]byte(raw), &q) != nil {
 		return 0
 	}
 	// 所有窗口操作异步投递到宿主消息循环，避免在 COM 回调内触发模态拖拽或重入。
 	switch q.Op {
+	case "shellProbe":
+		if q.Probe != nil {
+			s.health.page.Store(q.Probe)
+		}
 	case "browserFocus":
 		if s.browser != nil {
 			s.browser.enqueue(0, browserShellReq{Op: "focusChat", ChatID: q.ChatID})
@@ -931,6 +962,11 @@ func shellHitTest(h w.HWND, s *uiShell, x, y int32) uintptr {
 func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 	s := currentShell
 	switch msg {
+	case shellProbeMsg:
+		if s != nil && h == s.hwnd {
+			s.answerProbe(uint32(a>>1), a&1 != 0)
+		}
+		return 0
 	case shellSnipMsg:
 		if s != nil && s.webview != nil && s.splash == 0 {
 			startSnip(a != 0)
@@ -1408,6 +1444,9 @@ func runUIShell() error {
 	}
 
 	// 监听主进程管道：收到唤醒/主题同步/主进程退出指令时通过消息通知 UI 线程。
+	stopHealth := make(chan struct{})
+	defer close(stopHealth)
+	go s.health.watch(hwnd, stopHealth)
 	go func() {
 		for {
 			line, err := reader.ReadBytes('\n')
@@ -1430,6 +1469,7 @@ func runUIShell() error {
 			case "snip":
 				w.PostMessage(hwnd, shellSnipMsg, uintptr(cmd.ID), 0)
 			case "activate":
+				s.health.snapshot.Store(true)
 				w.PostMessage(hwnd, shellActivateMsg, 0, 0)
 			case "theme":
 				val := uintptr(0)

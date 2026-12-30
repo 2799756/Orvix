@@ -419,6 +419,14 @@ func handleShellOutboundLine(line []byte) {
 		hostShellRPC.resolve(msg)
 		return
 	}
+	if msg.Kind == "shell-health" {
+		var report shellHealthReport
+		if json.Unmarshal(msg.Result, &report) == nil {
+			data, _ := json.Marshal(report)
+			lifecycle("shell_health %s", data)
+		}
+		return
+	}
 	if msg.Kind == "event" && msg.Event == "notice" {
 		var n hostNotice
 		if json.Unmarshal(msg.Result, &n) == nil && strings.TrimSpace(n.Message) != "" {

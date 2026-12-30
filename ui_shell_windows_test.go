@@ -12,7 +12,38 @@ import (
 	"unsafe"
 
 	w "github.com/lxn/win"
+	"golang.org/x/sys/windows"
 )
+
+func TestWorkbenchSettings(t *testing.T) {
+	settings3, _ := windows.GUIDFromString("{FDB5AB74-AF33-4854-84F0-0A631DEB5EBA}")
+	settings5, _ := windows.GUIDFromString("{183E7052-1D03-43A0-AB99-98E043B66B39}")
+	for _, version := range []int{1, 3, 5} {
+		st := &shellComObj{vtbl: new([128]uintptr)}
+		refs := 0
+		st.vtbl[0] = syscall.NewCallback(func(_ uintptr, iid *windows.GUID, out **shellComObj) uintptr {
+			if (*iid == settings3 && version >= 3) || (*iid == settings5 && version >= 5) {
+				*out = st
+				refs++
+				return 0
+			}
+			return 0x80004002 // E_NOINTERFACE
+		})
+		st.vtbl[2] = syscall.NewCallback(func(_ uintptr) uintptr { refs--; return 1 })
+		disabled := map[int]bool{}
+		for _, slot := range []int{10, 12, 14, 18, 24, 30} {
+			st.vtbl[slot] = syscall.NewCallback(func(_ uintptr, enabled uintptr) uintptr {
+				disabled[slot] = enabled == 0
+				return 0
+			})
+		}
+		configureWorkbenchSettings(st)
+		if refs != 0 || !disabled[10] || !disabled[12] || !disabled[14] || !disabled[18] ||
+			disabled[24] != (version >= 3) || disabled[30] != (version >= 5) {
+			t.Errorf("Settings%d: disabled=%v, outstanding references=%d", version, disabled, refs)
+		}
+	}
+}
 
 func TestShellFrameRequest(t *testing.T) {
 	d := testDashboard(t)
