@@ -12,9 +12,28 @@ function loadFormat() {
     formatScript = new Script(transformSync(source, { loader: 'ts', format: 'cjs' }).code, { filename: 'format.ts' })
   }
   const mod = { exports: {} }
-  formatScript.runInNewContext({ exports: mod.exports, module: mod })
+  formatScript.runInNewContext({ exports: mod.exports, module: mod, require })
   return mod.exports
 }
+
+test('LaTeX 公式支持流式、多行和行内排版，保留代码、金额和无效输入', () => {
+  const {renderMarkdown, createMarkdownStream} = loadFormat()
+  const formula = String.raw`\[\hat{\beta}=(X^TX+\lambda I)^{-1}X^Ty\]`
+  const stream = createMarkdownStream()
+  const source = '### 核心公式\n\n' + formula + '\n\n说明\n$$\nx_i < y\n$$\n行内 \\(x^2\\) 和 $a_b$'
+  for (let i = 1; i <= source.length; i++) {
+    const part = source.slice(0,i)
+    assert.equal(stream(part,1).join(''), renderMarkdown(part))
+  }
+  const html = renderMarkdown(source)
+  assert.equal(html.match(/<math /g)?.length, 4)
+  assert.equal(html.match(/display="block"/g)?.length, 2)
+  assert.match(html, /<mover/)
+  assert.match(html, /<msup/)
+  assert.doesNotMatch(renderMarkdown('`'+formula+'`\n~~~latex\n'+formula+'\n~~~\n$5 到 $10 和 \\[x'), /<math/)
+  assert.match(renderMarkdown('\\[\\badcommand{<img>}\\]'), /&lt;img&gt;/)
+  assert.doesNotMatch(renderMarkdown('\\(\\href{javascript:alert(1)}{x}\\)'), /<a /)
+})
 
 test('子代理会话链接与临时工作区显示短标签', () => {
   const {renderMarkdown}=loadFormat()

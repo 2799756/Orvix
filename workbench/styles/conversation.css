@@ -210,6 +210,9 @@ button.replyToggle:active:not(:disabled) { transform: none; }
   margin: 1.25rem 0 .5rem; font-weight: 600; color: var(--ink); line-height: 1.3;
 }
 .mdP { text-wrap: pretty; }
+.katex math { font-family: "Cambria Math", math; font-size: 1.1em; }
+.mdMathBlock { display: block; overflow-x: auto; padding: .3em 0; font-size: 1.12em; }
+.mdMathBlock .katex { display: block; width: max-content; min-width: 100%; }
 .mdBody .mdH1 { font-size: calc(1em + 6px); }
 .mdBody .mdH2 { font-size: calc(1em + 4px); }
 .mdBody .mdH3 { font-size: calc(1em + 2px); }

@@ -1,4 +1,5 @@
 // 纯前端安全渲染工具：Markdown 渲染与 ANSI 终端日志着色，严格转义 HTML 防 XSS。
+import { renderToString } from 'katex'
 
 // 文件夹统一使用琥珀色，文件按名称和扩展名选择图标配色。
 export function fileIconTone(name: string, isDir: boolean): string {
@@ -227,6 +228,18 @@ function workspaceLabel(path: string) {
   return '<span class="mdValue" title="' + path + '">对话目录</span>'
 }
 
+function mathMarkup(tex: string, displayMode: boolean): string {
+  if (!tex.trim() || tex.length > 8192) return ''
+  try {
+    const math = renderToString(tex.trim(), {
+      output: 'mathml', displayMode, trust: false, strict: 'error', maxExpand: 500, maxSize: 12,
+    })
+    return displayMode ? '<span class="mdMathBlock">' + math + '</span>' : math
+  } catch {
+    return ''
+  }
+}
+
 function inlineMarkdown(raw: string, session: number): string {
   const tokens: string[] = []
   const stash = (html: string) => {
@@ -234,7 +247,17 @@ function inlineMarkdown(raw: string, session: number): string {
     tokens.push(html)
     return id
   }
-  let text = escapeHtml(raw.replace(/\x00/g, ''))
+  // 在 HTML 转义前解析原始 TeX，跳过代码和转义符，单美元符号内侧不能有空格。
+  let source = raw.replace(/\x00/g, '')
+  if (/[\\$]/.test(source)) {
+    source = source.replace(/`[^`\n]+`|\\[\\$]|\\\[([^`\n]*?)\\\]|\\\(([^`\n]*?)\\\)|\$\$([^`\n]*?)\$\$|(?<!\$)\$(?![\s$])([^`$\n]+?)(?<!\s)\$(?![\d$])/g,
+      (match, block, inline, dollars, short) => {
+        const tex = block ?? inline ?? dollars ?? short
+        if (tex == null) return match
+        return stash(mathMarkup(tex, block != null || dollars != null) || escapeHtml(match))
+      })
+  }
+  let text = escapeHtml(source)
   // 先保护行内代码，避免内部符号被二次格式化。
   const codeLabels = new Map<string, string>()
   text = text.replace(/`([^`\n]+)`/g, (_, code: string) => {
@@ -573,6 +596,19 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
       continue
     }
 
+    // 多行公式不跨越空段或代码围栏，保持流式提交边界有效。
+    if (trimmed === '\\[' || trimmed === '$$') {
+      const close = trimmed === '$$' ? '$$' : '\\]'
+      let end = i + 1
+      while (end < lines.length && lines[end].trim() && !/^(`{3,}|~{3,})/.test(lines[end].trim()) && lines[end].trim() !== close) end++
+      if (lines[end]?.trim() === close) {
+        const math = mathMarkup(lines.slice(i + 1, end).join('\n'), true)
+        out.push('<p class="mdP">' + (math || escapeHtml(lines.slice(i, end + 1).join('\n'))) + '</p>')
+        i = end + 1
+        continue
+      }
+    }
+
     // 围栏代码块（支持未闭合流式输出）。
     const fence = trimmed.match(/^(`{3,}|~{3,})\s*([a-zA-Z0-9_+#.-]*)\s*$/)
     if (fence) {
@@ -716,6 +752,7 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
     while (
       i < lines.length &&
       lines[i].trim() &&
+      !/^(\\\[|\$\$)$/.test(lines[i].trim()) &&
       !/^(`{3,}|~{3,})/.test(lines[i].trim()) &&
       !/^#{1,6}\s+/.test(lines[i].trim()) &&
       !/^>\s?/.test(lines[i].trim()) &&
