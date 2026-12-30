@@ -51,7 +51,10 @@
             </button>
             <template v-if="workflow.editor!==i.ID && !workflow.returning(i)">
               <button v-if="workflow.tab!=='需求' && workflow.status(i)!=='已合并'" class="planLink" @click="workflow.update(i,{State:'待处理'})">恢复</button>
-              <button v-else-if="i.Tasks?.length" class="planLink" @click="workflow.expanded=workflow.expanded===i.ID?'':i.ID">{{workflow.expanded===i.ID?'收起任务':'查看任务'}}</button>
+              <button v-else-if="workflow.canAdopt(i)" class="planLink" @click="workflow.configure(i,true)">采纳探索</button>
+              <template v-else-if="i.Tasks?.length">
+                <button v-if="workflow.progressTask(i)" class="planLink" :title="workflow.progressTask(i).Text" @click="workflow.jump(workflow.progressTask(i).Session)">查看进度</button>
+              </template>
               <button v-else-if="workflow.session(i.Session)" class="planLink" @click="workflow.jump(i.Session)">{{['待验收','已归档','已合并'].includes(workflow.status(i))?'查看结果':'查看进度'}}</button>
               <button v-else-if="i.Session && !i.Applied" @click="workflow.update(i,{Session:0})">解除失效关联</button>
               <button v-else-if="workflow.session(i.Exploration) && !i.Solution" class="planLink" @click="workflow.jump(i.Exploration)">查看探索</button>
@@ -107,12 +110,11 @@
               </label>
               <small v-if="workflow.usage(i)">{{workflow.usage(i)}}</small>
             <footer>
-              <button v-if="workflow.session(i.Exploration) && (i.Solution || i.Tasks?.length || i.Session || workflow.tab!=='需求')" @click="workflow.jump(i.Exploration)">查看探索</button>
+              <button v-if="workflow.session(i.Exploration) && (workflow.canAdopt(i) || i.Solution || i.Tasks?.length || i.Session || workflow.tab!=='需求')" @click="workflow.jump(i.Exploration)">查看探索</button>
               <button v-if="workflow.tab!=='需求' && workflow.status(i)!=='已合并' && workflow.session(i.Session)" @click="workflow.jump(i.Session)">查看结果</button>
               <template v-if="workflow.tab==='需求'">
                 <template v-if="!workflow.started(i)">
                   <button v-if="!workflow.session(i.Exploration) && !i.Tasks?.length" title="只读分析，不修改代码" @click="workflow.launch(i,true)">探索方案</button>
-                  <button v-if="['已完成','已归档'].includes(workflow.session(i.Exploration)?.Status)" @click="workflow.configure(i,true)">采纳探索</button>
                   <button @click="workflow.configure(i)">编辑方案</button>
                   <button v-if="workflow.session(i.Exploration) && !i.Solution && !i.Tasks?.length" @click="workflow.launch(i)">仅按原需求开发</button>
                 </template>

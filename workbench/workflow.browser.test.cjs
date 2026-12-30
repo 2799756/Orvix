@@ -110,6 +110,8 @@ test('需求管理浏览器走查',()=>{
       if(document.querySelector('.planCheck')||document.querySelector('.planTitle').textContent.includes('完整路径'))throw Error('未收起详情')
       await toggle()
       if(!document.querySelector('.planTitle').textContent.includes('完整路径'))throw Error('未展开描述')
+      await toggle()
+      if(document.querySelector('.planDetails'))throw Error('采纳前应收起')
       await click('采纳探索')
       const solution=document.querySelector('.planConfig textarea')
       if(solution.value!=='支持键盘切换。')throw Error('未正确读取探索回复')

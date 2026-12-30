@@ -73,6 +73,15 @@ export function createWorkflow(state:PanelState, api:ReturnType<typeof createApi
     if(i.Solution || !i.Exploration)return i.State
     return progress(i.Exploration,true)
   }
+  function canAdopt(i:Item){
+    const exploration=session(i.Exploration)
+    return tab.value==='需求' && !started(i) && !!exploration && ['已完成','已归档'].includes(exploration.Status)
+  }
+  function progressTask(i:Item){
+    if(expanded.value===i.ID)return undefined
+    const candidates=i.Tasks?.filter(t=>!applied(t) && session(t.Session))
+    return candidates?.length===1 ? candidates[0] : undefined
+  }
   function blocked(i:Item,t:Task){return !!t.After && !applied(i.Tasks![t.After-1])}
   function taskStatus(i:Item,t:Task){
     return applied(t)?'已合并':t.Session?progress(t.Session,false):blocked(i,t)?'等待前置合并':'待处理'
@@ -358,5 +367,5 @@ export function createWorkflow(state:PanelState, api:ReturnType<typeof createApi
     // 保留权限限制及账号异常时的原生提示和草稿。
     chat.send(s)
   }
-  return reactive({discardPreferences,expanded,title,progressLabel,menu,editor,solution,checks,tasks,priority,priorityFilter,feedback,reason,configure,confirmPlan,removeTask,unlinkTask,started,merged,accepted,applied,taskStatus,blocked,toggleCheck,canReturn,returning,sendBack,usage,visible,busy,ready,error,project,tab,text,editing,prefs,lead,leads,dirty,rows,session,status,tone,load,open,search,stage,stages,start,undo,capture,revert,remember,update,edit,record,jump,launch})
+  return reactive({discardPreferences,expanded,title,progressLabel,menu,editor,solution,checks,tasks,priority,priorityFilter,feedback,reason,configure,confirmPlan,removeTask,unlinkTask,started,merged,accepted,applied,canAdopt,progressTask,taskStatus,blocked,toggleCheck,canReturn,returning,sendBack,usage,visible,busy,ready,error,project,tab,text,editing,prefs,lead,leads,dirty,rows,session,status,tone,load,open,search,stage,stages,start,undo,capture,revert,remember,update,edit,record,jump,launch})
 }
