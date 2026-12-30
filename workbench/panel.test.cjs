@@ -7755,6 +7755,21 @@ test('Agent 管理切到尚无目录的账号时不展示当前会话的模型�
   assert.equal(vm.activeAccountModelError, '')
 })
 
+test('账号告警集中登录和重试，恢复后显示页头刷新',async()=>{
+  const {vm,window}=panel()
+  const update=Login=>window.receiveWorkspace({InstanceReady:true,Configs:[{Name:'One',Home:'D:/one'}],
+    Chats:[],State:{Projects:[{ID:'p',Name:'项目'}]},Health:{One:{Login}}})
+  update('未登录')
+  vm.openAgentHub()
+  const before=await renderPanel(vm)
+  assert.match(before,/detailAlertActions[^]*?重试[^]*?登录/)
+  assert.doesNotMatch(before,/登录此账号|刷新登录状态与剩余额度/)
+  update('已登录')
+  const after=await renderPanel(vm)
+  assert.doesNotMatch(after,/detailAlertActions/)
+  assert.match(after,/刷新登录状态与剩余额度/)
+})
+
 test('Agent 管理普通本地账号零空壳配置卡，概览卡底部展示 1 行只读目录、多账号直出自动换号开关与启停切换', async () => {
   const {vm,window,actions} = panel()
   const Configs = [

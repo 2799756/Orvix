@@ -17,11 +17,8 @@
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z"/></svg>
       </button>
 
-      <button type="button" class="iconBtn sm refreshAccounts"
-              aria-label="刷新模型列表"
-              :aria-busy="hubViewProvider === 'Antigravity' ? selectedAgyChecking : false"
-              :disabled="hubLocked || (hubViewProvider === 'Antigravity' && selectedAgyChecking)"
-              title="刷新当前账号的可用模型目录"
+      <button v-if="hubViewProvider === 'Codex'" type="button" class="iconBtn sm refreshAccounts"
+              aria-label="刷新模型列表" :disabled="hubLocked" title="刷新当前账号的可用模型目录"
               @click="refreshActiveAccountModels()">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" aria-hidden="true"><path d="M13.6 7a5.7 5.7 0 1 0-1 4.4M13.6 3v4H9.7"/></svg>
       </button>

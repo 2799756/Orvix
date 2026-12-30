@@ -533,6 +533,11 @@ export function createAgentHub(
     const pool = v.provider === 'Claude Code' ? claudeAccounts.value : codexAccounts.value
     return pool.find(a => a.id === v.id)
   })
+  const showAccountAlert = computed(() => {
+    const a = selectedAccount.value
+    return !!a && !a.disabled && !a.missing && (a.problem || a.needsLogin) &&
+      !(editingProvider.value?.EnvBinding && instances.health[a.id]?.Login === '未配置 API 密钥')
+  })
   const selectedRelay = computed<Relay | undefined>(() => {
     const v = hubView.value
     if (v.kind !== 'relay') return undefined
@@ -2257,7 +2262,7 @@ export function createAgentHub(
     detailHeaderTitle,
 
     // 具体选中账户与操作
-    codexAccounts, claudeAccounts, selectedAccount, selectedRelay,
+    codexAccounts, claudeAccounts, selectedAccount, showAccountAlert, selectedRelay,
     installRequest, connectProvider, connectFromChat,
     refreshAgy, addHubAccount, rename, renameAccount, toggleAccountEnabled, hubSwitchLabel, switchHubAccount,
     canRemoveAccount, removeDirectoryAccount,

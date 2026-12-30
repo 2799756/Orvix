@@ -10,14 +10,14 @@
     设为默认
   </button>
 
-  <button v-if="selectedAccount.canProbe && !selectedAccount.disabled && !selectedAccount.missing && !selectedAccount.authenticating"
+  <button v-if="!showAccountAlert && selectedAccount.canProbe && !selectedAccount.disabled && !selectedAccount.missing && !selectedAccount.authenticating"
           type="button" class="ghostBtn sm"
           :disabled="hubLocked || instances.codexProviderBusy"
           title="免费检查 /models 连通性与响应延迟（不产生对话计费）"
           @click="probeCodexAccountRow(selectedAccount)">
     {{ instances.codexProviderBusy && instances.codexProbeTarget === selectedAccount.id ? '检查中…' : '检查连通' }}
   </button>
-  <button v-else-if="!selectedAccount.disabled && !selectedAccount.missing && !selectedAccount.authenticating"
+  <button v-else-if="!showAccountAlert && !selectedAccount.disabled && !selectedAccount.missing && !selectedAccount.authenticating"
           type="button" class="ghostBtn sm refreshAccounts"
           :aria-busy="selectedAccount.checking"
           :disabled="hubLocked || selectedAccount.checking"
@@ -28,13 +28,13 @@
   </button>
 
   <template v-if="!selectedAccount.disabled && !selectedAccount.missing && !selectedAccount.authenticating && selectedAccount.authMode !== 'apikey' && selectedAccount.authMode !== 'custom'">
-    <button v-if="selectedAccount.needsLogin" type="button" class="primaryBtn sm"
+    <button v-if="!showAccountAlert && selectedAccount.needsLogin" type="button" class="primaryBtn sm"
             :disabled="hubLocked || !!cliBusy || !!selectedAccount.running || selectedAccount.queued"
             :title="selectedAccount.running || selectedAccount.queued ? '任务结束后可登录' : '登录此账号'"
             @click="command('loginProfile', 0, { Profile: selectedAccount.id })">
       登录
     </button>
-    <button v-else type="button" class="ghostBtn sm"
+    <button v-else-if="!showAccountAlert" type="button" class="ghostBtn sm"
             :disabled="hubLocked || !!cliBusy || !!selectedAccount.running || selectedAccount.queued"
             :title="selectedAccount.running || selectedAccount.queued ? '任务结束后可重新登录' : '重新发起浏览器授权登录'"
             @click="command('loginProfile', 0, { Profile: selectedAccount.id })">
