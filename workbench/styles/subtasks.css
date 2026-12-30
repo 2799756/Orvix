@@ -224,3 +224,12 @@
 }
 
 .subtaskDrawer > .deskBody { overflow: hidden; }
+.idleWarning, .childProgress {
+  flex: none; margin: 6px 12px 0; padding: 6px 10px; border-radius: 8px;
+  font-size: var(--fs-xs); background: var(--bg-subtle); color: var(--ink);
+}
+.idleWarning { border-left: 3px solid #db922c; }
+.childProgress { max-height: 26vh; overflow: auto; overflow-wrap: anywhere; padding-top: 0; }
+.childProgress header { display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; background: var(--bg-subtle); padding-block: 5px; }
+.childProgress div { padding: 4px 0; white-space: pre-wrap; }
+.childProgress time { color: var(--muted); font-variant-numeric: tabular-nums; }

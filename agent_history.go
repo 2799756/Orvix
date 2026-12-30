@@ -87,10 +87,13 @@ type turnFinish struct {
 }
 
 type chatSession struct {
+	ClaudeChildren                                []agyChild         `json:",omitempty"`
 	Automation                                    *automationSession `json:",omitempty"`
 	AgyChild                                      string             `json:",omitempty"`
-	agySession                                    string             // 原生子代理日志关联，仅用于运行中和工作台快照。
-	deskObserved                                  bool               // 桌面分屏正在查看的会话，不包含远程订阅。
+	codexSession, codexHome                       string
+	LastActivityAt                                int64  `json:",omitempty"`
+	agySession                                    string // 原生子代理日志关联，仅用于运行中和工作台快照。
+	deskObserved                                  bool   // 桌面分屏正在查看的会话，不包含远程订阅。
 	remoteRoundID                                 string
 	RemoteWritable                                bool `json:",omitempty"` // 仅允许手机接续受限写入轮次，旧历史无法确认权限时保持只读。
 	remoteMode                                    string
@@ -458,6 +461,17 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 		if item.Lead == "Antigravity" && item.agySession == "" {
 			item.agySession = s.Thread
 		}
+		if s.Lead == "Codex" && s.Thread != "" && visible {
+			for _, profile := range store.profiles {
+				if !profile.Disabled && profile.Name == s.Profile && (s.ProfileKey == "" || profile.binding() == s.ProfileKey) {
+					item.codexSession, item.codexHome = s.Thread, profile.Home
+					break
+				}
+			}
+		}
+		if !visible || s.Lead != "Claude Code" {
+			item.ClaudeChildren = nil
+		}
 		item.Thread = ""
 		item.ProfileKey, item.ClaudeKey = "", ""
 		if !visible {
@@ -501,6 +515,25 @@ func (store *chatStore) update(e agentEvent) {
 	s := store.find(e.ID)
 	if s == nil {
 		return
+	}
+	if e.claudeChild != nil {
+		if s.Lead == "Claude Code" && e.Agent == s.Lead {
+			if e.claudeChild.role != "" {
+				s.LastActivityAt = time.Now().UnixMilli()
+			}
+			s.updateClaudeChild(*e.claudeChild)
+		}
+		return
+	}
+	if e.Done {
+		status := "状态未知"
+		if e.Stage == "已停止" || e.Stage == "超时" {
+			status = "已停止"
+		}
+		s.finishClaudeChildren(status)
+	}
+	if e.Agent == s.Lead && (e.ActivityItem != nil || e.Activity != "" || e.Delta != "" || e.Stage != "" || e.Meter != nil) {
+		s.LastActivityAt = time.Now().UnixMilli()
 	}
 	if job := store.jobs[e.ID]; job != nil && job.stopping && e.Approval != "" {
 		return
@@ -1451,6 +1484,8 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		s.AgyProfile = q.agyProfile
 	}
 	s.Diagnosis, s.FailedAgent = "", ""
+	s.ClaudeChildren = nil
+	s.LastActivityAt = time.Now().UnixMilli()
 	s.Started = 0
 	if s.Parallel != nil && !q.Compact {
 		const scope = "\n[Orvix 工作树] 本任务由 Orvix 统一应用到主目录，请只在当前工作树修改并验证，保留未暂存状态，不执行自动提交、合并或清理。"

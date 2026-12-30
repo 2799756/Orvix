@@ -296,6 +296,11 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				}
 				event.Delta = ""
 				event.Body = mask.clean(event.Body)
+				if event.claudeChild != nil {
+					child := *event.claudeChild
+					child.role, child.detail, child.model = mask.clean(child.role), mask.clean(child.detail), mask.clean(child.model)
+					event.claudeChild = &child
+				}
 				event.title = mask.clean(event.title)
 				event.nativeTitle = mask.clean(event.nativeTitle)
 				event.Activity = mask.clean(event.Activity)

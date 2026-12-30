@@ -429,6 +429,7 @@
                     :aria-pressed="row.ID===(openChildRow?.ID || childID)" :title="row.title+' · '+row.identity+' · '+row.statusLabel"
                     @click="showChild(row.ID===(openChildRow?.ID || childID) ? '' : row.ID)">
               <!-- include:child_identity.html -->
+              <span v-if="row.showStatus && ['running','done'].includes(row.statusKey)" class="childStatus">{{ row.statusLabel }}</span>
             </button>
           </div>
           <div v-if="activeSubtask" class="subtaskHeadActions">
@@ -450,7 +451,20 @@
             </button>
           </div>
         </nav>
-        <div v-if="childID && !activeSubtask" class="inlineAlert">
+        <div v-if="idleWarning" class="idleWarning" role="status">
+          {{ idleWarning }}<span v-if="progressOnly && !active.ParentID && !childRows.length"> · {{ childError ? '子线程状态未知' : '未检测到子线程' }}</span>
+        </div>
+        <section v-if="childID && progressOnly" class="childProgress" aria-label="子线程近期进展">
+          <header>子线程 · {{ selectedChild?.Role || '近期进展' }}
+            <button type="button" class="subtleBtn xs" @click="closeSubtaskDrawer()">收起</button>
+          </header>
+          <div v-if="childError">{{ childError }} <button class="subtleBtn xs" @click="childRetry++">重试</button></div>
+          <div v-else-if="!selectedChild?.Steps?.length">暂无可显示的进展</div>
+          <div v-else v-for="(step,i) in selectedChild.Steps.slice().reverse()" :key="i">
+            <time>{{ new Date(step.At).toLocaleTimeString() }}</time> {{ step.Title }} {{ step.Detail }}
+          </div>
+        </section>
+        <div v-else-if="childID && !activeSubtask" class="inlineAlert">
           {{ childError || '正在打开子代理对话…' }}
           <button v-if="childError" class="subtleBtn" @click="childRetry++">重试</button>
           <button class="subtleBtn" @click="closeSubtaskDrawer()">取消</button>

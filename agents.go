@@ -155,6 +155,7 @@ func turnStarted(id int, agent string) agentEvent {
 }
 
 type agentEvent struct {
+	claudeChild                            *claudeChildEvent
 	autoCompact                            *compactRecord
 	agySession                             string
 	predict                                bool

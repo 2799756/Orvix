@@ -638,6 +638,25 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		d.handleProjectReorder(out, r)
 		return
 	}
+	if path == "/api/codex-children" && r.Method == "GET" {
+		id, _ := strconv.Atoi(r.URL.Query().Get("session"))
+		d.mu.Lock()
+		var parent, home string
+		for _, s := range d.latest.Chats {
+			if id > 0 && s.ID == id {
+				parent, home = s.codexSession, s.codexHome
+				break
+			}
+		}
+		d.mu.Unlock()
+		children, err := codexChildren(home, parent, r.URL.Query().Get("child"))
+		if err != nil {
+			fail(503, "子线程记录暂不可用")
+			return
+		}
+		_ = json.NewEncoder(out).Encode(children)
+		return
+	}
 	if path == "/api/agy-children" && r.Method == "GET" {
 		id, _ := strconv.Atoi(r.URL.Query().Get("session"))
 		d.mu.Lock()

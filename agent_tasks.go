@@ -51,6 +51,19 @@ func readClaudeTurn(scan *claudeStream, q agentRequest, stat *callStat, emit fun
 	var result string
 	var pending strings.Builder
 	var last time.Time
+	children := make(map[string]bool)
+	background := make(map[string]string)
+	sendChild := func(e claudeChildEvent) {
+		if e.id == "" || len(e.id) > 128 {
+			return
+		}
+		if e.role != "" && len(children) < 256 {
+			children[e.id] = true
+		}
+		if children[e.id] {
+			emit(agentEvent{ID: q.ID, Agent: "Claude Code", claudeChild: &e})
+		}
+	}
 	flush := func() {
 		if pending.Len() > 0 {
 			emit(agentEvent{ID: q.ID, Agent: "Claude Code", Delta: pending.String()})
@@ -66,20 +79,26 @@ func readClaudeTurn(scan *claudeStream, q agentRequest, stat *callStat, emit fun
 				Delta struct{ Type, Text string }
 			}
 			Session string `json:"session_id"`
-			Message struct{ Content json.RawMessage }
-			Parent  string          `json:"parent_tool_use_id"`
-			Result  json.RawMessage `json:"tool_use_result"`
+			Message struct {
+				Content json.RawMessage
+				Model   string
+			}
+			Subtype, Status, Description string
+			TaskID                       string          `json:"task_id"`
+			ToolID                       string          `json:"tool_use_id"`
+			Parent                       string          `json:"parent_tool_use_id"`
+			Result                       json.RawMessage `json:"tool_use_result"`
 		}
 		if json.Unmarshal(scan.Bytes(), &f) != nil {
 			return "", fmt.Errorf("Claude Code 消息格式异常")
 		}
 		if f.Type == "assistant" || f.Type == "user" || f.Type == "stream_event" {
 			q.idle.activity("", false)
-			var parts []struct {
-				Type, ID, Name string
-				ToolID         string `json:"tool_use_id"`
-			}
+			var parts []claudeBlock
 			if json.Unmarshal(f.Message.Content, &parts) == nil {
+				if f.Parent != "" || q.Thread == "" || f.Session == "" || f.Session == q.Thread {
+					claudeChildBlocks(f.Parent, f.Message.Model, parts, f.Result, sendChild)
+				}
 				for _, part := range parts {
 					if part.Type == "tool_use" && part.Name == "Bash" && part.ID != "" {
 						q.idle.activity("Claude Code:bash:"+part.ID, true)
@@ -94,6 +113,30 @@ func readClaudeTurn(scan *claudeStream, q agentRequest, stat *callStat, emit fun
 		}
 		if q.Thread != "" && f.Session != "" && f.Session != q.Thread {
 			return "", fmt.Errorf("Claude Code 会话不匹配")
+		}
+		if f.Type == "system" {
+			// 后台通知可能只携带 task_id，仅关联已确认的 Agent 调用，忽略后台命令。
+			id := f.ToolID
+			if id == "" {
+				id = background[f.TaskID]
+			}
+			if children[id] {
+				switch f.Subtype {
+				case "task_started":
+					if f.TaskID != "" && len(f.TaskID) <= 128 && len(background) < 256 {
+						background[f.TaskID] = id
+					}
+				case "task_progress":
+					if f.Description != "" {
+						sendChild(claudeChildEvent{id: id, title: "进展", detail: f.Description})
+					}
+				case "task_notification":
+					status := map[string]string{"completed": "已完成", "failed": "失败", "stopped": "已停止"}[f.Status]
+					if status != "" {
+						sendChild(claudeChildEvent{id: id, status: status, title: status})
+					}
+				}
+			}
 		}
 		if persistent && f.Type == "stream_event" && f.Event.Type == "content_block_delta" && f.Event.Delta.Type == "text_delta" {
 			pending.WriteString(f.Event.Delta.Text)

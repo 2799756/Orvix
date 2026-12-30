@@ -46,6 +46,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       window.quitRequests=(window.quitRequests||0)+1
       return new Response(JSON.stringify({error:'主进程未能退出'}),{status:400})
     }
+    if(String(url).startsWith('/api/codex-children?'))return new Response(JSON.stringify(!String(url).includes('session=1&')?[]:[{ID:worker,Role:'paste',Status:'进行中',Steps:[{At:new Date().toISOString(),Title:'发送消息',Detail:'已核对粘贴行为'}]}]))
     if(String(url).startsWith('/api/agy-children?'))return new Response(JSON.stringify(singleChild?[{ID:worker,Role:'SVG Illustrator',Status:'进行中'}]:[
       {ID:worker,Role:'检查工作区目录',Model:'gemini-4-hydrogen-high',Status:'已完成',Steps:url.endsWith(worker)?[
         {At:'2026-12-26T10:59:40Z',Title:'主代理派发',Detail:'检查工作区根目录，列出文件和子目录。'},
@@ -192,6 +193,9 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   const input=(el,v)=>{el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}))}
   async function check(){
     const Chats=['登录页交互','检查服务启动','校验权限','整理接口文档'].map((Title,i)=>({Title,Partial:'',ID:i+1,SendID:10+i,Project:'p',Lead:'Codex',Status:['已完成','进行中','待确认','失败'][i],Model:'gpt-5',Messages:[{User:true,Body:Title},{Label:'Codex',Body:['已调整登录页表单，等待验收。','正在检查前端启动命令和后端健康检查。','需要你确认操作。','服务启动失败。'][i]}]}))
+    if(location.hash.startsWith('#claudeChild'))Object.assign(Chats[0],{Lead:'Claude Code',Status:'进行中',Started:Date.now()-600000,LastActivityAt:Date.now()-480000,
+      ClaudeChildren:[{ID:'toolu_a',Role:'paste',Status:'进行中',Model:'sonnet',Steps:[{At:new Date().toISOString(),Title:'回复',Detail:'已核对粘贴行为'}]}]})
+    if(location.hash.startsWith('#codexChild'))Object.assign(Chats[0],{Native:true,Status:'进行中',Started:Date.now()-600000,LastActivityAt:Date.now()-480000})
     if(location.hash==='#collapse')Chats[0].Pinned=Chats[1].Pinned=true
     if(location.hash==='#collapse')Chats.push({...Chats[0],ID:5,Project:':chat',Title:'独立对话'})
     if(location.hash.startsWith('#children')){
@@ -382,6 +386,34 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       await click('复制链接')
       if(copied!=='https://example.com/login?lang=zh&theme=light#form')throw Error('复制网址不完整')
       await menu(rect.right,rect.bottom)
+      return
+    }
+    if(/^#(codex|claude)Child/.test(location.hash)){
+      await wait()
+      if(!$('.idleWarning')?.textContent.includes('8 分钟'))throw Error('主线程停滞提示缺失')
+      const row=reachable('.childRow')
+      if(!row.innerText.includes('paste'))throw Error('子线程入口缺失')
+      if(location.hash.startsWith('#claudeChild')&&!row.querySelector('[data-agent="Claude Code"]'))throw Error('子线程身份错误')
+      row.click();await wait()
+      if(!reachable('.childProgress').innerText.includes('已核对粘贴行为'))throw Error('进度缺失')
+      reachable('.childProgress button').click();await wait()
+      if($('.childProgress')||document.activeElement!==row)throw Error('关闭后焦点未恢复')
+      const sessions=document.querySelectorAll('.sessionItem .sessionRow')
+      sessions[1].click();await wait()
+      if($('.childRow')||$('.idleWarning'))throw Error('切换会话残留子线程或停滞提示')
+      sessions[0].click();await wait()
+      reachable('.childRow')
+      if(!$('.idleWarning'))throw Error('切回会话后缺少停滞提示')
+      window.receiveDelta(1,'正在回复')
+      await wait()
+      if($('.idleWarning'))throw Error('恢复进展后提示未消失')
+      reachable('.childRow').click();await wait()
+      if(location.hash.startsWith('#claudeChild')){
+        const updated=Chats.map(c=>c.ID===1?{...c,LastActivityAt:Date.now(),ClaudeChildren:[{...c.ClaudeChildren[0],Status:'已完成'}]}:c)
+        window.receiveWorkspace({Chats:updated,Selected:1,State:{Projects:[{ID:'p',Name:'Orvix'}]}})
+        await wait()
+        if(!reachable('.childRow').innerText.includes('已完成')||!$('.childProgress'))throw Error('完成时状态未更新或进展面板关闭')
+      }
       return
     }
     if(location.hash.startsWith('#children')){
@@ -1533,7 +1565,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     ['linkMenu','900,650'],
     ['services','1210,790'],['servicesFind','590,690'],['servicesTable','1120,720'],['fileLine','1050,730'],['historyFind','1120,720'],
     ['sentImages','710,710'],['sendReply','1150,810'],['collapse','1150,810'],
-    ['childrenSingle','1280,760'],['childrenIdle','1440,820'],['childrenList','1440,820'],['children','1440,820'],['childrenSmall','570,660'],['typography','1360,840'],['searchReply','1200,920'],
+    ['claudeChild','1440,820'],['claudeChildSmall','570,660'],['codexChild','1440,820'],['codexChildSmall','570,660'],['childrenSingle','1280,760'],['childrenIdle','1440,820'],['childrenList','1440,820'],['children','1440,820'],['childrenSmall','570,660'],['typography','1360,840'],['searchReply','1200,920'],
     ['fullAccess','900,690'],['fullAccessMenu','570,620'],
     ['splitPicker','640,540'],['splitPickerWide','720,540'],['shortTerminal','640,480'],['fileDrawer','640,480'],['fileDrawerTall','680,720'],['fileDrawerWide','1320,800'],
     ['snip','1180,800'],['snipNew','760,740'],['replyImage','1280,840'],['replySmall','570,700'],['replyPane','1360,850'],['gallery','1280,840'],['gallerySmall','570,700'],['gallerySave','1060,760'],['paste','1060,760'],['paneSend','1440,900'],['permission','1240,820'],['models','1440,900'],['fourNarrow','720,800'],['four','1440,920'],['drag','1120,760'],['dragNarrow','720,800'],['snapshotDelete','820,710'],['uploadSwitch','1100,750'],['attachmentLink','900,720'],['attachmentPreview','620,720'],['attachmentPaste','960,760'],['referenceBody','960,760'],['referenceSend','960,760'],['referenceLive','620,760'],['reference','960,760'],['mention','960,760'],['split','1440,900'],['verification','1150,810'],['chat','1150,810'],['markup','1280,840'],['small','610,760'],['narrow','720,800'],['quoteHover','720,760'],['copyMenu','900,760'],['copyID','720,760'],['quote','1060,760'],['stash','1060,760']]){

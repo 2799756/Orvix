@@ -404,6 +404,13 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
     return 'running'
   })
   const now = ref(Date.now())
+  const idleWarning = computed(() => {
+    const s = state.active.value
+    if (!s || s.Status !== '进行中' || s.Finish || s.Interaction || s.Approval || s.Progress === '正在停止' || waitingStatus.value) return ''
+    const last = Math.max(s.Started || 0, s.LastActivityAt || 0)
+    const minutes = Math.floor((now.value - last) / 60000)
+    return last && minutes >= 2 ? (s.ParentID ? '子线程' : '主线程') + '已 ' + minutes + ' 分钟无新进展' : ''
+  })
   // 侧栏和回复标题共用分秒格式，短回复保留十分之一秒。
   function replyDuration(millis:number, live=false) {
     if (!live && millis < 10000) return millis < 100 ? '<0.1s' : (millis/1000).toFixed(1)+'s'
@@ -445,7 +452,7 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
     return replyDuration(now.value - started, true)
   }
   if (typeof document !== 'undefined') {
-    const running = computed(() => state.saved.value.some(s => s.Status === '进行中' && s.Started && !s.Finish))
+    const running = computed(() => state.saved.value.some(s => s.Status === '进行中' && (s.Started || s.LastActivityAt) && !s.Finish))
     let timer: number | undefined
     // 多个会话共用一个时钟，隐藏窗口或任务结束时停止。
     function syncClock() {
@@ -535,7 +542,7 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
   })
   return {
     liveTasks:computed(() => replyRows.value.some(row => row.card?.live) ? undefined : state.active.value?.Tasks),
-    replyRows, isSteer, expandedPrompts, togglePrompt, expandedProcesses, toggleProcess, workGroups, workLabel, workStepTitle, workIcons, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
+    replyRows, isSteer, expandedPrompts, togglePrompt, expandedProcesses, toggleProcess, workGroups, workLabel, workStepTitle, workIcons, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, idleWarning, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
     renderMarkdown, ChatStream, StreamBody, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration, finishedTime,
   }

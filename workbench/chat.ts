@@ -10,7 +10,7 @@ import { createRelays } from './relays'
 import { createInstances } from './instances'
 import type { createSettings } from './settings'
 import { computed, nextTick, reactive, ref, shallowReactive, watch, onScopeDispose } from 'vue'
-import type { Message, Activity, AgyAccount, DialogResult, Draft, FollowItem, Health, PendingSwitch, Profile, Session, GitWorktree } from './types'
+import type { NativeChild, Message, Activity, AgyAccount, DialogResult, Draft, FollowItem, Health, PendingSwitch, Profile, Session, GitWorktree } from './types'
 import { agentIconSvg, createMarkdownStream, renderMarkdown, highlightCode, pathSearchTerm, toggleCodeBlock, type StreamList, type StreamCode } from './format'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
@@ -775,6 +775,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     permissionPopoverOpen.value = false
   }
   function closeSubtaskDrawer() {
+    if (childID.value && progressOnly.value) childList.value?.querySelector<HTMLElement>('[aria-pressed=true]')?.focus()
     childID.value = ''
     if (!openSubtaskId.value) return
     openSubtaskId.value = 0
@@ -2087,8 +2088,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
   // 编辑草稿时复用流式正文，窗口隐藏时暂停 Markdown 解析。
   const pageHidden = ref(typeof document !== 'undefined' && document.hidden)
-  type NativeChild = { ID:string; Role:string; Model?:string; Status?:string; Unavailable:boolean; Steps?:{At:string; Title:string; Detail:string}[] }
-  const nativeChildren = ref<NativeChild[]>([])
+  const fetchedChildren = ref<NativeChild[]>([])
+  const nativeChildren = computed(() => active.value?.Lead === 'Claude Code' ? active.value.ClaudeChildren || [] : fetchedChildren.value)
+  const progressOnly = computed(() => active.value?.Lead === 'Claude Code' || active.value?.Lead === 'Codex')
   const childID = ref('')
   const childError = ref('')
   const selectedChild = computed(() => nativeChildren.value.find(c => c.ID === childID.value))
@@ -2136,15 +2138,15 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const childRetry = ref(0)
   // 同一个原生子代理在首次打开后有本地会话，列表按原生编号合并。
   function childRow(session?:Session, worker?:NativeChild) {
-    const lead = session?.Lead || 'Antigravity'
+    const lead = session?.Lead || active.value?.Lead || 'Antigravity'
     const model = session?.Actual || worker?.Model || (lead === 'Antigravity' ? session?.AgyModel
       : lead === 'Claude Code' ? session?.ClaudeModel : session?.Model)
-    const title = session?.SubTask || worker?.Role || session?.Title || '子代理'
+    const title = worker && lead !== 'Antigravity' ? '子线程 · ' + worker.Role : session?.SubTask || worker?.Role || session?.Title || '子代理'
     const prefix = lead + ' · '
     const slug = model?.startsWith(prefix) ? model.slice(prefix.length) : model
     const name = formatModelName(slug || '',lead)
     const status = worker?.Status || (worker?.Unavailable ? '暂无状态' : undefined)
-    return { ID:worker?.ID || session?.AgyChild || String(session?.ID), session, lead, title,
+    return { showStatus:!!worker && lead !== 'Antigravity', ID:worker?.ID || session?.AgyChild || String(session?.ID), session, lead, title,
       identity:name && name !== lead ? (name.startsWith(prefix) ? name : prefix + name) : lead, ...childStatus(session,status) }
   }
   const childRows = computed(() => {
@@ -2170,7 +2172,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     childRetry.value++
   }
   watch([childID,childRetry,activeSubtasks], ([id], old) => {
-    if (!id || !active.value) return
+    if (!id || !active.value || progressOnly.value) return
     const c = activeSubtasks.value.find(s => s.AgyChild === id)
     if (c) {
       if (openSubtaskId.value !== c.ID) openSubtask(c.ID)
@@ -2183,23 +2185,27 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     })
   })
   watch([childID,childRetry], ([id], _, cleanup) => {
-    if (!id) return
+    if (!id || progressOnly.value) return
     const timer = window.setTimeout(() => {
       if (!activeSubtask.value && !childError.value) childError.value = '子代理会话未能打开'
     }, 6000)
     cleanup(() => window.clearTimeout(timer))
   })
-  watch(() => active.value?.ID, () => {
+  watch([() => active.value?.ID, () => active.value?.Lead], () => {
     childID.value = ''
-    nativeChildren.value = []
+    fetchedChildren.value = []
   }, {flush:'sync'})
+  watch(() => active.value?.ClaudeChildren, rows => {
+    if (active.value?.Lead === 'Claude Code' && childID.value && !rows?.some(c => c.ID === childID.value)) childID.value = ''
+  })
   watch([() => active.value?.ID, () => active.value?.Lead, () => active.value?.Native,
     () => !!active.value && busy(active.value), childID, pageHidden, servicesOpen, childRetry],
     ([id, lead, native, running, child, hidden, inactive], _, cleanup) => {
       if (hidden || inactive || !id) return
       childError.value = ''
-      if (active.value?.ParentID || lead !== 'Antigravity' || (!native && !running && !child)) {
-        nativeChildren.value = []
+      if (lead === 'Claude Code') return
+      if (active.value?.ParentID || (lead !== 'Antigravity' && lead !== 'Codex') || (!native && !running && !child)) {
+        fetchedChildren.value = []
         if (child) childError.value = '当前对话没有关联此子代理'
         return
       }
@@ -2208,17 +2214,20 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       cleanup(() => { controller.abort(); window.clearTimeout(timer) })
       async function refresh() {
         try {
-          const url = '/api/agy-children?session=' + id + '&child=' + encodeURIComponent(child)
+          const url = (lead === 'Codex' ? '/api/codex-children' : '/api/agy-children') + '?session=' + id + '&child=' + encodeURIComponent(child)
           const response = await fetch(url, {signal:controller.signal})
           if (!response.ok) throw Error()
           const list: NativeChild[] = await response.json()
           if (!Array.isArray(list)) throw Error()
           if (controller.signal.aborted) return
-          nativeChildren.value = list
+          fetchedChildren.value = list
           childError.value = child && !selectedChild.value ? '未找到此对话的子代理记录' :
             selectedChild.value?.Unavailable ? '暂时无法读取子代理日志' : ''
         } catch {
-          if (!controller.signal.aborted) childError.value = '子代理记录加载失败'
+          if (!controller.signal.aborted) {
+            childError.value = '子代理记录加载失败'
+            if (lead === 'Codex') fetchedChildren.value = nativeChildren.value.map(c => ({...c, Status:'状态未知'}))
+          }
         }
         if (!controller.signal.aborted && (running || child || nativeChildren.value.some(c => c.Status === '进行中'))) timer = window.setTimeout(refresh, running ? 2000 : 5000)
       }
@@ -2793,6 +2802,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   if(!state.paneID)window.receiveDelta = (id, text) => {
     const s = saved.value.find(s => s.ID === id)
     if (!s || s.Detached || !busy(s)) return
+    if (text) s.LastActivityAt = Date.now()
     s.Partial += text
     if (current.value === id && text) sampleText?.(text)
     if (current.value === id && !paintFrame && !pageHidden.value && !scrollLocked.value) scroll()
@@ -5505,7 +5515,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, collaboratorSwitchableAgents, cliSeq, cancelAgyLogin, agyLoginCanceling,
     closePopovers, currentAccount, accountSwitchGroups, accountReplacement, selectComposerAccount, localSwitchCreatesDraft,
     activeLead, pendingSwitch, pendingSwitchSummary, cancelPendingSwitch, adoptCurrentAgyAccount,
-    subtaskMessages, childRows, openChildRow, childList, childID, childError, childRetry, showChild,
+    progressOnly, selectedChild, subtaskMessages, childRows, openChildRow, childList, childID, childError, childRetry, showChild,
     collaboratorChoices, addCollaborator, dismissCollaborator, childrenByParent, subtaskById, activeSubtasks, openSubtaskId, activeSubtask, syncingSubtaskId, subtaskCardsFor, subtaskPermissionOptions, openSubtask, closeSubtaskDrawer, canSyncSubtask, syncSubtask,
     permissionPopoverRoot, canPickPermission, permissionSummary, togglePermissionPopover, closePermissionView, permissionKeysDown, pickPermission,
     agyAccount,agyCurrent,agyAccounts,agyChecking,agyNeedsLogin,agyProfileError,agyBusy,agyOperating,agyCanSwitch,agySwitchingId,agySaving,agyFeedback,agyName,agyDefaultLabel,isAgyGoogleAccount,saveAgyAccount,addAgyAccount,switchAgyAccount,removeAgyAccount,setAgentHubCloser,

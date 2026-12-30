@@ -217,14 +217,16 @@ export type Review = ReviewRound & {
   At: number
 }
 export type Relay={Effort?:string;FallbackID?:string;Rotate?:boolean;KeyCount?:number;ExtraKeys?:string[];ID:string;Name:string;Model:string;Base:string;Protocol:string}
+export type NativeChild = { ID:string; Role:string; Model?:string; Status?:string; Unavailable:boolean; Steps?:{At:string; Title:string; Detail:string}[] }
 export type Session = {
+  ClaudeChildren?: NativeChild[]
   Suggestion?: string
   Verification?: Verification
   RelayID?:string
   AwaitingInput?:boolean
   Interaction?: {Agent?:string; TurnPermission:boolean; FileChange?:{Files:ActivityFile[]|null; Total:number}; Questions: {ID:string; Header:string; Question:string; IsOther:boolean; Multi?:boolean; Options:{Label:string; Description:string}[]|null}[]|null}
   CallMillis?: number
-  InstanceTokens?: Record<string,number>; Profile?:string; ClaudeProfile?:string; Started?:number; Diagnosis?:string; FailedAgent?:string
+  InstanceTokens?: Record<string,number>; Profile?:string; ClaudeProfile?:string; Started?:number; LastActivityAt?:number; Diagnosis?:string; FailedAgent?:string
   Pinned?: boolean; LastMessageAt?: number
   TreeIssue?: string; TreeWaiting?: boolean; TreeApplied?: boolean
   Finish?: {At:number;Millis:number;Checking:boolean}; TreeApplying?: boolean
