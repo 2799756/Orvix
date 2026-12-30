@@ -1105,6 +1105,67 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       if(!el.contains(hit))throw Error(selector+' 被遮挡 '+(hit?.closest('button')?.getAttribute('aria-label')||hit?.className))
       return el
     }
+    if(location.hash.startsWith('#modelTabs')){
+      const Models=['gpt-5','gpt-5-mini'].map((Model,i)=>({Model,ServiceTiers:[{ID:'priority'}],
+        SupportedReasoningEfforts:(i?['low','medium','high']:['low','medium','high','xhigh','max','ultra','persistent']).map(ReasoningEffort=>({ReasoningEffort}))}))
+      window.receiveWorkspace({Chats,Models,InstanceReady:true,Configs:[{Name:'Codex',Home:'D:/c1'},{Name:'Claude',Claude:true,Home:'D:/cl'}],
+        Health:{Codex:{Login:'已登录'},Claude:{Login:'已登录'}},Stars:['Codex|gpt-5','Codex|gpt-5-mini'],State:{Projects:[{ID:'p',Name:'Orvix'}]},Selected:1})
+      await wait()
+      const trigger=reachable('.modelTrigger')
+      trigger.click();await wait()
+      if(!$('.pickerList.favMode')||$('.pickerSearch,.pickerScroll .accountSwitchRow,.pickerEffort'))throw Error('收藏页混入账号或未预览已展开')
+      if(location.hash==='#modelTabsPreview')return
+      const hover=async row=>{row.dispatchEvent(new PointerEvent('pointerenter'));await new Promise(r=>setTimeout(r,160))}
+      const rows=document.querySelectorAll('.pickerRow')
+      await hover(rows[0])
+      if(document.querySelectorAll('.pickerLevel').length!==7)throw Error('未显示七档强度')
+      const first=rows[0].querySelector('.modelOption')
+      first.focus()
+      const key=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}))
+      key('ArrowRight');await wait()
+      if(!document.activeElement.matches('.pickerLevel'))throw Error('方向键没有进入强度菜单')
+      key('ArrowLeft');await wait()
+      if(document.activeElement!==first)throw Error('方向键没有返回模型')
+      const before=trigger.textContent
+      await hover(rows[1])
+      if(trigger.textContent!==before||document.querySelectorAll('.pickerLevel').length!==3)throw Error('悬停提前切换或档位未更新')
+      const side=reachable('.pickerEffort').getBoundingClientRect(), main=$('.modelPicker').getBoundingClientRect()
+      if(side.right>innerWidth||side.left<0||side.bottom>innerHeight||side.top<0||Math.min(side.right,main.right)-Math.max(side.left,main.left)>4)throw Error('强度面板越界或遮挡模型 '+JSON.stringify([main,side]))
+      reachable('.pickerLevel').click();await wait()
+      if(trigger.textContent===before||!$('.pickerLevel[aria-pressed=true]'))throw Error('未联动选取模型和档位')
+      reachable('.speedPick').click();await wait()
+      if(!$('.modelTrigger .modelFastIcon'))throw Error('速度未切换')
+      reachable('.pickerAllTab').click();await wait()
+      const search=reachable('.pickerSearch input')
+      search.focus();input(search,'no-such-model');await wait()
+      if(!$('.pickerEmptyState')||document.activeElement!==search)throw Error('搜索空态或焦点错误')
+      input(search,'mini');await wait()
+      if(document.querySelectorAll('.modelOption').length!==1)throw Error('搜索结果不匹配')
+      reachable('.pickerFavTile').click();await wait()
+      if($('.pickerSearch')||!$('.pickerList.favMode'))throw Error('未返回收藏')
+      return
+    }
+    if(location.hash==='#apiPermission'){
+      window.receiveWorkspace({Chats,Relays:[{ID:'r1',Name:'API 1',Base:'https://api.example.org',Model:'demo',Protocol:'chat'}],State:{Projects:[{ID:'p',Name:'Orvix'}]},Selected:1})
+      await wait()
+      const model=reachable('.modelTrigger')
+      model.click();await wait()
+      const mode=()=>reachable('.permissionTrigger')
+      if(!mode().textContent.includes('仅聊天'))throw Error('API 默认权限错误')
+      mode().click();await wait()
+      if(!document.activeElement.matches('.permissionOptionRow.active'))throw Error('API 权限未聚焦')
+      reachable('.permissionOptionRow.full').click();await wait()
+      if($('.permissionOptionRow'))await wait()
+      if(document.activeElement!==mode())throw Error('API 权限选择后未恢复菜单焦点')
+      if(!model.querySelector('.fullAccessShield')||!mode().textContent.includes('完全访问'))throw Error('API 完全访问未生效')
+      mode().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+      await wait()
+      if(document.activeElement!==model)throw Error('未恢复 API 模型入口焦点')
+      model.click();await wait()
+      mode().click();await wait()
+      if(!document.activeElement.matches('.permissionOptionRow.full.active'))throw Error('API 权限未恢复')
+      return
+    }
     if(location.hash.startsWith('#fullAccess')){
       const model=reachable('.modelTrigger')
       // 模拟祖先建立固定定位包含块，菜单仍应使用视口坐标，聚焦不应滚动对话区。
@@ -1133,7 +1194,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       key('ArrowUp')
       if(!document.activeElement.matches('.permissionOptionRow.full'))throw Error('方向键未循环到完全访问')
       document.activeElement.click();await wait()
-      if(model.querySelector('.fullAccessShield, .chevIcon')||model.textContent.includes('完全访问')||!model.title.includes('完全访问'))throw Error('完全访问标识错误')
+      if(!model.querySelector('.fullAccessShield')||!model.querySelector('.chevIcon')||model.textContent.includes('完全访问')||!model.title.includes('完全访问'))throw Error('完全访问标识错误')
       const row=reachable('.permissionTrigger')
       if(!row.textContent.includes('完全访问')||row.offsetHeight>48)throw Error('菜单权限行显示异常')
       if(location.hash!=='#fullAccessMenu'){
@@ -1707,13 +1768,13 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     ['services','1210,790'],['servicesFind','590,690'],['servicesTable','1120,720'],['fileLine','1050,730'],['historyFind','1120,720'],
     ['sentImages','710,710'],['sendReply','1150,810'],['collapse','1150,810'],
     ['claudeChild','1440,820'],['claudeChildSmall','570,660'],['codexChild','1440,820'],['codexChildSmall','570,660'],['childrenSingle','1280,760'],['childrenIdle','1440,820'],['childrenList','1440,820'],['children','1440,820'],['childrenSmall','570,660'],['typography','1360,840'],['searchReply','1200,920'],
-    ['fullAccess','900,690'],['fullAccessMenu','570,620'],
+    ['modelTabs','950,720'],['modelTabsSmall','480,600'],['fullAccess','900,690'],['fullAccessMenu','570,620'],['apiPermission','570,620'],
     ['splitPicker','640,540'],['splitPickerWide','720,540'],['shortTerminal','640,480'],['fileDrawer','640,480'],['fileDrawerTall','680,720'],['fileDrawerWide','1320,800'],
     ['snip','1180,800'],['snipNew','760,740'],['replyImage','1280,840'],['replySmall','570,700'],['replyPane','1360,850'],['gallery','1280,840'],['gallerySmall','570,700'],['gallerySave','1060,760'],['paste','1060,760'],['paneSend','1440,900'],['permission','1240,820'],['models','1440,900'],['fourNarrow','720,800'],['four','1440,920'],['drag','1120,760'],['dragNarrow','720,800'],['snapshotDelete','820,710'],['uploadSwitch','1100,750'],['attachmentLink','900,720'],['attachmentPreview','620,720'],['attachmentPaste','960,760'],['referenceBody','960,760'],['referenceSend','960,760'],['referenceLive','620,760'],['reference','960,760'],['mention','960,760'],['split','1440,900'],['verification','1150,810'],['chat','1150,810'],['markup','1280,840'],['small','610,760'],['narrow','720,800'],['quoteHover','720,760'],['copyMenu','900,760'],['copyID','720,760'],['quote','1060,760'],['stash','1060,760']]){
     if(process.env.ORVIX_DESK_CASES&&!process.env.ORVIX_DESK_CASES.split(',').includes(name))continue
     const shot=path.join(dir,name+'.png')
     // 私有管道等待真实图片解码与编码，不依赖浏览器虚拟时钟。
-    const child=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--disable-sync','--remote-debugging-pipe',...(['markup','servicesFind','automationSmall','hubSmall','settingsSmall','remoteSettingsInstall','remoteSettingsDark','handoffConfirm'].includes(name)?['--force-dark-mode']:[]),'--user-data-dir='+path.join(dir,'profile-'+name),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']})
+    const child=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--disable-sync','--remote-debugging-pipe',...(['modelTabsSmall','markup','servicesFind','automationSmall','hubSmall','settingsSmall','remoteSettingsInstall','remoteSettingsDark','handoffConfirm'].includes(name)?['--force-dark-mode']:[]),'--user-data-dir='+path.join(dir,'profile-'+name),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']})
     let seq=0,buffer='',sessionId
     const calls=new Map()
     child.stdio[4].setEncoding('utf8').on('data',data=>{

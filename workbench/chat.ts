@@ -1458,8 +1458,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     return !id || id === agyCurrent.value ? state.agyCatalog.value : agyAccounts.value.find(a => a.ID === id)?.Details
   }
   const pickerAgyDetails = computed(() => agyAccounts.value.find(a => a.ID === pickerAgyId.value && a.ID !== agyCurrent.value)?.Details)
-  function requestPickerAgy(force = false) {
-    const id = pickerAgyId.value
+  function requestPickerAgy(force = false, id = pickerAgyId.value) {
     if (missing.value.includes('Antigravity')) return
     if (id && id !== agyCurrent.value) {
       if (agyAccounts.value.some(a => a.ID === id && a.SignedIn))
@@ -1549,6 +1548,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (!event.dataTransfer) return
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('application/x-orvix-model', String(from))
+    clearPickerPreview()
     modelDrag.value = {from, slot:-1, rows:pickerRows.value}
   }
   // 依据模型行中点显示插入线，指针靠近列表边缘时滚动。
@@ -1583,10 +1583,12 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (rect && pickerRoot.value) {
         pickerRoot.value.showPopover?.()
         const width = pickerRoot.value.offsetWidth
-        const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
-        // 分屏主对话的按钮可能靠近顶栏，弹层与窗口三键横向重叠时为其留出高度。
+        const side = Math.min(196, Math.round(window.innerWidth * .38))
+        const anchor = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
+        const left = anchor >= side + 6 ? anchor : Math.max(8, Math.min(anchor, window.innerWidth - width - side - 6))
+        // 分屏主对话可能靠近顶栏，菜单和侧栏都要避开窗口按钮。
         const buttons = pickerRoot.value.ownerDocument?.querySelector('.windowButtons')?.getBoundingClientRect()
-        const inset = buttons && left + width > buttons.left ? buttons.bottom : 0
+        const inset = buttons?.bottom || 0
         const above = Math.max(0, rect.top - 14 - inset)
         const below = window.innerHeight - rect.bottom - 14
         const openBelow = above < 200 && below > above
@@ -1612,17 +1614,21 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         return
       }
       if (activeLead.value === 'API' && !pickerFavoritesOnly.value) {
-        pickerRoot.value?.querySelector?.<HTMLButtonElement>('.accountSwitchRow.active:enabled, .accountSwitchRow:enabled')?.focus?.()
+        pickerRoot.value?.querySelector?.<HTMLButtonElement>('.pickerScroll .accountSwitchRow.active:enabled, .pickerScroll .accountSwitchRow:enabled')?.focus?.()
       } else {
-        pickerRoot.value?.querySelector?.<HTMLButtonElement>('.modelOption.active:enabled, .modelOption:enabled')?.focus?.()
+        const root = pickerRoot.value
+        const option = root?.querySelector?.<HTMLButtonElement>('.modelOption.active:enabled') || root?.querySelector?.<HTMLButtonElement>('.modelOption:enabled')
+        ;(option || root?.querySelector?.<HTMLButtonElement>('.pickerAllTab'))?.focus?.({preventScroll:true})
       }
       pickerRoot.value?.querySelector?.<HTMLElement>('.accountSwitchRow.active')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
       pickerRoot.value?.querySelector?.<HTMLElement>('.modelOption.active')?.scrollIntoView?.({ block: 'nearest' })
-      pickerRoot.value?.querySelector?.<HTMLElement>('.pickerEffort [aria-pressed=true]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+
     })
   }
-  // 切换至统一选择器左栏顶部的跨 Agent 收藏模型视图。
+  // 收藏页只显示已收藏模型。
   function openPickerFavorites() {
+    clearPickerPreview()
+    pickerSearch.value = ''
     pickerFavoritesOnly.value = true
     if (!agy.value.length && !missing.value.includes('Antigravity')) void command('agyModels')
     if (!modelsRequested && models.value.length === 0) {
@@ -1645,6 +1651,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (ctxMenu.value.open) ctxMenu.value.open = false
       filterMenuOpen.value = false
       svcPickerOpen.value = false
+      expandedAccounts.value = {}
+      pickerSearch.value = ''
       const defaultFavorites = lead !== 'API' && pickerFavoriteRows.value.length > 0
       pickerFavoritesOnly.value = defaultFavorites
       // 菜单直接读内存，后台仅补充缺失或过期的目录。
@@ -1712,10 +1720,151 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       focusPicker()
     }
   }
-  const effortDragging = ref(false)
-  const effortTrackEl = ref<HTMLElement>()
-  let effortPointerId = -1
-  let effortStartX = 0
+  // 展开目录和预览档位都不改变会话绑定。只有点击模型、档位或速度才应用选择。
+  const pickerSearch = ref('')
+  const expandedAccounts = ref<Record<string, boolean>>({})
+  const pickerSections = computed(() => {
+    if (!agentPopover.value) return []
+    const rows = pickerRows.value
+    if (pickerFavoritesOnly.value) return [{ account: undefined, rows, expanded: true }]
+    const normalize = (v:string) => v.toLowerCase().replace(/[\s._-]+/g,'')
+    const query = normalize(pickerSearch.value)
+    const accounts = accountSwitchGroups.value.flatMap(g => g.items)
+    const sections = accounts.flatMap(account => {
+      const { provider, id, current } = account
+      const expanded = expandedAccounts.value[account.key] ?? (!!query || current)
+      const match = !query || normalize([provider,account.name,account.summary].join(' ')).includes(query)
+      let items: typeof rows = []
+      if ((expanded || query) && provider !== 'API' && (current || (!account.disabled && account.action === 'switch'))) {
+        if (current) items = rows
+        else {
+          const models = provider === 'Antigravity' ? (catalogForAgy(id)?.Models || []).map(m => usage.modelInfo(provider,m))
+            : provider === 'Codex' && id !== instances.selected ? (instances.catalogs[id]?.Models || []).map(m => usage.modelInfo(provider,m.Model))
+            : pickerModels(provider)
+          items = sortedModels(models.map(m => ({...m,agent:provider})),provider)
+        }
+      }
+      if (!match) items = items.filter(m => normalize(m.label).includes(query) || normalize(m.id).includes(query))
+      return !match && !items.length ? [] : [{account,rows:items,expanded}]
+    })
+    if (activeLead.value !== 'API' && !accounts.some(a=>a.current)) {
+      const filtered = rows.filter(m=>normalize(m.label+' '+m.id).includes(query))
+      if (filtered.length) return [{account:undefined,rows:filtered,expanded:true},...sections]
+    }
+    return sections
+  })
+  function openPickerAll() {
+    clearPickerPreview()
+    pickerSearch.value = ''
+    pickerFavoritesOnly.value = false
+    expandedAccounts.value = {}
+    focusPicker()
+  }
+  function togglePickerAccount(item:AccountSwitchItem) {
+    clearPickerPreview()
+    if (item.provider === 'API') return selectComposerAccount(item.provider,item.id)
+    const open = !(expandedAccounts.value[item.key] ?? (item.current || !!pickerSearch.value.trim()))
+    expandedAccounts.value[item.key] = open
+    if (open && item.provider === 'Antigravity' && !catalogForAgy(item.id)?.Models?.length)
+      requestPickerAgy(false,item.id)
+    if (open && item.provider === 'Codex' && !instances.catalogs[item.id]?.Models?.length)
+      void command('instanceModels',0,{Profile:item.id})
+  }
+  type PickerTarget = PickerModel & {account?: AccountSwitchItem}
+  const previewTarget = ref<PickerTarget>()
+  const effortPanel = ref<HTMLElement>()
+  let previewAnchor: HTMLElement | undefined
+  let previewTimer: number | undefined
+  const previewStyle = ref<Record<string,string>>({})
+  const previewOptions = computed(() => {
+    const target = previewTarget.value
+    if (!target) return
+    const {agent,id,account} = target
+    const current = (!account || account.id === currentAccount.value.id) && activeLead.value === agent && effectiveModel(agent) === id
+    const codex = agent === 'Codex' ? catalogForCodex(account?.id).find(m=>m.Model===id) : undefined
+    const levels = agent==='Antigravity' ? catalogForAgy(account?.id)?.Efforts?.[id] || []
+      : codex ? codex.SupportedReasoningEfforts?.map(e=>e.ReasoningEffort) || [] : pickerEfforts(agent,id)
+    const fast = agent === 'Codex' && team.value.length === 1 && !!modelFastTier(id,account?.id)
+    if (!levels.length && !fast) return
+    const saved = globalSettings.value.agent.modelEfforts?.[agent+'|'+id]
+    const selected = current ? effectiveEffort(agent)
+      : [saved,activeEffort(agent),cliDefaultEffort(agent,id,account?.id),'medium'].find(l=>l && levels.includes(l)) || levels[0]
+    return {levels,selected,fast,enabled:current ? effectiveFast.value : defaultFastFor(account?.id,id)}
+  })
+  function cancelPickerHover() {
+    if (previewTimer !== undefined) window.clearTimeout(previewTimer)
+    previewTimer = undefined
+  }
+  function clearPickerPreview() {
+    cancelPickerHover()
+    previewAnchor = undefined
+    previewTarget.value = undefined
+  }
+  function alignPickerPreview() {
+    const root = pickerRoot.value, side = effortPanel.value, row = previewAnchor
+    if (!root || !row) return
+    if (!root.contains(row)) return clearPickerPreview()
+    if (!side) return
+    const box = root.getBoundingClientRect(), anchor = row.getBoundingClientRect()
+    const list = row.closest('.pickerScroll')?.getBoundingClientRect()
+    if (!list || anchor.bottom<=list.top || anchor.top>=list.bottom) return clearPickerPreview()
+    const w = side.offsetWidth
+    const right = box.right+w <= window.innerWidth-6
+    const left = right ? box.width-2 : box.left>=w+6 ? 2-w : window.innerWidth-box.left-w-8
+    const top = Math.max(8,root.ownerDocument.querySelector('.windowButtons')?.getBoundingClientRect().bottom || 0)
+    const bottom = pickerStyle.value.top === 'auto' ? box.bottom : window.innerHeight-8
+    const y = Math.max(top, Math.min(anchor.top, bottom-side.offsetHeight))
+    previewStyle.value = {left:left+'px',top:y-box.top-1+'px'}
+  }
+  function previewPickerRow(event:Event, row:PickerModel, account?:AccountSwitchItem, delay=false) {
+    const anchor = (event.currentTarget as HTMLElement).closest<HTMLElement>('.pickerRow')
+    if (!anchor || modelDrag.value) return
+    cancelPickerHover()
+    const show = () => {
+      if (!anchor.isConnected || modelDrag.value) return
+      previewAnchor = anchor
+      previewTarget.value = {agent:row.agent,id:row.id,account}
+    }
+    if (delay) previewTimer = window.setTimeout(show,100)
+    else show()
+  }
+  if (typeof document !== 'undefined') onScopeDispose(cancelPickerHover)
+  watch(pickerSearch,()=>{ expandedAccounts.value = {} },{flush:'sync'})
+  watch([agentPopover,permissionPopoverOpen,pickerSearch], clearPickerPreview, {flush:'sync'})
+  watch([pickerSections,previewTarget,previewOptions],alignPickerPreview,{flush:'post'})
+  function focusPickerOptions(event:KeyboardEvent,row:PickerModel,account?:AccountSwitchItem) {
+    previewPickerRow(event,row,account)
+    nextTick(()=>{
+      const side = effortPanel.value
+      const selected = side?.querySelector<HTMLButtonElement>('button[aria-pressed=true]') || side?.querySelector<HTMLButtonElement>('button')
+      selected?.focus()
+    })
+  }
+  function applyPickerRow(row:PickerModel, account?:AccountSwitchItem) {
+    if (account && (account.provider !== activeLead.value || account.id !== currentAccount.value.id)) {
+      selectComposerAccount(account.provider,account.id)
+      if (!accountSwitchGroups.value.some(g=>g.items.some(a=>a.key===account.key && a.current))) return false
+    }
+    pickModel(row.agent,row.id)
+    return activeLead.value===row.agent && effectiveModel(row.agent)===row.id
+  }
+  function applyPickerOption(level?:string) {
+    const target = previewTarget.value
+    if (!target) return
+    const switching = target.agent === 'Codex' && target.account && target.account.id !== instances.selected
+    if (!applyPickerRow(target,target.account)) return
+    const session = active.value?.ID
+    const commit = () => {
+      if (active.value?.ID !== session || activeLead.value !== target.agent || effectiveModel(target.agent) !== target.id) return
+      if (target.account && target.account.id !== currentAccount.value.id) return
+      if (level === undefined) toggleFast()
+      else setEffort(level)
+      nextTick(alignPickerPreview)
+    }
+    // 切换 Codex 实例后由 instances 的 watcher 先替换目录，再校验目标模型档位。
+    if (switching) nextTick(commit)
+    else commit()
+  }
   // 读取指定 Agent 对应的活跃账号名称（存在待生效的原位切换时优先反映目标账号）。
   function activeProfileFor(agent: string): string {
     const sw = pendingSwitch.value
@@ -1784,7 +1933,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (explicit && levels.includes(explicit)) return explicit
     return cliDefaultEffort(agent, modelId)
   }
-  // 解析当前滑块对应的实际模型 ID。
+  // 当前会话已选模型与可用档位。
   const pickerEffortModelId = computed(() => {
     const lead = activeLead.value
     if (!lead || lead === 'API') return ''
@@ -1795,23 +1944,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const lead = activeLead.value
     if (!lead || lead === 'API') return []
     return pickerEfforts(lead, pickerEffortModelId.value)
-  })
-  // 当前滑块高亮所在索引：直接对应当前实际生效的推理强度档位。
-  const pickerEffortIndex = computed(() => {
-    const lead = activeLead.value
-    const levels = pickerEffortLevels.value
-    if (!lead || lead === 'API' || !levels.length) return 0
-    const eff = effectiveEffort(lead)
-    const idx = eff ? levels.indexOf(eff) : -1
-    return idx >= 0 ? idx : 0
-  })
-  // 按推理强度返回视觉档位，驱动一体化分段滑块的渐进配色与微光。
-  const pickerEffortTier = computed(() => {
-    const level = (pickerEffortLevels.value[pickerEffortIndex.value] || '').toLowerCase()
-    if (!level || level === 'none' || level === 'minimal' || level === 'low') return 'low'
-    if (level === 'medium') return 'mid'
-    if (level === 'high') return 'high'
-    return 'max'
   })
   // 读取用户在 Codex CLI 配置中是否默认开启 Fast 快速模式（service_tier = fast / priority）。
   function configuredCliFast(name?: string): boolean {
@@ -1863,51 +1995,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       void settings.persistSettings()
     }
   }
-  // 按指针横坐标将拖动位置映射到对应分段档位。
-  function effortIndexFromPointer(el: HTMLElement, clientX: number): number {
-    const rect = el.getBoundingClientRect()
-    const total = pickerEffortLevels.value.length
-    if (!rect.width || total <= 1) return 0
-    const ratio = Math.max(0, Math.min(0.9999, (clientX - rect.left) / rect.width))
-    return Math.floor(ratio * total)
-  }
-  // 记录滑块按压起点，区分点击与横向拖动。
-  function onEffortPointerDown(event: PointerEvent) {
-    if (event.button !== 0 || pickerEffortLevels.value.length <= 1) return
-    effortPointerId = event.pointerId
-    effortStartX = event.clientX
-  }
-  // 横向拖动超过阈值后捕获指针并连续切换滑块档位。
-  function onEffortPointerMove(event: PointerEvent) {
-    if (event.pointerId !== effortPointerId) return
-    if (!effortDragging.value && Math.abs(event.clientX - effortStartX) < 5) return
-    const el = (event.currentTarget as HTMLElement) || effortTrackEl.value
-    if (!el) return
-    if (!effortDragging.value) {
-      effortDragging.value = true
-      el.setPointerCapture?.(event.pointerId)
-    }
-    const levels = pickerEffortLevels.value
-    const idx = effortIndexFromPointer(el, event.clientX)
-    if (levels[idx] !== undefined && levels[idx] !== activeEffort(activeLead.value || '')) {
-      setEffort(levels[idx])
-    }
-  }
-  // 结束滑块拖动并恢复弹性缓动。
-  function onEffortPointerUp(event: PointerEvent) {
-    if (event.pointerId !== effortPointerId) return
-    effortPointerId = -1
-    effortDragging.value = false
-  }
-  // 确认推理强度后收起面板并返回输入框。
-  function pickEffort(level:string) {
-    const s = active.value
-    if (!s || !activeLead.value) return
-    setEffort(level)
-    effortDragging.value = false
-    agentPopover.value = false
-    nextTick(() => editor.value?.focus())
-  }
   // 按当前视图刷新模型目录：收藏视图同时刷新 Codex 与 Antigravity，普通视图按当前主 Agent 分流。
   function refreshPickerModels() {
     const favorites = pickerFavoritesOnly.value
@@ -1923,7 +2010,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       pickerRefreshTimer = window.setTimeout(() => { pickerRefreshing.value = false; pickerRefreshTimer = 0 }, 520)
     }
   }
-  // 支持统一浮层顶部胶囊横向循环、模型列表上下导航、滑块左右调节/回车确认及 Esc 收起还原焦点。
+  // 方向键在页签、模型列表和侧栏间导航。
   function modelKeysDown(event:KeyboardEvent) {
     if (event.isComposing) return
     if (event.key === 'Escape') {
@@ -1934,23 +2021,18 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     const box = event.currentTarget as HTMLElement
     const target = event.target as HTMLElement
-    if (target.closest?.('.effortSegmented')) {
-      const levels = pickerEffortLevels.value
-      if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && levels.length > 1) {
+    if (target.closest?.('.pickerEffort')) {
+      if (event.key==='ArrowLeft') {
         event.preventDefault()
-        const nextIdx = Math.max(0, Math.min(levels.length - 1, pickerEffortIndex.value + (event.key === 'ArrowRight' ? 1 : -1)))
-        setEffort(levels[nextIdx])
-        const btns = box.querySelectorAll<HTMLButtonElement>('.effortSegmentBtn')
-        btns[nextIdx]?.focus?.()
+        previewAnchor?.querySelector<HTMLButtonElement>('.modelOption')?.focus()
         return
       }
-      if (event.key === 'Enter') {
-        event.preventDefault()
-        effortDragging.value = false
-        agentPopover.value = false
-        nextTick(() => editor.value?.focus())
-        return
-      }
+      if (!['ArrowUp','ArrowDown'].includes(event.key)) return
+      const items = Array.from(box.querySelectorAll<HTMLButtonElement>('.pickerEffort button'))
+      const i = items.indexOf(target as HTMLButtonElement)
+      event.preventDefault()
+      items[(i+(event.key==='ArrowDown'?1:-1)+items.length)%items.length]?.focus()
+      return
     }
     if (target.closest?.('.pickerTopBar')) {
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -1975,7 +2057,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       return
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-    const options = Array.from(box.querySelectorAll<HTMLButtonElement>('.modelOption:enabled'))
+    clearPickerPreview()
+    const options = Array.from(box.querySelectorAll<HTMLButtonElement>('.pickerScroll .accountSwitchRow:enabled, .modelOption:enabled'))
     if (!options.length) return
     const i = options.findIndex(b => b === target)
     event.preventDefault()
@@ -3271,8 +3354,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // ============ 附件、@路径引用、/快捷命令与发送 ============
   const selectedModel = computed(() => models.value.find(m => m.Model === effectiveModel('Codex')))
   const solo = computed(() => activeLead.value === 'Codex' && team.value.length === 1)
-  function modelFastTier(id:string){
-    const m=models.value.find(m=>m.Model===id)
+  function modelFastTier(id:string, profile?:string){
+    const m=(profile ? catalogForCodex(profile) : models.value).find(m=>m.Model===id)
     return m?.ServiceTiers?.find(t=>['priority','fast'].includes(t.ID))?.ID ||
       (m?.AdditionalSpeedTiers?.includes('fast')?'priority':'')
   }
@@ -5550,7 +5633,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     secretRequests,secretHosts,secretBind,secretEligible,
     secretRequest,secretReview,secretChoice,secretInput,secretSave,secretResponse,secretHost,secretMatches,secretSending,resolveSecret,
     automationDefaults, modelFastTier, modelGroups:usage.modelGroups, effortOptions:usage.effortOptions,
-    controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerFavoritesOnly, openPickerFavorites, pickerRoot, pickerTrigger, pickerStyle, pickerAgyDetails, pickerRows, pickModel, effectiveModel, effectiveEffort, effectiveFast, toggleFast, effortDragging, effortTrackEl, pickerEffortLevels, pickerEffortIndex, pickerEffortTier, pickerRefreshing, modelDrag, startModelDrag, hoverModelDrag, finishModelDrag, moveModel, isDefaultModel, setEffort, onEffortPointerDown, onEffortPointerMove, onEffortPointerUp, pickEffort, refreshPickerModels, modelKeysDown},
+    controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerFavoritesOnly, openPickerFavorites, pickerRoot, pickerTrigger, pickerStyle, pickerAgyDetails, pickerRows, pickModel, effectiveModel, effectiveEffort, effectiveFast, toggleFast, pickerSections, pickerSearch, openPickerAll, togglePickerAccount, focusPickerOptions, previewPickerRow, cancelPickerHover, clearPickerPreview, alignPickerPreview, applyPickerRow, applyPickerOption, previewOptions, previewTarget, previewStyle, effortPanel, pickerEffortLevels, pickerRefreshing, modelDrag, startModelDrag, hoverModelDrag, finishModelDrag, moveModel, isDefaultModel, setEffort, refreshPickerModels, modelKeysDown},
     treeStage, treeFailure, treeFailures, cancelTreeSetup, mainWriting, pendingView, maxAttachments, detached, running, queued, worktreeLabel, worktreeHint, liveTaskCards, sharedFileNotice, dismissSharedFile,
     instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, collaboratorSwitchableAgents, cliSeq, cancelAgyLogin, agyLoginCanceling,
     closePopovers, currentAccount, accountSwitchGroups, accountReplacement, selectComposerAccount, localSwitchCreatesDraft,

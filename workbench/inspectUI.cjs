@@ -14,7 +14,8 @@ module.exports=function inspectUI(){
       if(r.width<5||r.height<5)continue
       let left=Math.max(r.left,0),right=Math.min(r.right,innerWidth),top=Math.max(r.top,0),bottom=Math.min(r.bottom,innerHeight)
       let scroll=false
-      for(let p=el.parentElement;p;p=p.parentElement){
+      // 顶层弹出菜单不受原 DOM 祖先的 overflow 裁剪。
+      for(let p=el.parentElement;p;p=p.matches(':popover-open,:modal')?null:p.parentElement){
         const s=getComputedStyle(p)
         if(s.opacity<0.3){scroll=true;break}
         if(s.overflowX==='visible'&&s.overflowY==='visible')continue

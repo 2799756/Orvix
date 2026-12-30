@@ -1352,7 +1352,7 @@ test('运行中 Enter 排队、Ctrl + Enter 立即补充，不受点击偏好影
     if(!steer)vm.globalSettings.agent.steerByDefault=false
     vm.draft.text='继续'
     vm.pickModel('Codex','next-model')
-    vm.pickEffort('high')
+    vm.setEffort('high')
     assert.equal(vm.followHint,'')
     assert.equal(vm.composerAction.kind,'stop')
     assert.match(vm.followKeys,/Enter 排队 · Ctrl \+ Enter 立即补充/)
@@ -1799,7 +1799,7 @@ test('运行中修改权限按新排队消息生效',async()=>{
       const closed=await renderPanel(vm)
       assert.doesNotMatch(closed,/class="permissionTrigger"/)
       const trigger=closed.match(/class="chipBtn modelTrigger[^]*?<\/button>/)[0]
-      assert.doesNotMatch(trigger,/fullAccessShield|chevIcon/)
+      assert.match(trigger,/fullAccessShield.*chevIcon/s)
       vm.toggleAgentPopover()
       assert.match(await renderPanel(vm),/class="agentPopover modelPicker"[^]*?class="permissionTrigger"[^]*?访问权限[^]*?完全访问/)
       vm.togglePermissionPopover()
@@ -2913,7 +2913,8 @@ test('输入区仅保留统一附件入口，模型菜单内可切换速度',asy
   assert.doesNotMatch(html,/附件与快捷提示|退出全屏|输入常用提示词/)
   assert.doesNotMatch(html,/speedPick|回填问题/)
   vm.toggleAgentPopover()
-  assert.equal((await renderPanel(vm)).match(/切换到快速模式/g)?.length,1)
+  vm.previewTarget={agent:'Codex',id:'demo'}
+  assert.equal((await renderPanel(vm)).match(/class="speedPick"/g)?.length,1)
   vm.toggleAgentPopover()
   vm.pickFiles()
   const picker=await renderPanel(vm)
@@ -3048,26 +3049,23 @@ test('回形针不查询项目，上传文件夹与项目引用分开发送',asy
 })
 
 // 验证方向始终锁定在触发按钮上方、靠右保留边距，并将选中的推理强度滚入视野。
-test('模型菜单根据实际宽度定位并显示当前强度',async()=>{
+test('模型菜单根据实际宽度定位，打开时不展开强度',async()=>{
   const {vm,window}=panel()
   window.innerWidth=800
   window.innerHeight=800
   // 即使按钮处于上半屏（下方剩余空间大于上方），方向依然锁定向上展开，不跳到下方。
   vm.pickerTrigger={getBoundingClientRect:()=>({left:720,top:260,bottom:288})}
-  let visible=false
-  vm.pickerRoot={offsetWidth:480,querySelector:selector=>selector==='.pickerEffort [aria-pressed=true]'?{
-    scrollIntoView:()=>{visible=true}
-  }:null}
+  vm.pickerRoot={offsetWidth:480,querySelector:()=>null}
   vm.toggleAgentPopover()
   await new Promise(resolve=>setImmediate(resolve))
   assert.equal(vm.pickerStyle.left,'312px')
   assert.equal(vm.pickerStyle.top,'auto')
   assert.equal(vm.pickerStyle.bottom,'546px')
   assert.equal(vm.pickerStyle.maxHeight,'246px')
-  assert.equal(visible,true)
+  assert.equal(vm.previewOptions,undefined)
 })
 
-test('模型菜单仅展示当前主 Agent 模型，左栏顶部独立收藏汇总全部 Agent 收藏模型，无搜索框并支持刷新与滑块',async()=>{
+  test('模型菜单分开收藏与全部模型，支持账号搜索、模型预览和强度切换',async()=>{
   const {vm,window,actions}=panel()
   window.receiveWorkspace({
     InstanceReady:true,
@@ -3092,14 +3090,14 @@ test('模型菜单仅展示当前主 Agent 模型，左栏顶部独立收藏汇�
   assert.equal(vm.active.Lead,'Codex')
   assert.equal(vm.draft.claude,'')
   const html=await renderPanel(vm)
-  assert.match(html,/class="pickerTopBar"[\s\S]*pickerFavTile[\s\S]*pickerRefreshBtn[\s\S]*accountSwitchManageBtn[\s\S]*pickerEffort/)
-  assert.doesNotMatch(html,/class="pickerAccountRail"|class="pickerActiveMeta"|class="pickerRail"|class="pickerPermissions"|class="pickerAccounts"|class="pickerManageBtn"|class="pickerSearch"|搜索模型|自动（Codex 默认）/)
+  assert.match(html,/class="pickerTopBar"[\s\S]*pickerFavTile[\s\S]*全部模型[\s\S]*pickerRefreshBtn[\s\S]*accountSwitchManageBtn[\s\S]*pickerSearch/)
+  assert.doesNotMatch(html,/class="pickerEffort"|自动（Codex 默认）/)
 
-  // 左侧顶部独立收藏视图汇总 Agent 管理中全部提供商已收藏的模型；空收藏提供直达 Agent 管理引导。
+  // 左侧顶部独立收藏视图汇总 Agent 管理中全部提供商已收藏的模型；空收藏可直达全部模型。
   vm.openPickerFavorites()
   assert.equal(vm.pickerFavoritesOnly,true)
   assert.equal(vm.pickerRows.length,0)
-  assert.match(await renderPanel(vm),/暂无收藏模型[\s\S]*前往 Agent 管理收藏…/)
+  assert.match(await renderPanel(vm),/暂无收藏模型[\s\S]*去全部模型添加/)
   window.receiveWorkspace({
     InstanceReady:true,
     Configs:[
@@ -3117,9 +3115,15 @@ test('模型菜单仅展示当前主 Agent 模型，左栏顶部独立收藏汇�
   assert.deepEqual(Array.from(vm.pickerRows,r=>r.agent+'|'+r.id),['Codex|gpt-5','Claude Code|sonnet','Antigravity|gemini-pro'])
   const favHtml=await renderPanel(vm)
   assert.match(favHtml,/pickerFavTile active[\s\S]*收藏[\s\S]*pickerList favMode[\s\S]*pickerRowAgent[\s\S]*GPT-5[\s\S]*Claude Sonnet[\s\S]*Gemini Pro/)
-  assert.doesNotMatch(favHtml,/个已收藏/)
+  assert.doesNotMatch(favHtml,/个已收藏|pickerSearch|pickerAccountName/)
+  vm.openPickerAll()
+  vm.pickerSearch='sonnet'
+  assert.equal(vm.pickerSections.length,1)
+  assert.equal(vm.pickerSections[0].account.provider,'Claude Code')
+  assert.equal(vm.active.Lead,'Codex')
+  vm.openPickerFavorites()
 
-  // 收藏视图中点击其他 Agent 的已收藏模型会自动切至该 Agent 并应用模型，保留面板以便调节滑块。
+  // 收藏视图中点击其他 Agent 的已收藏模型会自动切至该 Agent 并应用模型，保留面板以便调节档位。
   vm.pickModel('Claude Code','sonnet')
   assert.equal(vm.active.Lead,'Claude Code')
   assert.equal(vm.draft.claude,'sonnet')
@@ -3164,14 +3168,12 @@ test('模型菜单仅展示当前主 Agent 模型，左栏顶部独立收藏汇�
   assert.equal(vm.effectiveModel('Codex'),'gpt-5')
   assert.equal(vm.effectiveEffort('Codex'),'high')
   assert.deepEqual([...vm.pickerEffortLevels],['low','medium','high','xhigh'])
-  assert.equal(vm.pickerEffortIndex,2)
-  assert.equal(vm.pickerEffortTier,'high')
   vm.setEffort('xhigh')
   assert.equal(vm.draft.model,'gpt-5')
   assert.equal(vm.draft.effort,'xhigh')
   assert.deepEqual(Array.from(vm.effortOptions('Codex','custom-codex')),['low','medium','high','xhigh'])
 
-  // 切换主 Agent 到 Claude Code 后，一体化分段滑块直接读取 CLI 默认（opus / high），支持拖拽、切换保留档位与设置页默认配置。
+  // 切换主 Agent 到 Claude Code 后，右侧档位读取 CLI 默认（opus / high），支持预览、切换保留档位与设置页默认配置。
   vm.draft.claude=''
   vm.draft.ce=''
   vm.selectLead(vm.active,'Claude Code')
@@ -3183,29 +3185,23 @@ test('模型菜单仅展示当前主 Agent 模型，左栏顶部独立收藏汇�
   assert.equal(vm.draft.claude,'sonnet')
   assert.equal(vm.agentPopover,true)
   assert.deepEqual([...vm.pickerEffortLevels],['low','medium','high','xhigh','max'])
-  assert.equal(vm.pickerEffortIndex,2)
-  assert.equal(vm.pickerEffortTier,'high')
-  const track={getBoundingClientRect:()=>({left:0,width:250}),setPointerCapture(){}}
-  vm.onEffortPointerDown({button:0,pointerId:1,clientX:10,currentTarget:track})
-  vm.onEffortPointerMove({pointerId:1,clientX:75,currentTarget:track})
-  vm.onEffortPointerUp({pointerId:1})
+  vm.previewTarget={agent:'Claude Code',id:'sonnet'}
+  assert.equal(vm.previewOptions.selected,'high')
+  vm.applyPickerOption('medium')
   assert.equal(vm.draft.ce,'medium')
-  assert.equal(vm.pickerEffortIndex,1)
-  assert.equal(vm.pickerEffortTier,'mid')
   assert.equal(vm.agentPopover,true)
-  // 切换同提供商另一支持 medium 的模型时保留当前滑块档位。
+  // 切换同提供商另一支持 medium 的模型时保留当前档位。
   vm.pickModel('Claude Code','opus')
   assert.equal(vm.draft.claude,'opus')
   assert.equal(vm.draft.ce,'medium')
-  assert.equal(vm.pickerEffortIndex,1)
+  vm.previewTarget={agent:'Claude Code',id:'opus'}
   const sliderHtml=await renderPanel(vm)
-  assert.match(sliderHtml,/class="pickerEffort"[^>]*data-tier="mid"[\s\S]*class="effortSegmented"[\s\S]*class="effortSegmentThumb"[\s\S]*class="effortSegmentBtn"[\s\S]*Max/)
+  assert.match(sliderHtml,/class="pickerEffort"[\s\S]*class="pickerLevel"[\s\S]*Max/)
   assert.doesNotMatch(sliderHtml,/默认 · 跟随模型|自动（Claude 默认）/)
   vm.setEffort('max')
-  assert.equal(vm.pickerEffortIndex,4)
-  assert.equal(vm.pickerEffortTier,'max')
   assert.equal(vm.agentPopover,true)
-  vm.pickEffort('high')
+  vm.applyPickerOption('high')
+  vm.modelKeysDown({key:'Escape',preventDefault(){}})
   assert.equal(vm.draft.ce,'high')
   assert.equal(vm.agentPopover,false)
 
@@ -3219,6 +3215,36 @@ test('模型菜单仅展示当前主 Agent 模型，左栏顶部独立收藏汇�
   assert.ok(actions.length>=0)
 })
 
+test('展开账号和预览强度不改变草稿，选档时只应用目标账号的目录',async()=>{
+  const {vm,window}=panel()
+  window.receiveWorkspace({
+    InstanceReady:true,Chats:[],State:{Projects:[{ID:'p',Name:'项目'}]},
+    Configs:[{Name:'Codex',Home:'D:/c1'},{Name:'Other',Home:'D:/c2'}],
+    Health:{Codex:{Login:'已登录'},Other:{Login:'已登录'}},
+    Catalogs:{
+      Codex:{Models:[{Model:'a',SupportedReasoningEfforts:[{ReasoningEffort:'low'}]}]},
+      Other:{Models:[{Model:'b',SupportedReasoningEfforts:[{ReasoningEffort:'high'},{ReasoningEffort:'max'}]}]},
+    }
+  })
+  vm.create('p')
+  vm.draft.text='保留草稿'
+  vm.toggleAgentPopover()
+  const other=vm.pickerSections.find(s=>s.account?.id==='Other')
+  assert.equal(other.expanded,false)
+  vm.togglePickerAccount(other.account)
+  const row=vm.pickerSections.find(s=>s.account?.id==='Other').rows[0]
+  vm.previewTarget={...row,account:other.account}
+  assert.deepEqual([...vm.previewOptions.levels],['high','max'])
+  assert.equal(vm.currentAccount.id,'Codex')
+  vm.applyPickerOption('max')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(vm.currentAccount.id,'Other')
+  assert.equal(vm.draft.model,'b')
+  assert.equal(vm.draft.effort,'max')
+  assert.equal(vm.globalSettings.agent.modelEfforts['Codex|b'],'max')
+  assert.equal(vm.draft.text,'保留草稿')
+})
+
 test('模型选中后可继续选强度，菜单内显示当前速度与多档强度说明',async()=>{
   const {vm,window}=panel()
   window.receiveWorkspace({State:{Projects:[{ID:'p',Name:'项目'}]},Chats:[{...vm.active}],
@@ -3230,21 +3256,25 @@ test('模型选中后可继续选强度，菜单内显示当前速度与多档�
   vm.pickModel('Codex','m')
   vm.pickModel('Codex','m')
   assert.equal(vm.agentPopover,true)
+  vm.previewTarget={agent:'Codex',id:'m'}
   const openStd=await renderPanel(vm)
-  assert.match(openStd,/class="pickerEffort dense"[^]*?class="pickerEffortHint">Medium · 均衡<\/span>/)
-  assert.match(openStd,/pickerDeck"[^]*?speedPick"[^>]*aria-pressed="false"[^]*?响应速度[^]*?标准<\/span>/)
+  assert.match(openStd,/class="pickerEffort"[^]*?Medium<\/span>[^]*?均衡/)
+  assert.match(openStd,/speedPick"[^>]*aria-pressed="false"[^]*?快速模式/)
   assert.doesNotMatch(openStd,/class="modelFastIcon"/)
   vm.setEffort('persistent')
-  assert.match(await renderPanel(vm),/class="pickerEffortHint">Persistent · 持续深度<\/span>/)
-  vm.pickEffort('low')
+  assert.equal(vm.previewOptions.selected,'persistent')
+  vm.applyPickerOption('low')
+  vm.modelKeysDown({key:'Escape',preventDefault(){}})
   assert.equal(vm.draft.effort,'low')
   assert.equal(vm.agentPopover,false)
   vm.draft.fast=true
   const closedFast=await renderPanel(vm)
   assert.doesNotMatch(closedFast,/speedPick/)
-  assert.match(closedFast,/class="modelFastIcon"[^]*?class="effortBadge">Low<\/span>/)
+  assert.match(closedFast,/class="modelFastIcon"/)
+  assert.doesNotMatch(closedFast,/effortBadge/)
   vm.toggleAgentPopover()
-  assert.match(await renderPanel(vm),/pickerDeck"[^]*?class="speedPick"[^>]*aria-pressed="true"[^]*?响应速度[^]*?快速<\/span>/)
+  vm.previewTarget={agent:'Codex',id:'m'}
+  assert.match(await renderPanel(vm),/class="speedPick"[^>]*aria-pressed="true"[^]*?快速模式/)
   vm.toggleAgentPopover()
   vm.draft.fast=undefined
   // 运行中仍可切换后续轮次响应速度，不置灰阻断。
@@ -3412,6 +3442,10 @@ test('上下文分项按占用排序，执行中可查看，旧记录和清空�
   assert.equal(vm.canCompact(vm.active),false)
   const html=await renderPanel(vm)
   assert.match(html,/来源 · 估算/)
+  assert.match(html,/来源未知/)
+  Object.assign(vm.lastCall.ContextParts,{BuiltinTools:90,OrvixTools:70,OtherMCP:25})
+  assert.deepEqual(Array.from(vm.contextRows[1].sources,s=>[s.label,s.tokens]),[['Codex 内置工具',90],['Orvix 工具',70],['其他 MCP',25],['来源未知',15]])
+  assert.equal(vm.contextRows.at(-1).tokens,41)
   assert.match(html,/历史对话/)
   vm.active.Messages=[{Role:'clear'}]
   assert.equal(vm.contextRows.length,0)
@@ -9051,7 +9085,7 @@ test('Agent 管理支持左栏空组引导、editingProfileDirty 切号确认、
   assert.equal(vm.agentHubOpen, false)
 })
 
-test('主对话栏外置账户切换胶囊：4 组平铺、状态提示、未登录直达定位、跨提供商安全切换与互斥收起', async () => {
+test('主对话栏外置账户切换入口：4 组竖排、状态提示、未登录直达定位、跨提供商安全切换与互斥收起', async () => {
   const { vm, window } = panel()
   const Configs = [
     { Name: 'Codex', Label: '工作 Codex', Home: 'D:/c1', Color: '#365bce' },
@@ -9090,7 +9124,7 @@ test('主对话栏外置账户切换胶囊：4 组平铺、状态提示、未登
   assert.equal(codexItems[1].action, 'hub')
 
   const popHtml = await renderPanel(vm)
-  assert.match(popHtml, /class="agentPopover modelPicker"[\s\S]*class="pickerTopBar"[\s\S]*工作 Codex[\s\S]*accountTileBadge[^>]*>未<[\s\S]*accountTileStatus warn[\s\S]*title="管理账号与模型…"[\s\S]*class="chipBtn modelTrigger[\s\S]*工作 Codex/)
+  assert.match(popHtml, /class="agentPopover modelPicker"[\s\S]*class="pickerTopBar"[\s\S]*title="管理账号与模型…"[\s\S]*工作 Codex[\s\S]*pickerStatus warn[\s\S]*class="chipBtn modelTrigger[\s\S]*工作 Codex/)
   assert.doesNotMatch(popHtml, /class="pickerAccountRail"|class="relayChoice"|class="accountSwitchPopover"|class="chipBtn accountSwitchBtn|class="accountSwitchGroupHead"/)
 
   // 3. 点击未登录项通过 openHubAccount 精准打开 Agent 管理并定位至 Codex2。
@@ -9134,7 +9168,7 @@ test('主对话栏外置账户切换胶囊：4 组平铺、状态提示、未登
   vm.toggleAgentPopover()
   assert.equal(vm.agentPopover, true)
   assert.equal(vm.pickerFavoritesOnly, false)
-  assert.match(await renderPanel(vm), /class="pickerBody pickerApiPane"[\s\S]*DeepSeek 主力[\s\S]*deepseek-chat[\s\S]*在 Agent 管理中修改…/)
+  assert.match(await renderPanel(vm), /DeepSeek 主力[\s\S]*deepseek-chat[\s\S]*class="pickerApiPane"[\s\S]*在 Agent 管理中修改…/)
   vm.closePopovers()
 
   // 6. 已发送会话在统一浮层打开时切号：安全新建草稿保留历史绑定，同时保持浮层展开并联动右栏模型。
@@ -9434,7 +9468,7 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
 
 })
 
-test('外置账户切换胶囊 Antigravity 多账号并行切换、历史会话沿用原登录', async () => {
+test('外置账户切换入口 Antigravity 多账号并行切换、历史会话沿用原登录', async () => {
   const { vm, window, actions } = panel()
   const accAId = 'a'.repeat(64)
   const accBId = 'b'.repeat(64)
@@ -9463,7 +9497,7 @@ test('外置账户切换胶囊 Antigravity 多账号并行切换、历史会话�
     [accBId, '个人小号', '', true],
   ])
   const popHtml = await renderPanel(vm)
-  assert.match(popHtml, /accountSwitchRow snapshot[^>]*个人小号[\s\S]*accountTileBadge[^>]*>个</)
+  assert.match(popHtml, /accountSwitchRow snapshot[^>]*个人小号[\s\S]*pickerAccountName">个人小号</)
   assert.doesNotMatch(popHtml, /无快照号/)
 
   // 运行中账号不妨碍另一账号在独立草稿中使用。选择只影响对话。
