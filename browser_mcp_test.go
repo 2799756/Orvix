@@ -91,6 +91,25 @@ func TestParseCDPKey(t *testing.T) {
 	}
 }
 
+func TestBrowserMCPSnapshotOptions(t *testing.T) {
+	exec := &fakeBrowserExec{}
+	server := newBrowserMCPServer(exec, "test")
+	ctx := context.Background()
+	if _, err := server.callTool(ctx, "browser_snapshot", json.RawMessage(`{"delta":"false"}`)); err == nil {
+		t.Fatal("invalid delta accepted")
+	}
+	_, err := server.callTool(ctx, "browser_snapshot", json.RawMessage(`{"tab_id":"tab-7","selector":"#result","delta":true,"details":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range exec.calls {
+		if req.Op == "snapshot" && req.TabID == "tab-7" && req.Selector == "#result" && req.SnapshotDelta && req.SnapshotDetails {
+			return
+		}
+	}
+	t.Fatalf("missing snapshot options: %+v", exec.calls)
+}
+
 // TestBrowserMCPProtocolAndTools 验证 MCP 鉴权、握手、工具清单、导航防护和截图回传。
 func TestBrowserMCPProtocolAndTools(t *testing.T) {
 	pngData := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nfake-png-payload"))
@@ -105,6 +124,8 @@ func TestBrowserMCPProtocolAndTools(t *testing.T) {
 				return map[string]any{"tree": "Page: Preview\n- [e1] button \"Submit\""}, nil
 			case "screenshot":
 				return map[string]any{"data": pngData, "url": "http://localhost:5173/", "title": "Preview"}, nil
+			case "probe":
+				return map[string]any{"tabId": "tab-1"}, nil
 			case "eval":
 				return map[string]any{"value": true}, nil
 			default:
@@ -150,7 +171,7 @@ func TestBrowserMCPProtocolAndTools(t *testing.T) {
 			Tools []mcpToolDef `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil || len(listResp.Result.Tools) != 11 {
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil || len(listResp.Result.Tools) != 12 {
 		t.Fatalf("tools/list 异常: %v count=%d", err, len(listResp.Result.Tools))
 	}
 
@@ -291,5 +312,194 @@ func TestBrowserMCPInstruction(t *testing.T) {
 		if strings.Contains(browserMCPInstruction(&bound), "request_secret") {
 			t.Fatal("授权解绑后仍提示密钥工具")
 		}
+	}
+}
+
+func TestBrowserDiagnosticEvents(t *testing.T) {
+	tab := &browserTab{id: "A", pendingReq: map[string]browserNetworkEntry{}}
+	tab.handleCDPEvent("Network.requestWillBeSent", `{"requestId":"42","type":"Fetch","request":{"url":"https://example.test/save?q=hidden","method":"POST","hasPostData":true}}`)
+	if !tab.busyRequests(0) {
+		t.Fatal("missing pending request")
+	}
+	tab.handleCDPEvent("Network.responseReceived", `{"requestId":"42","response":{"status":200,"mimeType":"application/json"}}`)
+	cursor := tab.logSeq
+	if !tab.busyRequests(0) || tab.networkLogs[0].Finished {
+		t.Fatal("headers counted as completion")
+	}
+	tab.handleCDPEvent("Network.loadingFinished", `{"requestId":"42","encodedDataLength":321}`)
+	n := tab.networkLogs[0]
+	if !n.Finished || n.Size != 321 || !n.HasPost || n.Seq <= cursor || tab.busyRequests(0) || !matchesRequest(n, "/save") {
+		t.Fatal(n)
+	}
+	for _, kind := range []string{"EventSource", "WebSocket"} {
+		tab.pendingReq[kind] = browserNetworkEntry{Kind: kind}
+	}
+	if tab.busyRequests(0) {
+		t.Fatal("stream prevents settle")
+	}
+	for i := 0; i < 30; i++ {
+		tab.appendConsole(browserConsoleEntry{Level: "error", Text: "failed to save"})
+	}
+	payload, _ := json.Marshal(tab.compactLogs(cursor, false))
+	if !bytes.Contains(payload, []byte("×30")) || bytes.Contains(payload, []byte("hidden")) || !bytes.Contains(payload, []byte("42 POST")) {
+		t.Fatal(string(payload))
+	}
+	full, _ := json.Marshal(map[string]any{"console": tab.consoleLogs, "network": tab.networkLogs})
+	t.Logf("repeated console fixture: %d -> %d bytes", len(full), len(payload))
+	feedback := tab.actionFeedback(0, "button", "保存失败", nil)
+	if feedback["visibleStatus"] != "保存失败" || feedback["requests"] == nil || feedback["console"] == nil || feedback["pending"] != nil {
+		t.Fatal(feedback)
+	}
+	if len(payload) >= len(full)/2 {
+		t.Fatal("duplicate logs not compacted")
+	}
+	if len(tab.compactLogs(tab.logSeq, false)) != 2 {
+		t.Fatal("cursor replayed entries")
+	}
+	tab.appendNetwork(browserNetworkEntry{ID: "43", Status: 200})
+	tab.finishRequest("43", 300, 0, "connection reset")
+	if !tab.networkLogs[1].Failed || tab.compactLogs(n.Seq, true)["network"] == nil {
+		t.Fatal("late failure lost")
+	}
+}
+
+func TestBrowserDiagnosticPrivacy(t *testing.T) {
+	for _, raw := range []string{
+		`{"ok":true,"headers":[{"name":"Authorization","value":"hidden"},["Cookie","hidden"]]}`,
+		`{"nested":[{"password":"hidden","apiKey":"hidden","Cookie":"hidden","Authorization":"hidden","refresh_token":"hidden"}],"ok":true}`,
+		`{"token":["hidden"],"ok":true}`, `{"ok":true,"data":"{\"token\":\"hidden\"}"}`,
+	} {
+		v := browserSafeJSON(raw)
+		if strings.Contains(v, "hidden") || !strings.Contains(v, "true") {
+			t.Fatal(v)
+		}
+	}
+	for _, raw := range []string{"hidden", `"hidden"`, strings.Repeat("hidden", 50000)} {
+		if strings.Contains(browserSafeJSON(raw), "hidden") {
+			t.Fatal("raw data disclosed")
+		}
+	}
+}
+
+func TestBrowserDiagnosticOptions(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeBrowserExec{}
+	m := newBrowserMCPServer(f, "")
+	for _, tc := range [][2]string{
+		{"browser_wait", `{"hidden":true}`}, {"browser_wait", `{"since":1}`},
+		{"browser_console", `{"request_id":"1","clear":true}`},
+		{"browser_screenshot", `{"ref":"e2","full_page":true}`},
+		{"browser_screenshot", `{"clip":{"width":8000,"height":8000}}`},
+	} {
+		if _, err := m.callTool(ctx, tc[0], json.RawMessage(tc[1])); err == nil {
+			t.Fatal(tc)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Fatal("invalid args reached browser")
+	}
+	f.handler = func(req browserShellReq) (any, error) {
+		if req.Op != "probe" || !req.Wait.Stable || req.Wait.Network != "save" || req.Wait.Since != 3 {
+			t.Fatal(req)
+		}
+		return map[string]any{"tabId": "t", "layout": "same", "request": " POST save 200"}, nil
+	}
+	result, err := m.waitForBrowser(ctx, json.RawMessage(`{"stable":true,"network":"save","since":3}`))
+	if err != nil || !strings.Contains(result, "200") || len(f.calls) != 2 || f.calls[1].TabID != "t" {
+		t.Fatal(result, err)
+	}
+	f.handler = func(req browserShellReq) (any, error) {
+		return map[string]any{"tabId": "t", "reason": "元素仍可见"}, nil
+	}
+	if _, err = m.waitForBrowser(ctx, json.RawMessage(`{"selector":"button","hidden":true,"timeout_ms":50}`)); err == nil || !strings.Contains(err.Error(), "元素仍可见") {
+		t.Fatal(err)
+	}
+}
+
+func TestBrowserBatch(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeBrowserExec{}
+	m := newBrowserMCPServer(f, "")
+	for _, bad := range []string{
+		`{"steps":[{"op":"click","ref":"e1"},{"op":"type","text":"x"}]}`,
+		`{"steps":[{"op":"eval"}]}`,
+		`{"steps":[{"op":"key","key":"Tab","tab_id":"B"}]}`,
+		`{"steps":[{"op":"click","target":{"name":"save"},"ref":"e2"}]}`,
+		`{"steps":[{"op":"wait","hidden":true}]}`,
+		`{"steps":[` + strings.Repeat(`{"op":"key","key":"Tab"},`, 12) + `{"op":"key","key":"Enter"}]}`,
+	} {
+		if _, err := m.callTool(ctx, "browser_batch", []byte(bad)); err == nil || len(f.calls) != 0 {
+			t.Fatal(bad, f.calls)
+		}
+	}
+	if _, err := m.callTool(ctx, "browser_snapshot", []byte(`{"max_chars":42}`)); err == nil {
+		t.Fatal("invalid budget")
+	}
+	var ops []string
+	failure := ""
+	f.handler = func(req browserShellReq) (any, error) {
+		switch req.Op {
+		case "batchStart":
+			return map[string]any{"tabId": "A", "cursor": 5}, nil
+		case "setAgentState":
+			return nil, nil
+		}
+		if req.TabID != "A" {
+			t.Fatal("tab switched", req)
+		}
+		ops = append(ops, req.Op)
+		switch req.Op {
+		case "type":
+			if req.Target == nil || req.Target.Name != "项目" || !req.Clear {
+				t.Fatal(req)
+			}
+		case "select":
+			if failure == "select" {
+				return nil, io.ErrUnexpectedEOF
+			}
+		case "click":
+			if failure == "click" {
+				return map[string]any{"tabId": "A", "dispatched": true, "network": []string{"500"}}, nil
+			}
+		case "probe":
+			if req.Wait.Network != "save" || req.Wait.Since != 7 || !req.Wait.RequireSuccess {
+				t.Fatal(req.Wait)
+			}
+			return map[string]any{"tabId": "A", "request": " POST save 200"}, nil
+		}
+		return map[string]any{"tabId": "A", "dispatched": true, "since": 7}, nil
+	}
+	raw := json.RawMessage(`{"steps":[{"op":"type","target":{"name":"项目"},"text":"example","clear":true},{"op":"select","selector":"select","text":"dark"},{"op":"click","ref":"e3"},{"op":"wait","network":"save"},{"op":"key","key":"Tab"}]}`)
+	m.batches.Store("A", struct{}{})
+	if _, err := m.runBatch(ctx, raw); err == nil || len(ops) != 0 {
+		t.Fatal("overlapping batch accepted")
+	}
+	m.batches.Delete("A")
+	for mode, want := range map[string]string{"": "type,select,click,probe,key", "click": "type,select,click", "select": "type,select"} {
+		ops = nil
+		failure = mode
+		got, err := m.runBatch(ctx, raw)
+		if strings.Join(ops, ",") != want || (err != nil) != (mode != "") || mode == "" && (!strings.Contains(got, "200") || strings.Contains(got, "example")) {
+			t.Fatal(mode, ops, got, err)
+		}
+	}
+}
+
+func TestBrowserSemanticOptions(t *testing.T) {
+	f := &fakeBrowserExec{}
+	m := newBrowserMCPServer(f, "")
+	for _, tool := range []string{"browser_click", "browser_type"} {
+		if _, err := m.callTool(context.Background(), tool, []byte(`{"target":{"name":"保存","row":"开发","role":"button"},"text":"test"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if r := f.calls[len(f.calls)-2]; r.Target == nil || r.Target.Row != "开发" {
+			t.Fatal(r)
+		}
+	}
+	if _, err := m.callTool(context.Background(), "browser_snapshot", []byte(`{"view":"actions","max_chars":512}`)); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.calls[len(f.calls)-2]; r.View != "actions" || r.MaxChars != 512 {
+		t.Fatal(r)
 	}
 }

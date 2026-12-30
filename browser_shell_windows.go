@@ -3,6 +3,7 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -45,6 +46,7 @@ type browserTabState struct {
 
 // browserConsoleEntry 记录内置浏览器标签页的控制台日志或未捕获异常。
 type browserConsoleEntry struct {
+	Seq   uint64 `json:"seq,omitempty"`
 	Level string `json:"level"`
 	Text  string `json:"text"`
 	URL   string `json:"url,omitempty"`
@@ -54,6 +56,12 @@ type browserConsoleEntry struct {
 
 // browserNetworkEntry 记录内置浏览器标签页的网络请求与失败状态。
 type browserNetworkEntry struct {
+	Seq        uint64 `json:"seq,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	StartSeq   uint64 `json:"-"`
+	HasPost    bool   `json:"-"`
+	Finished   bool   `json:"finished,omitempty"`
+	Size       int64  `json:"-"`
 	ID         string `json:"id,omitempty"`
 	Method     string `json:"method"`
 	URL        string `json:"url"`
@@ -139,6 +147,19 @@ type browserShellReq struct {
 	Right       int32   `json:"right,omitempty"`
 	Bottom      int32   `json:"bottom,omitempty"`
 	PaneOpen    bool    `json:"paneOpen,omitempty"`
+
+	Audit     bool         `json:"audit,omitempty"`
+	Clip      *browserClip `json:"clip,omitempty"`
+	Compact   bool         `json:"compact,omitempty"`
+	Since     uint64       `json:"since,omitempty"`
+	RequestID string       `json:"requestId,omitempty"`
+	Wait      *browserWait `json:"wait,omitempty"`
+
+	Target          *browserTarget `json:"target,omitempty"`
+	View            string         `json:"view,omitempty"`
+	MaxChars        int            `json:"max_chars,omitempty"`
+	SnapshotDelta   bool           `json:"snapshotDelta,omitempty"`
+	SnapshotDetails bool           `json:"snapshotDetails,omitempty"`
 
 	ClientWidth  int32 `json:"clientWidth,omitempty"`
 	ClientHeight int32 `json:"clientHeight,omitempty"`
@@ -266,6 +287,7 @@ type browserTab struct {
 	handlers  []*browserComHandler
 	receivers []*shellComObj
 
+	logSeq      uint64
 	consoleLogs []browserConsoleEntry
 	networkLogs []browserNetworkEntry
 	pendingReq  map[string]browserNetworkEntry
@@ -761,6 +783,7 @@ func (tab *browserTab) attachCDPObservers() {
 		"Log.entryAdded",
 		"Network.requestWillBeSent",
 		"Network.responseReceived",
+		"Network.loadingFinished",
 		"Network.loadingFailed",
 		"Runtime.bindingCalled",
 	}
@@ -959,9 +982,11 @@ func (tab *browserTab) handleCDPEvent(event, raw string) {
 	case "Network.requestWillBeSent":
 		var p struct {
 			RequestID string `json:"requestId"`
+			Kind      string `json:"type"`
 			Request   struct {
-				URL    string `json:"url"`
-				Method string `json:"method"`
+				URL     string `json:"url"`
+				HasPost bool   `json:"hasPostData"`
+				Method  string `json:"method"`
 			} `json:"request"`
 		}
 		if json.Unmarshal([]byte(raw), &p) != nil || p.RequestID == "" {
@@ -973,11 +998,15 @@ func (tab *browserTab) handleCDPEvent(event, raw string) {
 		if len(tab.pendingReq) > 256 {
 			clear(tab.pendingReq)
 		}
+		tab.logSeq++
 		tab.pendingReq[p.RequestID] = browserNetworkEntry{
-			ID:     p.RequestID,
-			Method: p.Request.Method,
-			URL:    activityText(p.Request.URL, 512),
-			At:     now,
+			StartSeq: tab.logSeq,
+			ID:       p.RequestID,
+			Kind:     p.Kind,
+			HasPost:  p.Request.HasPost,
+			Method:   p.Request.Method,
+			URL:      activityText(p.Request.URL, 512),
+			At:       now,
 		}
 	case "Network.responseReceived":
 		var p struct {
@@ -998,7 +1027,7 @@ func (tab *browserTab) handleCDPEvent(event, raw string) {
 			if strings.HasPrefix(p.Response.URL, "data:") {
 				return
 			}
-			entry = browserNetworkEntry{ID: p.RequestID, Method: "GET", URL: activityText(p.Response.URL, 512), At: now}
+			entry = browserNetworkEntry{StartSeq: tab.logSeq + 1, ID: p.RequestID, Method: "GET", URL: activityText(p.Response.URL, 512), At: now}
 		} else {
 			entry.DurationMs = max(0, now-entry.At)
 		}
@@ -1010,20 +1039,30 @@ func (tab *browserTab) handleCDPEvent(event, raw string) {
 		if entry.Failed && tab.id == tab.shell.view(tab.shell.currentChat).activeTabID {
 			tab.shell.emitState()
 		}
+	case "Network.loadingFinished":
+		var p struct {
+			RequestID string  `json:"requestId"`
+			Size      float64 `json:"encodedDataLength"`
+		}
+		if json.Unmarshal([]byte(raw), &p) == nil && p.RequestID != "" {
+			tab.finishRequest(p.RequestID, now, int64(p.Size), "")
+		}
 	case "Network.loadingFailed":
 		var p struct {
 			RequestID string `json:"requestId"`
 			ErrorText string `json:"errorText"`
 			Canceled  bool   `json:"canceled"`
 		}
-		if json.Unmarshal([]byte(raw), &p) != nil || p.RequestID == "" || p.Canceled {
+		if json.Unmarshal([]byte(raw), &p) != nil || p.RequestID == "" {
 			return
 		}
 		entry, ok := tab.pendingReq[p.RequestID]
 		delete(tab.pendingReq, p.RequestID)
 		if !ok {
+			tab.finishRequest(p.RequestID, now, 0, p.ErrorText)
 			return
 		}
+		entry.Finished = true
 		entry.DurationMs = max(0, now-entry.At)
 		entry.ErrorText = activityText(p.ErrorText, 256)
 		entry.Failed = true
@@ -1063,6 +1102,8 @@ func (tab *browserTab) handleCDPEvent(event, raw string) {
 }
 
 func (tab *browserTab) appendConsole(e browserConsoleEntry) {
+	tab.logSeq++
+	e.Seq = tab.logSeq
 	if len(tab.consoleLogs) >= maxBrowserLogs {
 		copy(tab.consoleLogs, tab.consoleLogs[1:])
 		tab.consoleLogs[len(tab.consoleLogs)-1] = e
@@ -1072,6 +1113,8 @@ func (tab *browserTab) appendConsole(e browserConsoleEntry) {
 }
 
 func (tab *browserTab) appendNetwork(e browserNetworkEntry) {
+	tab.logSeq++
+	e.Seq = tab.logSeq
 	if len(tab.networkLogs) >= maxBrowserLogs {
 		copy(tab.networkLogs, tab.networkLogs[1:])
 		tab.networkLogs[len(tab.networkLogs)-1] = e
@@ -1638,6 +1681,16 @@ func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 			b.respond(id, map[string]any{"console": []any{}, "network": []any{}}, nil)
 			return
 		}
+		if req.Compact {
+			result := tab.compactLogs(req.Since, req.OnlyErrors)
+			if req.Clear {
+				tab.consoleLogs = nil
+				tab.networkLogs = nil
+				b.emitState()
+			}
+			b.respond(id, result, nil)
+			return
+		}
 		consoleOut := make([]browserConsoleEntry, 0, len(tab.consoleLogs))
 		for _, c := range tab.consoleLogs {
 			if !req.OnlyErrors || c.Level == "error" || c.Level == "warn" {
@@ -1668,13 +1721,45 @@ func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 			b.emitState()
 		}
 		b.respond(id, b.chatSnapshot(req.ChatID, req.Agent), nil)
+	case "probe", "networkDetail", "batchStart", "select":
+		if target == nil || target.webview == nil {
+			b.respond(id, nil, fmt.Errorf("当前没有已打开的网页"))
+			return
+		}
+		if req.Op == "batchStart" {
+			b.respond(id, map[string]any{"tabId": target.id, "cursor": target.logSeq}, nil)
+			return
+		}
+		if req.Op == "select" {
+			since := target.logSeq
+			b.resolveTarget(target, req, false, func(_, _ float64, _ map[string]any, desc string, err error) {
+				target.actionResult(id, since, desc, err)
+			})
+			return
+		}
+		if req.Op == "networkDetail" {
+			target.networkDetail(id, req.RequestID)
+			return
+		}
+		if req.Wait == nil {
+			b.respond(id, nil, fmt.Errorf("缺少等待条件"))
+			return
+		}
+		target.diagnose(id, browserProbe{browserWait: *req.Wait})
 	case "snapshot":
 		tab := target
 		if tab == nil || tab.webview == nil {
 			b.respond(id, nil, fmt.Errorf("当前没有已打开的网页，请先调用 browser_open"))
 			return
 		}
-		tab.evalJS(browserSnapshotScript, func(val any, err error) {
+		if req.Audit {
+			tab.diagnose(id, browserProbe{Audit: true, browserWait: browserWait{Selector: req.Selector}})
+			return
+		}
+		options, _ := json.Marshal(map[string]any{
+			"selector": req.Selector, "delta": req.SnapshotDelta, "details": req.SnapshotDetails, "view": req.View, "max_chars": req.MaxChars,
+		})
+		tab.evalJS("("+browserSnapshotScript+")("+string(options)+",("+browserTargetsScript+")())", func(val any, err error) {
 			b.respond(id, val, err)
 		})
 	case "eval":
@@ -1692,24 +1777,7 @@ func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 			b.respond(id, nil, fmt.Errorf("当前没有已打开的网页"))
 			return
 		}
-		params := `{"format":"png"}`
-		if req.FullPage {
-			params = `{"format":"png","captureBeyondViewport":true}`
-		}
-		tab.callCDP("Page.captureScreenshot", params, func(hr int32, resJSON string) {
-			if hr < 0 {
-				b.respond(id, nil, fmt.Errorf("截图失败 (0x%x)", uint32(hr)))
-				return
-			}
-			var out struct {
-				Data string `json:"data"`
-			}
-			if json.Unmarshal([]byte(resJSON), &out) != nil || out.Data == "" {
-				b.respond(id, nil, fmt.Errorf("截图未返回图像数据"))
-				return
-			}
-			b.respond(id, map[string]any{"data": out.Data, "url": tab.url, "title": tab.title}, nil)
-		})
+		tab.capture(id, req)
 	case "click":
 		tab := target
 		if tab == nil || tab.webview == nil {
@@ -1730,10 +1798,8 @@ func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 			b.respond(id, nil, fmt.Errorf("当前没有已打开的网页，请先调用 browser_open"))
 			return
 		}
-		b.dispatchKeyCombo(tab, req.Key, func(err error) {
-			tab.refreshMeta()
-			b.respond(id, map[string]any{"ok": err == nil, "url": tab.url, "title": tab.title}, err)
-		})
+		since := tab.logSeq
+		b.dispatchKeyCombo(tab, req.Key, func(err error) { tab.actionResult(id, since, "", err) })
 	case "scroll":
 		tab := target
 		if tab == nil || tab.webview == nil {
@@ -1869,6 +1935,7 @@ func (tab *browserTab) applyAgentOverlay(rect map[string]any) {
 }
 
 func (b *browserShell) execClick(tab *browserTab, id uint64, req browserShellReq) {
+	since := tab.logSeq
 	doClickAt := func(x, y float64, rect map[string]any, desc string) {
 		if b.view(tab.owner).agentBusy {
 			tab.applyAgentOverlay(rect)
@@ -1886,26 +1953,22 @@ func (b *browserShell) execClick(tab *browserTab, id uint64, req browserShellReq
 		moveParams, _ := json.Marshal(map[string]any{"type": "mouseMoved", "x": x, "y": y})
 		downParams, _ := json.Marshal(map[string]any{"type": "mousePressed", "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": clicks})
 		upParams, _ := json.Marshal(map[string]any{"type": "mouseReleased", "x": x, "y": y, "button": button, "buttons": 0, "clickCount": clicks})
-		tab.callCDP("Input.dispatchMouseEvent", string(moveParams), func(_ int32, _ string) {
-			tab.callCDP("Input.dispatchMouseEvent", string(downParams), func(_ int32, _ string) {
+		tab.callCDP("Input.dispatchMouseEvent", string(moveParams), func(hr int32, _ string) {
+			if hr < 0 {
+				b.respond(id, nil, fmt.Errorf("鼠标事件派发失败"))
+				return
+			}
+			tab.callCDP("Input.dispatchMouseEvent", string(downParams), func(hr int32, _ string) {
+				if hr < 0 {
+					b.respond(id, nil, fmt.Errorf("鼠标事件派发失败"))
+					return
+				}
 				tab.callCDP("Input.dispatchMouseEvent", string(upParams), func(hr int32, _ string) {
 					if hr < 0 {
 						b.respond(id, nil, fmt.Errorf("派发点击事件失败"))
 						return
 					}
-					time.AfterFunc(120*time.Millisecond, func() {
-						b.postUI(func() {
-							tab.refreshMeta()
-							b.respond(id, map[string]any{
-								"ok":     true,
-								"x":      x,
-								"y":      y,
-								"target": desc,
-								"url":    tab.url,
-								"title":  tab.title,
-							}, nil)
-						})
-					})
+					tab.actionResult(id, since, desc, nil)
 				})
 			})
 		})
@@ -1914,7 +1977,7 @@ func (b *browserShell) execClick(tab *browserTab, id uint64, req browserShellReq
 		doClickAt(req.X, req.Y, map[string]any{"x": req.X - 12, "y": req.Y - 12, "w": 24, "h": 24}, fmt.Sprintf("(%.0f, %.0f)", req.X, req.Y))
 		return
 	}
-	b.resolveTarget(tab, req.Ref, req.Selector, false, func(x, y float64, rect map[string]any, desc string, err error) {
+	b.resolveTarget(tab, req, false, func(x, y float64, rect map[string]any, desc string, err error) {
 		if err != nil {
 			b.respond(id, nil, err)
 			return
@@ -1924,6 +1987,7 @@ func (b *browserShell) execClick(tab *browserTab, id uint64, req browserShellReq
 }
 
 func (b *browserShell) execType(tab *browserTab, id uint64, req browserShellReq) {
+	since := tab.logSeq
 	runInsert := func(desc string) {
 		afterClear := func() {
 			insertParams, _ := json.Marshal(map[string]any{"text": req.Text})
@@ -1934,18 +1998,24 @@ func (b *browserShell) execType(tab *browserTab, id uint64, req browserShellReq)
 				}
 				if req.Submit {
 					b.dispatchKeyCombo(tab, "Enter", func(err error) {
-						tab.refreshMeta()
-						b.respond(id, map[string]any{"ok": err == nil, "target": desc, "url": tab.url, "title": tab.title}, err)
+						tab.actionResult(id, since, desc, err)
 					})
 					return
 				}
-				tab.refreshMeta()
-				b.respond(id, map[string]any{"ok": true, "target": desc, "url": tab.url, "title": tab.title}, nil)
+				tab.actionResult(id, since, desc, nil)
 			})
 		}
 		if req.Clear {
-			b.dispatchKeyCombo(tab, "Control+A", func(_ error) {
-				b.dispatchKeyCombo(tab, "Backspace", func(_ error) {
+			b.dispatchKeyCombo(tab, "Control+A", func(err error) {
+				if err != nil {
+					b.respond(id, nil, err)
+					return
+				}
+				b.dispatchKeyCombo(tab, "Backspace", func(err error) {
+					if err != nil {
+						b.respond(id, nil, err)
+						return
+					}
 					afterClear()
 				})
 			})
@@ -1953,11 +2023,11 @@ func (b *browserShell) execType(tab *browserTab, id uint64, req browserShellReq)
 		}
 		afterClear()
 	}
-	if req.Ref == "" && req.Selector == "" {
+	if req.Ref == "" && req.Selector == "" && req.Target == nil {
 		runInsert("activeElement")
 		return
 	}
-	b.resolveTarget(tab, req.Ref, req.Selector, true, func(x, y float64, rect map[string]any, desc string, err error) {
+	b.resolveTarget(tab, req, true, func(x, y float64, rect map[string]any, desc string, err error) {
 		if err != nil {
 			b.respond(id, nil, err)
 			return
@@ -1967,8 +2037,16 @@ func (b *browserShell) execType(tab *browserTab, id uint64, req browserShellReq)
 		}
 		downParams, _ := json.Marshal(map[string]any{"type": "mousePressed", "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1})
 		upParams, _ := json.Marshal(map[string]any{"type": "mouseReleased", "x": x, "y": y, "button": "left", "buttons": 0, "clickCount": 1})
-		tab.callCDP("Input.dispatchMouseEvent", string(downParams), func(_ int32, _ string) {
-			tab.callCDP("Input.dispatchMouseEvent", string(upParams), func(_ int32, _ string) {
+		tab.callCDP("Input.dispatchMouseEvent", string(downParams), func(hr int32, _ string) {
+			if hr < 0 {
+				b.respond(id, nil, fmt.Errorf("鼠标事件派发失败"))
+				return
+			}
+			tab.callCDP("Input.dispatchMouseEvent", string(upParams), func(hr int32, _ string) {
+				if hr < 0 {
+					b.respond(id, nil, fmt.Errorf("鼠标事件派发失败"))
+					return
+				}
 				runInsert(desc)
 			})
 		})
@@ -1988,9 +2066,14 @@ func (b *browserShell) execScroll(tab *browserTab, id uint64, req browserShellRe
 	})
 }
 
-func (b *browserShell) resolveTarget(tab *browserTab, ref, selector string, focus bool, done func(x, y float64, rect map[string]any, desc string, err error)) {
-	payload, _ := json.Marshal(map[string]any{"ref": ref, "selector": selector, "focus": focus})
-	tab.evalJS("("+browserResolveScript+")("+string(payload)+")", func(val any, err error) {
+func (b *browserShell) resolveTarget(tab *browserTab, req browserShellReq, focus bool, done func(x, y float64, rect map[string]any, desc string, err error)) {
+	args := map[string]any{"ref": req.Ref, "selector": req.Selector, "target": req.Target, "focus": focus}
+	if req.Op == "select" {
+		args["select"] = true
+		args["option"] = req.Text
+	}
+	payload, _ := json.Marshal(args)
+	tab.evalJS("("+browserResolveScript+")("+string(payload)+",("+browserTargetsScript+")())", func(val any, err error) {
 		if err != nil {
 			done(0, 0, nil, "", err)
 			return
@@ -2146,110 +2229,50 @@ func (b *browserShell) dispatchKeyCombo(tab *browserTab, key string, done func(e
 	})
 }
 
-const browserSnapshotScript = `(() => {
-  const refs = Object.create(null);
-  let seq = 0;
-  const maxNodes = 220;
-  const interactiveTags = new Set(['A','BUTTON','INPUT','TEXTAREA','SELECT','SUMMARY','OPTION']);
-  const interactiveRoles = new Set(['button','link','textbox','searchbox','checkbox','radio','switch','tab','menuitem','option','combobox','listbox','slider','spinbutton']);
-  const headingRoles = new Set(['heading','dialog','alert','status','navigation','main']);
-  const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
-  const isVisible = el => {
-    if (!el || el.nodeType !== 1) return false;
-    if (el.hasAttribute('data-orvix-overlay') || el.closest('[data-orvix-overlay]')) return false;
-    const cs = getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return false;
-    const r = el.getBoundingClientRect();
-    return r.width > 1 && r.height > 1;
-  };
-  const labelFor = el => {
-    const aria = clean(el.getAttribute('aria-label'));
-    if (aria) return aria;
-    const by = el.getAttribute('aria-labelledby');
-    if (by) {
-      const txt = by.split(/\s+/).map(id => clean(document.getElementById(id)?.innerText)).filter(Boolean).join(' ');
-      if (txt) return txt;
-    }
-    if (el.id) {
-      const lb = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
-      if (lb) {
-        const txt = clean(lb.innerText);
-        if (txt) return txt;
-      }
-    }
-    const parentLabel = el.closest('label');
-    if (parentLabel && el.tagName === 'INPUT') {
-      const txt = clean(parentLabel.innerText);
-      if (txt) return txt;
-    }
-    return clean(el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || el.innerText || el.value).slice(0, 120);
-  };
-  const lines = [];
-  const items = [];
-  const walk = root => {
-    if (!root || seq >= maxNodes) return;
-    const children = root.children || [];
-    for (const el of children) {
-      if (seq >= maxNodes) break;
-      if (el.hasAttribute && el.hasAttribute('data-orvix-overlay')) continue;
-      if (isVisible(el)) {
-        const tag = el.tagName;
-        const role = clean(el.getAttribute('role')).toLowerCase();
-        const tabIdx = el.getAttribute('tabindex');
-        const interactive = interactiveTags.has(tag) || interactiveRoles.has(role) || el.isContentEditable || (tabIdx !== null && tabIdx !== '-1');
-        const heading = /^H[1-4]$/.test(tag) || headingRoles.has(role);
-        if (interactive || heading) {
-          const ref = 'e' + (++seq);
-          refs[ref] = el;
-          const name = labelFor(el);
-          const kind = role || (tag === 'INPUT' ? ('input:' + (el.type || 'text')) : tag.toLowerCase());
-          const attrs = [];
-          if (document.activeElement === el) attrs.push('focused');
-          if (el.disabled || el.getAttribute('aria-disabled') === 'true') attrs.push('disabled');
-          if (el.checked || el.getAttribute('aria-checked') === 'true') attrs.push('checked');
-          if (el.getAttribute('aria-expanded') === 'true') attrs.push('expanded');
-          if (el.getAttribute('aria-selected') === 'true') attrs.push('selected');
-          if ((tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') && el.type !== 'password') {
-            const v = clean(el.value);
-            if (v) attrs.push('value="' + v.slice(0, 80) + '"');
-          }
-          if (tag === 'A' && el.getAttribute('href')) {
-            attrs.push('href="' + clean(el.getAttribute('href')).slice(0, 80) + '"');
-          }
-          const r = el.getBoundingClientRect();
-          items.push({ ref, kind, name, attrs, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) });
-          lines.push('- [' + ref + '] ' + kind + (name ? ' "' + name + '"' : '') + (attrs.length ? ' (' + attrs.join(', ') + ')' : ''));
-        }
-      }
-      if (el.shadowRoot) walk(el.shadowRoot);
-      walk(el);
-    }
-  };
-  walk(document.body || document.documentElement);
-  window.__orvixRefs = refs;
-  const cloneText = clean((document.body?.innerText || '')).slice(0, 2600);
-  const header = 'Page: ' + clean(document.title || '(无标题)') + ' (' + location.href + ') [' + window.innerWidth + 'x' + window.innerHeight + ']';
-  const tree = [header, ...lines, '', 'Visible text:', cloneText].join('\n').slice(0, 16000);
-  return { url: location.href, title: document.title || '', viewport: { width: window.innerWidth, height: window.innerHeight }, count: items.length, tree };
-})()`
+//go:embed browser_snapshot.js
+var browserSnapshotScript string
 
-const browserResolveScript = `(opts) => {
-  const refs = window.__orvixRefs || {};
+//go:embed browser_targets.js
+var browserTargetsScript string
+
+const browserResolveScript = `(opts, dom) => {
   let el = null;
-  if (opts.ref) {
-    el = refs[opts.ref] || null;
-    if (!el || !el.isConnected) return { error: '元素引用 ' + opts.ref + ' 已失效，请重新调用 browser_snapshot 获取最新引用' };
+  if (opts.ref || opts.target) {
+    const found = dom.locate(opts)
+    if (found.error) return found
+    el = found.el
   } else if (opts.selector) {
     try { el = document.querySelector(opts.selector); } catch (e) { return { error: 'CSS 选择器无效: ' + opts.selector }; }
     if (!el) return { error: '未匹配到选择器: ' + opts.selector };
   } else {
     return { error: '请提供 ref 或 selector' };
   }
+  if (opts.focus && (!(el.matches('input,textarea') || el.isContentEditable) || el.readOnly || el.matches('input:is([type=button],[type=submit],[type=file],[type=checkbox],[type=radio])')))
+    return {error:'目标不是可编辑控件'}
   el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   const r = el.getBoundingClientRect();
   if (r.width <= 0 || r.height <= 0) return { error: '目标元素当前不可见或尺寸为 0' };
+  if (el.matches(':disabled,[aria-disabled=true]')) return {error:'目标元素已禁用'};
+  const x = r.left+r.width/2, y = r.top+r.height/2;
+  let hit = document.elementFromPoint(x,y);
+  while (hit?.shadowRoot && !el.contains(hit)) {
+    const inner = hit.shadowRoot.elementFromPoint(x,y);
+    if (!inner || inner === hit) break;
+    hit = inner;
+  }
+  if (!hit || (!el.contains(hit) && hit.closest('label')?.control !== el))
+    return {error:'目标中心不可点击，请检查遮挡或滚动位置'};
+  if (opts.select) {
+    if (el.tagName !== 'SELECT' || el.multiple) return {error:'仅支持原生单选下拉框'}
+    const options = Array.from(el.options).filter(o => o.label.trim() === opts.option || o.value === opts.option)
+    if (options.length !== 1 || options[0].matches(':disabled')) return {error:'选项不存在、重复或不可用'}
+    el.selectedIndex = options[0].index
+    for (const event of ['input','change']) el.dispatchEvent(new Event(event,{bubbles:true}))
+    return {desc:'select'}
+  }
   if (opts.focus && typeof el.focus === 'function') {
     try { el.focus({ preventScroll: true }); } catch {}
+    if (!el.contains(el.getRootNode().activeElement)) return {error:'目标无法获得焦点'};
   }
   const desc = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (el.innerText ? ' "' + String(el.innerText).replace(/\s+/g, ' ').trim().slice(0, 48) + '"' : '');
   return {

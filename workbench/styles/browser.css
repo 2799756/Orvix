@@ -108,13 +108,12 @@
   max-width: 176px;
   min-width: 72px;
   padding: 0 6px 0 9px;
-  border-radius: var(--radius-pill);
-  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: var(--fs-xs);
   cursor: pointer;
   flex: 0 1 auto;
-  transition: background-color .13s ease, color .13s ease, border-color .13s ease;
+  transition: background-color .13s ease, color .13s ease;
 }
 .browserTab:hover:not(.active) {
   background: var(--surface-hover);
@@ -122,10 +121,8 @@
 }
 .browserTab.active {
   background: var(--segment-active);
-  border-color: transparent;
   color: var(--ink);
   font-weight: var(--fw-medium);
-  box-shadow: var(--shadow-segment);
 }
 .browserTabDot {
   width: 6px;
@@ -185,7 +182,7 @@
   color: var(--blue);
   flex: none;
 }
-.browserTabActs .iconBtn svg {
+.browserTabBar .iconBtn.xs svg {
   width: 16px;
   height: 16px;
 }
@@ -194,12 +191,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.browserTabActs {
-  min-width: 54px;
-  padding-left: 2px;
+.browserTabBar .iconBtn.xs {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
 }
-.browserTabs + .browserTabActs { flex: none; }
-.browserTabActs .iconBtn { flex: none; }
+.browserCollapse { margin-left: auto; }
 .browserAgentPill {
   max-width: min(120px, 22cqi);
   display: inline-flex;

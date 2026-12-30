@@ -345,13 +345,12 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       window.receiveBrowserState({chatId:1,open:true,tabs:[]})
       await wait()
       const label=$('.browserTabEmptyLabel').getBoundingClientRect()
-      const add=$('.browserNewTabBtn').getBoundingClientRect()
       const collapse=$('.browserCollapse').getBoundingClientRect()
-      if(add.left-label.right>8||collapse.left-add.right>4)throw Error('浏览器操作未紧跟标题')
+      if($('.browserNewTabBtn')||label.right>collapse.left)throw Error('空态应只显示标题和收起按钮')
       $('.browserCollapse').click();await wait()
       if($('.browserPane'))throw Error('浏览器未收起')
       $('.browserToggle').click();await wait()
-      if(!$('.browserNewTabBtn'))throw Error('浏览器重新打开后缺少新建按钮')
+      if(!$('.browserUrlInput')||$('.browserNewTabBtn'))throw Error('浏览器重新打开后未恢复空态')
       return
     }
     if(location.hash.startsWith('#browserLayout')){
@@ -430,7 +429,9 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       }
       const add=$('.browserNewTabBtn')
       add.focus();add.click();await wait()
-      if($('.browserCollapse').getBoundingClientRect().right>$('.browserTabActs').getBoundingClientRect().right)throw Error('收起按钮超出操作组')
+      const bar=$('.browserTabBar'),right=bar.getBoundingClientRect().right-parseFloat(getComputedStyle(bar).paddingRight)
+      const collapse=$('.browserCollapse').getBoundingClientRect()
+      if(Math.abs(collapse.right-right)>1||collapse.left<add.getBoundingClientRect().right)throw Error('收起按钮未靠右或与新建按钮重叠')
       if(focus!==1||attempts!==2||$('.browserNotice.warn')||!$('.browserTab.active')?.innerText.includes('新标签页')||document.activeElement!==add)
         throw Error('重新聚焦后未恢复标签或按钮焦点')
       return

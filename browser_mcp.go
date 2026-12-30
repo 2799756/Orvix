@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -41,8 +42,9 @@ type mcpToolDef struct {
 
 // browserMCPServer 提供符合 MCP Streamable HTTP 规范的本地内置浏览器调试服务。
 type browserMCPServer struct {
-	exec  browserExecutor
-	token string
+	batches sync.Map // tab ID -> active batch
+	exec    browserExecutor
+	token   string
 }
 
 // newBrowserMCPServer 绑定内置浏览器执行器与进程内独立 Bearer 令牌。
@@ -62,7 +64,25 @@ func browserMCPTools() []mcpToolDef {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	num := func(desc string) map[string]any { return map[string]any{"type": "number", "description": desc} }
 	boolean := func(desc string) map[string]any { return map[string]any{"type": "boolean", "description": desc} }
+	target := obj(map[string]any{"name": str("Exact visible label"), "role": str("Optional role, e.g. button or textbox"), "row": str("Containing row text")}, "name")
 	return []mcpToolDef{
+		{
+			Name:        "browser_batch",
+			Description: "Run 1-12 steps on one tab. Stops on tool or observed network failure, no rollback. Use wait to verify outcomes.",
+			InputSchema: obj(map[string]any{"tab_id": str("Tab ID"), "steps": map[string]any{"type": "array", "minItems": 1, "maxItems": 12, "items": obj(map[string]any{
+				"op":         map[string]any{"type": "string", "enum": []string{"click", "type", "select", "key", "wait"}},
+				"target":     target,
+				"ref":        str("Element ref"),
+				"selector":   str("CSS"),
+				"text":       str("Input, native option label/value or wait text"),
+				"key":        str("Key combo"),
+				"clear":      boolean("Replace input"),
+				"stable":     boolean("Wait for layout"),
+				"hidden":     boolean("Wait for selector to disappear"),
+				"network":    str("Wait for URL containing text since preceding action"),
+				"timeout_ms": num("Wait up to 15000ms"),
+			}, "op")}}, "steps"),
+		},
 		{
 			Name:        "browser_open",
 			Description: "Open a URL in this conversation's browser. Background conversations do not take focus. Keep the page available after verification.",
@@ -82,15 +102,22 @@ func browserMCPTools() []mcpToolDef {
 		},
 		{
 			Name:        "browser_snapshot",
-			Description: "Capture a compact interactive DOM/accessibility snapshot with element refs (e1, e2, ...) and visible text. Call this before clicking or typing.",
+			Description: "Read text, feedback and action refs (e1, e2). Focuses the active modal. Prefer delta after actions.",
 			InputSchema: obj(map[string]any{
-				"tab_id": str("Optional tab ID (defaults to active tab)"),
+				"selector":  str("Limit to first CSS match, overriding modal focus"),
+				"view":      map[string]any{"type": "string", "enum": []string{"auto", "actions", "viewport", "full"}, "description": "Auto limits long pages to viewport. actions keeps controls, feedback and row context."},
+				"max_chars": num("Output budget 256-12500"),
+				"delta":     boolean("Only changes since last matching snapshot, or full on first read"),
+				"audit":     boolean("Return only possible layout, focus and blocked-control issues"),
+				"details":   boolean("Include link URLs and page metadata"),
+				"tab_id":    str("Optional tab ID (defaults to active tab)"),
 			}),
 		},
 		{
 			Name:        "browser_click",
-			Description: "Click an element by snapshot ref (e.g. 'e3'), CSS selector, or viewport coordinates (x, y).",
+			Description: "Click by ref, selector or viewport x/y. Returns current status, recent requests and new errors.",
 			InputSchema: obj(map[string]any{
+				"target":       target,
 				"ref":          str("Element ref from browser_snapshot (e.g. 'e3')"),
 				"selector":     str("CSS selector fallback when ref is omitted"),
 				"x":            num("Viewport X coordinate (when clicking by coordinates)"),
@@ -104,6 +131,7 @@ func browserMCPTools() []mcpToolDef {
 			Name:        "browser_type",
 			Description: "Type text into an input/textarea/contenteditable element by ref or CSS selector (or currently focused element).",
 			InputSchema: obj(map[string]any{
+				"target":   target,
 				"text":     str("Text to type"),
 				"ref":      str("Element ref from browser_snapshot"),
 				"selector": str("CSS selector fallback"),
@@ -136,14 +164,19 @@ func browserMCPTools() []mcpToolDef {
 			Name:        "browser_screenshot",
 			Description: "Take a PNG screenshot of the built-in browser page. Returns both the image for visual inspection and a local file path you can embed as Markdown.",
 			InputSchema: obj(map[string]any{
+				"ref":       str("Crop PNG to snapshot ref"),
+				"selector":  str("Crop to CSS match"),
+				"clip":      obj(map[string]any{"x": num("Page CSS x"), "y": num("Page CSS y"), "width": num("CSS width"), "height": num("CSS height")}, "x", "y", "width", "height"),
 				"full_page": boolean("Capture full scrollable page instead of viewport only"),
 				"tab_id":    str("Optional tab ID"),
 			}),
 		},
 		{
 			Name:        "browser_console",
-			Description: "Read captured browser console logs, uncaught JS exceptions, and network requests/errors for the tab.",
+			Description: "Read deduplicated logs and request IDs. Reuse cursor as since, or pass request_id for redacted JSON.",
 			InputSchema: obj(map[string]any{
+				"since":       num("Only entries after this tab cursor"),
+				"request_id":  str("Get redacted JSON request/response detail by network ID"),
 				"only_errors": boolean("Only return warnings/errors and failed network requests (status >= 400 or network error)"),
 				"clear":       boolean("Clear captured logs after reading"),
 				"tab_id":      str("Optional tab ID"),
@@ -159,10 +192,14 @@ func browserMCPTools() []mcpToolDef {
 		},
 		{
 			Name:        "browser_wait",
-			Description: "Wait for visible text, a CSS selector, a URL substring, or a fixed delay (up to 15000ms).",
+			Description: "Wait for all supplied conditions, or delay up to 15000ms.",
 			InputSchema: obj(map[string]any{
 				"text":         str("Wait until this text appears on the page"),
 				"selector":     str("Wait until this CSS selector matches a visible element"),
+				"hidden":       boolean("Wait until selector disappears"),
+				"stable":       boolean("Wait for layout and short requests to settle"),
+				"network":      str("Wait for a completed request URL containing this text"),
+				"since":        num("Only requests after this tab cursor"),
 				"url_contains": str("Wait until location.href contains this substring"),
 				"ms":           num("Fixed wait duration in milliseconds (max 15000)"),
 				"timeout_ms":   num("Maximum wait timeout in milliseconds (default 8000, max 15000)"),
@@ -360,6 +397,12 @@ func (m *browserMCPServer) callTool(ctx context.Context, name string, argsRaw js
 	}
 
 	switch name {
+	case "browser_batch":
+		result, err := m.runBatch(ctx, argsRaw)
+		if err != nil {
+			return nil, err
+		}
+		return textResult(result), nil
 	case "browser_open":
 		var a struct {
 			URL    string `json:"url"`
@@ -406,15 +449,31 @@ func (m *browserMCPServer) callTool(ctx context.Context, name string, argsRaw js
 
 	case "browser_snapshot":
 		var a struct {
-			TabID string `json:"tab_id"`
+			View     string `json:"view"`
+			MaxChars int    `json:"max_chars"`
+			TabID    string `json:"tab_id"`
+			Selector string `json:"selector"`
+			Delta    bool   `json:"delta"`
+			Audit    bool   `json:"audit"`
+			Details  bool   `json:"details"`
 		}
-		_ = json.Unmarshal(argsRaw, &a)
+		if err := json.Unmarshal(argsRaw, &a); err != nil {
+			return nil, fmt.Errorf("快照参数无效: %w", err)
+		}
+		if a.View == "" {
+			a.View = "auto"
+		}
+		if a.View != "auto" && a.View != "actions" && a.View != "viewport" && a.View != "full" || a.MaxChars != 0 && (a.MaxChars < 256 || a.MaxChars > 12500) {
+			return nil, fmt.Errorf("快照模式或字符预算无效")
+		}
 		m.setOverlay(ctx, "Inspecting...")
-		raw, err := m.exec.call(ctx, browserShellReq{Op: "snapshot", TabID: a.TabID})
+		defer m.setOverlay(ctx, "Thinking...")
+		raw, err := m.exec.call(ctx, browserShellReq{Op: "snapshot", TabID: a.TabID,
+			Selector: a.Selector, View: a.View, MaxChars: a.MaxChars, SnapshotDelta: a.Delta, SnapshotDetails: a.Details, Audit: a.Audit})
 		if err != nil {
 			return nil, err
 		}
-		m.setOverlay(ctx, "Thinking...")
+
 		var snap struct {
 			Tree string `json:"tree"`
 		}
@@ -425,19 +484,21 @@ func (m *browserMCPServer) callTool(ctx context.Context, name string, argsRaw js
 
 	case "browser_click":
 		var a struct {
-			Ref         string   `json:"ref"`
-			Selector    string   `json:"selector"`
-			X           *float64 `json:"x"`
-			Y           *float64 `json:"y"`
-			DoubleClick bool     `json:"double_click"`
-			RightClick  bool     `json:"right_click"`
-			TabID       string   `json:"tab_id"`
+			Target      *browserTarget `json:"target"`
+			Ref         string         `json:"ref"`
+			Selector    string         `json:"selector"`
+			X           *float64       `json:"x"`
+			Y           *float64       `json:"y"`
+			DoubleClick bool           `json:"double_click"`
+			RightClick  bool           `json:"right_click"`
+			TabID       string         `json:"tab_id"`
 		}
 		if err := json.Unmarshal(argsRaw, &a); err != nil {
 			return nil, fmt.Errorf("参数格式无效：%w", err)
 		}
 		req := browserShellReq{
 			Op:          "click",
+			Target:      a.Target,
 			TabID:       a.TabID,
 			Ref:         strings.TrimSpace(a.Ref),
 			Selector:    strings.TrimSpace(a.Selector),
@@ -447,32 +508,42 @@ func (m *browserMCPServer) callTool(ctx context.Context, name string, argsRaw js
 		if a.X != nil && a.Y != nil {
 			req.X, req.Y, req.HasXY = *a.X, *a.Y, true
 		}
-		if req.Ref == "" && req.Selector == "" && !req.HasXY {
+		if err := a.Target.validate(a.Ref, a.Selector, a.X != nil || a.Y != nil); err != nil {
+			return nil, err
+		}
+		if req.Target == nil && req.Ref == "" && req.Selector == "" && !req.HasXY {
 			return nil, fmt.Errorf("请提供 ref、selector 或 x/y 坐标")
 		}
 		m.setOverlay(ctx, "Clicking...")
+		defer m.setOverlay(ctx, "Thinking...")
 		raw, err := m.exec.call(ctx, req)
 		if err != nil {
 			return nil, err
 		}
-		m.setOverlay(ctx, "Thinking...")
+
 		return jsonText(raw), nil
 
 	case "browser_type":
 		var a struct {
-			Text     string `json:"text"`
-			Ref      string `json:"ref"`
-			Selector string `json:"selector"`
-			Clear    bool   `json:"clear"`
-			Submit   bool   `json:"submit"`
-			TabID    string `json:"tab_id"`
+			Target   *browserTarget `json:"target"`
+			Text     string         `json:"text"`
+			Ref      string         `json:"ref"`
+			Selector string         `json:"selector"`
+			Clear    bool           `json:"clear"`
+			Submit   bool           `json:"submit"`
+			TabID    string         `json:"tab_id"`
 		}
 		if err := json.Unmarshal(argsRaw, &a); err != nil {
 			return nil, fmt.Errorf("参数格式无效：%w", err)
 		}
+		if err := a.Target.validate(a.Ref, a.Selector, false); err != nil {
+			return nil, err
+		}
 		m.setOverlay(ctx, "Typing...")
+		defer m.setOverlay(ctx, "Thinking...")
 		raw, err := m.exec.call(ctx, browserShellReq{
 			Op:       "type",
+			Target:   a.Target,
 			TabID:    a.TabID,
 			Text:     a.Text,
 			Ref:      strings.TrimSpace(a.Ref),
@@ -483,7 +554,7 @@ func (m *browserMCPServer) callTool(ctx context.Context, name string, argsRaw js
 		if err != nil {
 			return nil, err
 		}
-		m.setOverlay(ctx, "Thinking...")
+
 		return jsonText(raw), nil
 
 	case "browser_key":
@@ -495,11 +566,12 @@ func (m *browserMCPServer) callTool(ctx context.Context, name string, argsRaw js
 			return nil, fmt.Errorf("请提供有效的按键名称")
 		}
 		m.setOverlay(ctx, "Pressing "+a.Key+"...")
+		defer m.setOverlay(ctx, "Thinking...")
 		raw, err := m.exec.call(ctx, browserShellReq{Op: "key", Key: a.Key, TabID: a.TabID})
 		if err != nil {
 			return nil, err
 		}
-		m.setOverlay(ctx, "Thinking...")
+
 		return jsonText(raw), nil
 
 	case "browser_scroll":
@@ -528,16 +600,24 @@ func (m *browserMCPServer) callTool(ctx context.Context, name string, argsRaw js
 
 	case "browser_screenshot":
 		var a struct {
-			FullPage bool   `json:"full_page"`
-			TabID    string `json:"tab_id"`
+			Ref      string       `json:"ref"`
+			Selector string       `json:"selector"`
+			Clip     *browserClip `json:"clip"`
+			FullPage bool         `json:"full_page"`
+			TabID    string       `json:"tab_id"`
 		}
-		_ = json.Unmarshal(argsRaw, &a)
+		if err := json.Unmarshal(argsRaw, &a); err != nil {
+			return nil, err
+		}
+		if err := validateBrowserCrop(a.Ref, a.Selector, a.Clip, a.FullPage); err != nil {
+			return nil, err
+		}
 		m.setOverlay(ctx, "Capturing...")
-		raw, err := m.exec.call(ctx, browserShellReq{Op: "screenshot", FullPage: a.FullPage, TabID: a.TabID})
+		defer m.setOverlay(ctx, "Thinking...")
+		raw, err := m.exec.call(ctx, browserShellReq{Op: "screenshot", Ref: a.Ref, Selector: a.Selector, Clip: a.Clip, FullPage: a.FullPage, TabID: a.TabID})
 		if err != nil {
 			return nil, err
 		}
-		m.setOverlay(ctx, "Thinking...")
 		var shot struct {
 			Data  string `json:"data"`
 			URL   string `json:"url"`
@@ -564,9 +644,21 @@ func (m *browserMCPServer) callTool(ctx context.Context, name string, argsRaw js
 			OnlyErrors bool   `json:"only_errors"`
 			Clear      bool   `json:"clear"`
 			TabID      string `json:"tab_id"`
+			Since      uint64 `json:"since"`
+			RequestID  string `json:"request_id"`
 		}
-		_ = json.Unmarshal(argsRaw, &a)
-		raw, err := m.exec.call(ctx, browserShellReq{Op: "logs", OnlyErrors: a.OnlyErrors, Clear: a.Clear, TabID: a.TabID})
+		if err := json.Unmarshal(argsRaw, &a); err != nil {
+			return nil, err
+		}
+		req := browserShellReq{Op: "logs", OnlyErrors: a.OnlyErrors, Clear: a.Clear, TabID: a.TabID, Since: a.Since, Compact: true}
+		if a.RequestID != "" {
+			if a.Clear || a.OnlyErrors || a.Since != 0 {
+				return nil, fmt.Errorf("请求详情不能同时筛选或清空日志")
+			}
+			req.Op = "networkDetail"
+			req.RequestID = a.RequestID
+		}
+		raw, err := m.exec.call(ctx, req)
 		if err != nil {
 			return nil, err
 		}
@@ -590,65 +682,11 @@ func (m *browserMCPServer) callTool(ctx context.Context, name string, argsRaw js
 		return jsonText(raw), nil
 
 	case "browser_wait":
-		var a struct {
-			Text        string `json:"text"`
-			Selector    string `json:"selector"`
-			URLContains string `json:"url_contains"`
-			MS          int    `json:"ms"`
-			TimeoutMS   int    `json:"timeout_ms"`
-			TabID       string `json:"tab_id"`
+		result, err := m.waitForBrowser(ctx, argsRaw)
+		if err != nil {
+			return nil, err
 		}
-		_ = json.Unmarshal(argsRaw, &a)
-		if a.Text == "" && a.Selector == "" && a.URLContains == "" {
-			delay := min(max(a.MS, 100), 15000)
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(time.Duration(delay) * time.Millisecond):
-				return textResult(fmt.Sprintf("Waited %dms", delay)), nil
-			}
-		}
-		timeout := a.TimeoutMS
-		if timeout <= 0 {
-			timeout = 8000
-		}
-		timeout = min(timeout, 15000)
-		deadline := time.Now().Add(time.Duration(timeout) * time.Millisecond)
-		condPayload, _ := json.Marshal(map[string]any{
-			"text":        a.Text,
-			"selector":    a.Selector,
-			"urlContains": a.URLContains,
-		})
-		checkExpr := `((c) => {
-			if (c.urlContains && !location.href.includes(c.urlContains)) return false;
-			if (c.selector) {
-				const el = document.querySelector(c.selector);
-				if (!el) return false;
-				const r = el.getBoundingClientRect();
-				if (r.width <= 0 || r.height <= 0) return false;
-			}
-			if (c.text && !(document.body?.innerText || '').includes(c.text)) return false;
-			return true;
-		})(` + string(condPayload) + `)`
-		for {
-			raw, err := m.exec.call(ctx, browserShellReq{Op: "eval", Expression: checkExpr, TabID: a.TabID})
-			if err == nil {
-				var res struct {
-					Value bool `json:"value"`
-				}
-				if json.Unmarshal(raw, &res) == nil && res.Value {
-					return textResult("Condition satisfied"), nil
-				}
-			}
-			if time.Now().After(deadline) {
-				return nil, fmt.Errorf("等待超时（%dms）：条件尚未满足", timeout)
-			}
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(250 * time.Millisecond):
-			}
-		}
+		return textResult(result), nil
 
 	default:
 		return nil, fmt.Errorf("未知工具: %s", name)
