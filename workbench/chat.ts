@@ -815,10 +815,23 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   }, { flush: 'sync' })
   // 将 @ 提及或自然语言委派中的 Agent 别称规范化为标准名称。
+  const agentToken = String.raw`claude(?:\s+code)?|codex|antigravity|agy|gpt|gemini|anti`
+  const agentMentionEnd = new RegExp(String.raw`(?<![\w@./-])@(?:${agentToken})$`, 'i')
+  const delegationPatterns = [
+    // 1. 显式 @ 提及
+    new RegExp(String.raw`(?<![\w@./-])@(${agentToken})(?![\w./-])`, 'gi'),
+    // 2. 中文委派动词（支持单 Agent 或“让 A 和 B 分别/一起检查”并列委派）
+    new RegExp(String.raw`(?:让|请|叫|找|派|拉|喊|交给|委托|委派|安排|指派|由)\s*(${agentToken})(?![\w./-])(?:\s*(?:和|跟|与|、)\s*(${agentToken})(?![\w./-]))?\s*(?:一起|同步|并行|同时|顺便|帮忙|帮我|再|去|也|分别|先|单独|独立|协助|分工){0,2}\s*(?=(?:来|商量|讨论|负责|做|处理|完成|实现|开发|写|编写|分析|检查|审核|审查|评审|测试|验证|排查|修复|修改|看|看看|总结|对比|协助|执行|设计|解决|优化|重构|调研|评估|核对|补|补充|跑|运行|查|找|review|check|audit|test|fix|write|analyze|inspect|implement|$))`, 'gi'),
+    // 3. 中文联合协作句式：和/跟/与 <agent> 一起/并行/协作/分工/同步/同时/合作
+    new RegExp(String.raw`(?:和|跟|与)\s*(${agentToken})(?![\w./-])\s*(?:商量|讨论|一起|并行|协作|分工|同步|同时|合作)`, 'gi'),
+    // 4. 英文自然委派句式：ask / have / let / delegate to <agent>
+    new RegExp(String.raw`(?<![\w-])(?:ask|have|let|delegate(?:\s+(?:this|it|that))?\s+to)\s+(${agentToken})(?![\w./-])(?:\s+(?:to|and|help|review|check|audit|test|fix|write|analyze|inspect|implement|investigate|compare|verify|handle|work|look)\b)?`, 'gi'),
+  ]
+
   function normalizeAgentToken(raw: string): 'Codex' | 'Claude Code' | 'Antigravity' {
     const token = raw.trim().toLowerCase()
     if (token.startsWith('claude')) return 'Claude Code'
-    if (token === 'codex') return 'Codex'
+    if (token === 'codex' || token === 'gpt') return 'Codex'
     return 'Antigravity'
   }
   // 判断匹配片段前是否出现中英文否定词，避免“不要让 Claude…”误触发子线程。
@@ -872,17 +885,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (canonical !== lead && !dismissed.has(canonical)) names.add(canonical)
     }
     draft.value?.selectedCollaborators?.forEach(addAgent)
-    const patterns = [
-      // 1. 显式 @ 提及：@Claude Code / @Claude / @Codex / @Antigravity / @agy
-      /(?<![\w@./-])@(claude(?:\s+code)?|codex|antigravity|agy)(?![\w./-])/gi,
-      // 2. 中文委派动词（支持单 Agent 或“让 A 和 B 分别/一起检查”并列委派）
-      /(?:让|请|叫|找|派|拉|喊|交给|委托|委派|安排|指派|由)\s*(claude(?:\s+code)?|codex|antigravity|agy)(?![\w./-])(?:\s*(?:和|跟|与|、)\s*(claude(?:\s+code)?|codex|antigravity|agy)(?![\w./-]))?\s*(?:一起|同步|并行|同时|顺便|帮忙|帮我|再|去|也|分别|先|单独|独立|协助|分工){0,2}\s*(?=(?:来|负责|做|处理|完成|实现|开发|写|编写|分析|检查|审核|审查|评审|测试|验证|排查|修复|修改|看|看看|总结|对比|协助|执行|设计|解决|优化|重构|调研|评估|核对|补|补充|跑|运行|查|找|review|check|audit|test|fix|write|analyze|inspect|implement|$))/gi,
-      // 3. 中文联合协作句式：和/跟/与 <agent> 一起/并行/协作/分工/同步/同时/合作
-      /(?:和|跟|与)\s*(claude(?:\s+code)?|codex|antigravity|agy)(?![\w./-])\s*(?:一起|并行|协作|分工|同步|同时|合作)/gi,
-      // 4. 英文自然委派句式：ask / have / let / delegate to <agent>
-      /(?<![\w-])(?:ask|have|let|delegate(?:\s+(?:this|it|that))?\s+to)\s+(claude(?:\s+code)?|codex|antigravity|agy)(?![\w./-])(?:\s+(?:to|and|help|review|check|audit|test|fix|write|analyze|inspect|implement|investigate|compare|verify|handle|work|look)\b)?/gi,
-    ]
-    for (const pattern of patterns) {
+    for (const pattern of delegationPatterns) {
       for (const match of text.matchAll(pattern)) {
         if (hasNegationBefore(text, match.index ?? 0)) continue
         addAgent(match[1])
@@ -3932,7 +3935,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const quoteOption = ':引用其他对话'
   const suffix = computed(() => {
     const text = draft.value?.text || ''
-    if (/(?<![\w@./-])@(?:claude(?:\s+code)?|codex|antigravity|agy)$/i.test(text)) return null
+    if (agentMentionEnd.test(text)) return null
     return text.match(/(?:^|\s|[\p{Script=Han}，。！？])@([^\s@]*)$/u)
   })
   // 子序列匹配命令名和功能描述。

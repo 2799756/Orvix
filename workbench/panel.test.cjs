@@ -10476,6 +10476,10 @@ test('自然语言委派意图与 @Agent 识别：中英文多句式、@agy、�
   assert.equal(vm.active.Lead, 'Codex')
 
   const positiveCases = [
+    ['@Gemini @anti @GPT', ['Codex', 'Antigravity']],
+    ['找anti商量一下', ['Codex', 'Antigravity']],
+    ['和 Gemini 讨论方案', ['Codex', 'Antigravity']],
+    ['ask ANTI to review', ['Codex', 'Antigravity']],
     ['@agy 顺便看一下前端样式', ['Codex', 'Antigravity']],
     ['让 Claude 帮忙审查一下边界条件', ['Codex', 'Claude Code']],
     ['找 Antigravity 同步调研一下实现方案', ['Codex', 'Antigravity']],
@@ -10492,6 +10496,8 @@ test('自然语言委派意图与 @Agent 识别：中英文多句式、@agy、�
   }
 
   const negativeCases = [
+    '不要找 Gemini 商量',
+    '比较 GPT 和 Gemini，检查 @anti-virus 和 @gemini.ts',
     '不要让 Claude 修改这里的实现',
     '别 @Antigravity，先只看本地日志',
     "don't ask claude to touch this file",
@@ -10530,6 +10536,11 @@ test('自然语言委派意图与 @Agent 识别：中英文多句式、@agy、�
   vm.draft.text = ''
   vm.draft.text = '让 Claude 帮忙审查一下边界条件'
   assert.deepEqual([...vm.team], ['Codex', 'Claude Code'])
+  vm.active.Lead = 'Antigravity'
+  for (const text of ['你找gpt 商量一下', '@GPT', '让 Gemini 和 gpt 分别检查']) {
+    vm.draft.text = text
+    assert.deepEqual([...vm.team], ['Antigravity', 'Codex'], text)
+  }
 })
 
 test('侧栏隐藏子线程和徽标，顶部显示子代理列表', async () => {

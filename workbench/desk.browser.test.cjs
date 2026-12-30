@@ -502,6 +502,12 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       if(last.bottom>$('.chatCanvas .isUser').getBoundingClientRect().top&&first.left<canvas.right)throw Error('列表挡住首条消息')
       if(body.width>=canvas.width+280&&(first.left<canvas.right||list.firstElementChild.getBoundingClientRect().top>body.top+16))throw Error('宽屏子代理入口未放在正文右上侧')
       if(singleChild){
+        const composer=$('.composerInput')
+        composer.focus()
+        composer.value='找 GPT 商量一下';composer.dispatchEvent(new Event('input',{bubbles:true}));await wait()
+        if(!$('.collaboratorPill')?.innerText.includes('Codex')||document.activeElement!==composer)throw Error('GPT 别名未识别或丢失焦点')
+        composer.value='';composer.dispatchEvent(new Event('input',{bubbles:true}));await wait()
+        if($('.collaboratorPill'))throw Error('清空草稿后仍有协作者')
         const pick=$('[aria-label="添加本轮协作者"]')
         pick.value='Codex';pick.dispatchEvent(new Event('change',{bubbles:true}));await wait()
         if(!$('.collaboratorPill')?.innerText.includes('Codex')||document.activeElement!==$('.composerInput'))throw Error('选择协作者后未聚焦')
