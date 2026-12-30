@@ -310,6 +310,7 @@ export type Draft = {
   plan?: boolean
   pendingSwitch?: PendingSwitch
   switchBackup?: SwitchDraftBackup
+  selectedCollaborators?: string[]
   dismissedCollaborators?: string[]
   ce: string
   ae: string

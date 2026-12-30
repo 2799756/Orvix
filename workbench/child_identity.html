@@ -1,9 +1,5 @@
-<span class="agentIcon sm" :data-agent="row.lead" :title="row.lead" v-html="agentIconSvg(row.lead)"></span>
-<span class="childIdentity">
-  <strong class="subtaskHeadAgent" :title="row.title">{{ row.title }}</strong>
-  <span class="subtaskHeadSub" :title="row.identity">{{ row.identity }}</span>
-</span>
-<span class="subtaskStatusBadge" :class="row.statusKey">
-  <i v-if="row.statusKey==='running' || row.statusKey==='waiting'" class="subtaskLiveDot" aria-hidden="true"></i>
-  {{ row.statusLabel }}
-</span>
+<span class="agentIcon xs" :data-agent="row.lead" :title="row.lead" v-html="agentIconSvg(row.lead)"></span>
+<span class="childTitle">{{ row.title }}</span>
+<svg v-if="row.statusKey==='done'" class="childDone" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" :aria-label="row.statusLabel"><path d="m3 8 3 3 7-7"/></svg>
+<i v-else-if="row.statusKey==='running'" class="subtaskLiveDot" role="img" :aria-label="row.statusLabel"></i>
+<span v-else class="childStatus" :class="row.statusKey">{{ row.statusLabel }}</span>

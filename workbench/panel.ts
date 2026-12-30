@@ -50,7 +50,7 @@ function createChannel(){
   const saved = ref<Session[]>([])
   const empty = ref<Session[]>([])
   const drafts = ref<Record<number, Draft>>({})
-  type PendingSend = { seq: number; text: string; prompt?: string; files?: Draft['files']; images?: string[]; prevMsgCount?: number }
+  type PendingSend = { seq: number; text: string; prompt?: string; selectedCollaborators?: string[]; dismissedCollaborators?: string[]; files?: Draft['files']; images?: string[]; prevMsgCount?: number }
   const pending = ref(new Map<number, PendingSend>())
   const restoredSends = new WeakMap<Draft, PendingSend>()
   const cliDefaults = ref<Record<string, { Model?: string; Effort?: string; Fast?: boolean }>>({})
@@ -118,6 +118,8 @@ function createState(channel=createChannel(),paneID=0, displayMessages?:()=>Mess
     const request = pending.value.get(id)
     const d = drafts.value[id]
     if (request?.prompt !== undefined && d && !d.text) {
+      d.selectedCollaborators = request.selectedCollaborators
+      d.dismissedCollaborators = request.dismissedCollaborators
       d.text = request.text
       if (disconnected) channel.restoredSends.set(d, request)
     }

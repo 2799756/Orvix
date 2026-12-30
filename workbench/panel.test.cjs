@@ -2728,6 +2728,29 @@ test('诊断合并官方数据，模型能力和最近收藏分组无重复',()=
   assert.equal(vm.modelGroups('Codex')[0].items.length,0)
 })
 
+test('手选协作者只参与本轮，拒发恢复且回执不覆盖新选择',()=>{
+  const {vm,window,actions}=panel()
+  const chat={...vm.active,ID:401,Lead:'Codex',Status:'已完成',SendID:1}
+  const packet={Chats:[chat],Selected:401,State:{Projects:[{ID:chat.Project,Name:'项目'}]}}
+  window.receiveWorkspace(packet)
+  vm.addCollaborator('Claude Code')
+  vm.draft.text='审查改动'
+  vm.send(vm.active)
+  const first=actions.at(-1)
+  assert.equal(first.Request.Helper,'Claude Code')
+  assert.equal(first.Request.Prompt,'审查改动')
+  assert.deepEqual([...vm.team],['Codex'])
+  window.receiveWorkspace({...packet,ProcessedSend:first.SendID})
+  assert.equal(vm.draft.text,'审查改动')
+  assert.deepEqual([...vm.team],['Codex','Claude Code'])
+  vm.send(vm.active)
+  const retry=actions.at(-1)
+  vm.draft.text='新一轮'
+  vm.addCollaborator('Antigravity')
+  window.receiveWorkspace({...packet,ProcessedSend:retry.SendID,Chats:[{...chat,SendID:retry.SendID}]})
+  assert.deepEqual([...vm.team],['Codex','Antigravity'])
+})
+
 test('按消息识别协作者，排除自己、重复点名、代码、路径和普通讨论',()=>{
   const {vm}=panel()
   vm.draft.text='@Claude 看一下，@Claude Code 复核 @Codex 汇总'
@@ -9333,7 +9356,7 @@ test('模型菜单内的权限子视图支持卡内切换、定位、键盘导�
   assert.match(vm.notice, /不支持工具权限/)
 })
 
-test('协作者账号选择器内联至只读协作者条，且已发送会话切换协作者账号时保留原主 Agent 与非默认账号', async () => {
+test('协作者账号选择器内联至输入工具栏，且已发送会话切换协作者账号时保留原主 Agent 与非默认账号', async () => {
   const { vm, window } = panel()
   const packet = {
     InstanceReady: true,
@@ -9356,11 +9379,11 @@ test('协作者账号选择器内联至只读协作者条，且已发送会话�
   vm.create('p')
   const draftId = vm.current
 
-  // 1. 点名多账号协作者时，协作者条内联展示可关闭子线程胶囊与协作者账号下拉框；模型按钮与模型弹层不重复渲染。
+  // 1. 点名多账号协作者时，输入工具栏展示可关闭子线程胶囊与协作者账号下拉框；模型按钮与模型弹层不重复渲染。
   vm.draft.text = '@Claude Code 协助审查一下'
   vm.toggleAgentPopover()
   const html = await renderPanel(vm)
-  assert.match(html, /class="composerNote info collaboratorNote"[\s\S]*将启动子线程：[\s\S]*class="collaboratorPill"[\s\S]*Claude Code[\s\S]*aria-label="取消派生 Claude Code 子线程"[\s\S]*aria-label="Claude Code 协作者账号"[\s\S]*审阅 Claude[\s\S]*备用 Claude/)
+  assert.match(html, /class="composerLeft"[\s\S]*class="collaboratorPill"[\s\S]*Claude Code[\s\S]*aria-label="取消派生 Claude Code 子线程"[\s\S]*aria-label="Claude Code 协作者账号"[\s\S]*审阅 Claude[\s\S]*备用 Claude/)
   assert.doesNotMatch(html, /class="pickerAccounts"|class="miniNum"/)
   vm.closePopovers()
 
@@ -10108,11 +10131,25 @@ test('自然语言委派意图与 @Agent 识别：中英文多句式、@agy、�
     assert.deepEqual([...vm.team], ['Codex'], '否定/隔离防护失败: ' + text)
   }
 
+  vm.draft.text='检查边界'
+  vm.addCollaborator('Claude Code')
+  vm.addCollaborator('Claude Code')
+  vm.addCollaborator('Antigravity')
+  assert.deepEqual([...vm.team], ['Codex','Claude Code','Antigravity'])
+  assert.equal(vm.draft.text,'检查边界')
+  vm.dismissCollaborator('Claude Code')
+  assert.deepEqual([...vm.collaboratorChoices],['Claude Code'])
+  vm.addCollaborator('Claude Code')
+  assert.deepEqual([...vm.team], ['Codex','Antigravity','Claude Code'])
+  vm.draft.text=''
+  assert.deepEqual([...vm.team], ['Codex'])
+
   // 胶囊 × 一键取消派生协作者，不改写用户草稿，清空草稿后自动复位。
   vm.draft.text = '让 Claude 和 Antigravity 分别检查前端和后端'
   assert.deepEqual([...vm.team], ['Codex', 'Claude Code', 'Antigravity'])
   const pillsHtml = await renderPanel(vm)
-  assert.match(pillsHtml, /将启动子线程：[\s\S]*aria-label="取消派生 Claude Code 子线程"[\s\S]*aria-label="取消派生 Antigravity 子线程"/)
+  assert.doesNotMatch(pillsHtml, /collaboratorNote|将启动子线程/)
+  assert.match(pillsHtml, /class="composerLeft"[\s\S]*aria-label="取消派生 Claude Code 子线程"[\s\S]*aria-label="取消派生 Antigravity 子线程"/)
   vm.dismissCollaborator('Claude Code')
   assert.deepEqual([...vm.team], ['Codex', 'Antigravity'])
   assert.equal(vm.draft.text, '让 Claude 和 Antigravity 分别检查前端和后端')
@@ -10121,7 +10158,7 @@ test('自然语言委派意图与 @Agent 识别：中英文多句式、@agy、�
   assert.deepEqual([...vm.team], ['Codex', 'Claude Code'])
 })
 
-test('侧栏隐藏子线程和徽标，右侧直接悬浮显示子代理列表', async () => {
+test('侧栏隐藏子线程和徽标，顶部显示子代理列表', async () => {
   const { vm, window } = panel()
   const parent = {
     ID: 700, Project: 'p', Title: '主对话 · 重构调度器', Lead: 'Codex', Profile: 'Codex',
@@ -10226,7 +10263,8 @@ test('内联子线程卡片、右侧分栏抽屉直接续聊与审批、Esc 关�
   assert.equal(vm.activeSubtask.ID, 802)
   assert.equal(vm.canSyncSubtask(vm.activeSubtask), true)
   const drawerHtml = await renderPanel(vm)
-  assert.match(drawerHtml, /class="subtaskDrawer"[\s\S]*class="subtaskHeadRow"[\s\S]*data-agent="Antigravity"[\s\S]*验证前端布局[\s\S]*Antigravity · Gemini Pro[\s\S]*class="subtaskStatusBadge done"[\s\S]*已完成[\s\S]*同步回主对话[\s\S]*宽屏分栏与窄屏滑覆正常/)
+  assert.doesNotMatch(drawerHtml, /subtaskDrawerHead|subtaskHeadRow/)
+  assert.match(drawerHtml, /class="childBar"[\s\S]*验证前端布局 · Antigravity · Gemini Pro · 已完成[\s\S]*同步回主对话[\s\S]*class="subtaskDrawer"[\s\S]*宽屏分栏与窄屏滑覆正常/)
 
   // 2. 子线程权限列表按目标 Agent 能力收窄（Claude Code 不含 review，Antigravity 含 accept-edits/auto）。
   assert.equal(vm.subtaskPermissionOptions(vm.saved.find(s => s.ID === 801)).some(o => o.id === 'review'), false)

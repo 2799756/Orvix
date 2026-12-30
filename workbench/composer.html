@@ -272,30 +272,6 @@
                 </div>
               </section>
               </Transition>
-              <div v-if="team.length>1" class="composerNote info collaboratorNote">
-                <div class="collaboratorPills">
-                  <span class="collaboratorLeadLabel">将启动子线程：</span>
-                  <span v-for="agent in team.slice(1)" :key="agent" class="collaboratorPill">
-                    <span class="agentIcon xs" :data-agent="agent" v-html="agentIconSvg(agent)"></span>
-                    <span>{{ agent }}</span>
-                    <button type="button" class="collaboratorPillClose" :title="'取消派生 ' + agent + ' 子线程'" :aria-label="'取消派生 ' + agent + ' 子线程'" @click="dismissCollaborator(agent)">
-                      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
-                    </button>
-                  </span>
-                  <span class="collaboratorSummary">· 由 {{ activeLead }} 汇总</span>
-                </div>
-                <div v-if="collaboratorSwitchableAgents.length" class="collaboratorAccounts instancePick">
-                  <label v-for="agent in collaboratorSwitchableAgents" :key="agent">
-                    <span>{{ agent }}</span>
-                    <select class="selectCtrl" :aria-label="agent + ' 协作者账号'" :disabled="busy(active)"
-                            :title="providers.has(active.ID) ? '切换协作者账号将新建会话' : '选择协作者账号'"
-                            :value="instances.accountFor(agent)" @change="switchAccount($event.target.value, agent)">
-                      <option v-for="p in instances.configs.filter(p => !!p.Claude === (agent === 'Claude Code') && !p.Disabled)" :key="p.Name"
-                              :disabled="instances.health[p.Name]?.Authenticating" :value="p.Name">{{ p.Label || p.Name }}</option>
-                    </select>
-                  </label>
-                </div>
-              </div>
 
                 <div class="attachStrip" v-if="desk.reading||draft.uploadStatus||draft.images.length||draft.files.length">
                   <span v-if="draft.uploadStatus" role="status" class="attachFileChip"><span class="attachFileName">{{ draft.uploadStatus }}</span></span>
@@ -362,6 +338,29 @@
                         <span v-if="effectiveEffort(activeLead)" class="effortBadge">{{ formatEffortShort(effectiveEffort(activeLead)) }}</span>
                       </template>
                     </button>
+                    <span v-for="agent in team.slice(1)" :key="agent" class="collaboratorPill" :title="agent+' 协作，由 '+activeLead+' 汇总'">
+                      <span class="agentIcon xs" :data-agent="agent" v-html="agentIconSvg(agent)"></span>
+                      <span>{{ agent }}</span>
+                      <button type="button" class="collaboratorPillClose" :title="'取消派生 ' + agent + ' 子线程'" :aria-label="'取消派生 ' + agent + ' 子线程'" @click="dismissCollaborator(agent); editor?.focus()">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+                      </button>
+                      <select v-if="collaboratorSwitchableAgents.includes(agent)" class="selectCtrl" :aria-label="agent + ' 协作者账号'" :disabled="busy(active)"
+                              :title="providers.has(active.ID) ? '切换协作者账号将新建会话' : '选择协作者账号'"
+                              :value="instances.accountFor(agent)" @change="switchAccount($event.target.value, agent)">
+                        <option v-for="p in instances.configs.filter(p => !!p.Claude === (agent === 'Claude Code') && !p.Disabled)" :key="p.Name"
+                                :disabled="instances.health[p.Name]?.Authenticating" :value="p.Name">{{ p.Label || p.Name }}</option>
+                      </select>
+                    </span>
+                    <label v-if="collaboratorChoices.length && !draft.images.length" class="directoryPick chipBtn" title="添加本轮协作者">
+                      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                        <circle cx="7" cy="6" r="3"/><path d="M1.5 16c0-6 11-6 11 0M15.5 6v6m-3-3h6"/>
+                      </svg>
+                      <span v-if="team.length===1">协作</span>
+                      <select aria-label="添加本轮协作者" value="" @change="addCollaborator($event.target.value); $event.target.value=''">
+                        <option disabled value="">添加协作者</option>
+                        <option v-for="agent in collaboratorChoices" :key="agent" :value="agent">{{agent}}</option>
+                      </select>
+                    </label>
                     <button v-if="draft.plan" type="button" class="chipBtn on" :disabled="busy(active)" title="退出本轮只读计划" @click="draft.plan=false">
                       <span>只读计划</span>
                       <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>

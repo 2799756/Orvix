@@ -4,32 +4,6 @@
   <div class="deskGrip" role="separator" aria-orientation="vertical" aria-label="调整子代理分屏宽度"
        title="拖动调整宽度，双击恢复默认" @pointerdown.prevent="desk.resize($event,true)"
        @dblclick="desk.childWidth=42; desk.childOverlayWidth=100"></div>
-  <header class="subtaskDrawerHead">
-    <div class="subtaskHeadRow">
-      <template v-if="openChildRow" v-for="row in [openChildRow]" :key="row.ID">
-        <!-- include:child_identity.html -->
-      </template>
-      <div class="subtaskHeadActions">
-        <button
-          type="button"
-          v-if="canSyncSubtask(activeSubtask) || syncingSubtaskId === activeSubtask.ID"
-          class="subtleBtn xs subtaskSyncBtn" aria-label="同步回主对话"
-          :disabled="!canSyncSubtask(activeSubtask)"
-          :title="canSyncSubtask(activeSubtask) ? '将本子线程最新结论写回主对话上下文' : (busy(activeSubtask) ? '子线程仍在执行中' : busy(active) ? '请等待主对话当前轮次结束' : '暂无可同步的已完成结论')"
-          @click="syncSubtask(activeSubtask)"
-        >
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M13 8a5 5 0 0 1-8.5 3.5L3 10m0-2a5 5 0 0 1 8.5-3.5L13 6M3 13v-3h3M13 3v3h-3"/>
-          </svg>
-          <span>{{ syncingSubtaskId === activeSubtask.ID ? '同步中…' : '同步回主对话' }}</span>
-        </button>
-        <button type="button" class="iconBtn xs" title="收起子线程 (Esc)" aria-label="收起子线程" @click="closeSubtaskDrawer()">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
-        </button>
-      </div>
-    </div>
-
-  </header>
 
   <div v-if="activeSubtask.AgyChild && childError" class="subtaskEmptyState">{{ childError }}<button class="subtleBtn" @click="childRetry++">重试</button></div>
   <component :is="ChatPane" :key="activeSubtask.ID" :session-id="activeSubtask.ID" :display-messages="subtaskMessages" />

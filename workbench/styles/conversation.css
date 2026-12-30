@@ -103,11 +103,10 @@
 .promptToggle { display: block; margin-top: 6px; padding: 2px 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--blue); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
 .promptToggle:hover { text-decoration: underline; }
 .steerBadge {
-  display: inline-flex; align-items: center; gap: 3px; margin-right: 8px; padding: 1.5px 8px; vertical-align: 1px;
-  border-radius: var(--radius-pill); background: var(--blue-soft); border: none;
-  color: var(--blue); font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45; white-space: nowrap; user-select: none;
+  display: inline-flex; align-items: center; gap: 2px; margin-right: 6px;
+  color: var(--blue); font-size: .8em; font-weight: var(--fw-medium); line-height: 1.2; white-space: nowrap; user-select: none;
 }
-.steerBadge svg { width: 12.5px; height: 12.5px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.steerBadge svg { width: 1.1em; height: 1.1em; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .msgHoverBar { display: flex; align-items: center; gap: 3px; min-height: 22px; margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); opacity: 0; transition: opacity .14s var(--ease-apple); flex-wrap: wrap; }
 .msgItem:hover .msgHoverBar, .msgItem:focus-within .msgHoverBar { opacity: 1; }
 @media (hover: none) { .msgHoverBar { opacity: 1; } }

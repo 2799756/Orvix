@@ -129,25 +129,6 @@
   background: var(--bg-subtle);
   box-shadow: var(--shadow-drawer);
 }
-.subtaskDrawerHead {
-  flex: none; display: flex; flex-direction: column; gap: 6px;
-  padding: 10px 12px;
-  background: var(--surface); background-image: var(--sheen);
-  border-bottom: 1px solid var(--line);
-}
-.subtaskHeadRow {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
-}
-.childIdentity { display: grid; flex: 1; min-width: 0; gap: 2px; text-align: left; }
-.subtaskHeadAgent {
-  font-size: var(--fs-control); font-weight: var(--fw-medium); color: var(--ink);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
-}
-.subtaskHeadSub {
-  display: block; min-width: 0; width: 100%;
-  font-size: var(--fs-xs); color: var(--muted); line-height: 1.4;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
 .subtaskHeadActions { display: flex; align-items: center; gap: 4px; flex: none; }
 .subtaskSyncBtn {
   display: inline-flex; align-items: center; gap: 4px;
@@ -175,6 +156,7 @@
 }
 /* 宽度不足时覆盖在主对话上方，仍可拖动左边缘。 */
 @container chatSplit (max-width: 679px) {
+  .chatMainColumn.childCovered { visibility: hidden; }
   .subtaskDrawer {
     position: absolute; inset: 0 0 0 auto; z-index: 40;
     width: clamp(min(280px, 100%), var(--child-overlay-width, 100%), 100%);
@@ -183,18 +165,43 @@
   .subtaskDrawer > .deskGrip { left: 0; width: 8px; }
 }
 .subtaskDrawer > .deskGrip { display: block; }
-.chatSplitBody:has(> .childPopover) > .chatMainColumn .chatCanvas {
-  padding-top: var(--child-list-height, 0px);
+.childBar {
+  flex: none; display: flex; align-items: center; gap: 6px; min-width: 0;
+  padding: 0 12px; border-bottom: 1px solid var(--line); container: childBar / inline-size;
 }
-.childPopover {
-  position: absolute; z-index: 45; top: 8px; right: 10px;
-  display: flex; flex-direction: column;
-  width: min(320px, 100% - 20px); max-height: min(360px, 40%);
-  overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius-md);
-  background: var(--surface); box-shadow: var(--shadow-card);
+.childJump {
+  position: relative; display: flex; align-items: center; flex: none; gap: 3px;
+  padding: 4px; font-size: var(--fs-xs); color: var(--muted); border-radius: 5px;
 }
-.childPopover .childList { flex: 0 1 auto; overscroll-behavior: contain; }
-.childPopover .childRow { flex: none; padding: 9px 10px; }
+.childJump select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.childJump:hover, .childJump:focus-within { background: var(--segment-bg); color: var(--ink); }
+.childList {
+  display: flex; gap: 2px; min-width: 0; flex: 1; overflow-x: auto;
+  scrollbar-width: none; scroll-snap-type: x mandatory; container: childTabs / inline-size;
+}
+.childRow {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  max-width: min(220px, 100%); height: 34px; padding: 0 10px;
+  color: var(--muted); font-size: var(--fs-xs); cursor: pointer; scroll-snap-align: start;
+  background: transparent; border: 0; border-radius: 0;
+}
+.childRow:hover, .childRow:focus-visible { background: var(--segment-bg); color: var(--ink); outline-offset: -2px; }
+.childRow[aria-pressed=true] { color: var(--ink); box-shadow: inset 0 -2px var(--blue); }
+.childTitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.childDone { flex: none; width: 13px; height: 13px; color: var(--green); }
+.childStatus { flex: none; font-size: var(--fs-2xs); }
+.childStatus.waiting { color: var(--amber); }
+.childStatus.failed { color: var(--red); }
+@container childTabs (max-width: 340px) {
+  .childRow:not(:only-child) { width: calc(50% - 1px); }
+}
+@container childTabs (max-width: 225px) {
+  .childRow:not(:only-child) { width: 100%; }
+}
+@container childBar (max-width: 520px) {
+  .subtaskSyncBtn span { display: none; }
+  .childRow { padding-inline: 6px; }
+}
 @container workspace (max-width: 560px) {
   .subtaskStrip { margin-left: 0; grid-template-columns: 1fr; }
 }
@@ -209,13 +216,4 @@
   }
 }
 
-.childList { padding: 4px; gap: 2px; }
-.childRow { display: flex; align-items: center; gap: 9px; padding: 12px 10px; text-align: left; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
-.childRow:hover, .childRow:focus-visible { background: var(--blue-soft); }
-.childRow > svg { flex: none; }
-.subtaskDrawer { container: childPane / inline-size; }
-@container childPane (max-width: 420px) {
-  .subtaskSyncBtn span { display: none; }
-  .subtaskHeadRow { gap: 5px; }
-}
 .subtaskDrawer > .deskBody { overflow: hidden; }

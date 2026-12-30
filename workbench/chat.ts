@@ -824,20 +824,32 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const prefix = text.slice(Math.max(0, index - 32), index)
     return /(?:不要|不用|无需|别|禁止|不必|不|没|勿|don['’]t|do\s+not|without|never|no\s+need\s+to)\s*(?:再|让|请|叫|找|派|拉|喊|交给|委托|委派|安排|指派|由|和|跟|与|ask|have|let|delegate(?:\s+(?:this|it|that))?(?:\s+to)?)?\s*$/i.test(prefix)
   }
+  const collaboratorChoices = computed(() => {
+    if (!active.value || active.value.ParentID || !activeLead.value || activeLead.value==='API') return []
+    return ['Codex','Claude Code','Antigravity'].filter(agent => !team.value.includes(agent))
+  })
+  function addCollaborator(agent: string) {
+    const d = draft.value
+    if (!d || !collaboratorChoices.value.includes(agent)) return
+    d.dismissedCollaborators = d.dismissedCollaborators?.filter(name => name!==agent)
+    d.selectedCollaborators = [...(d.selectedCollaborators || []), agent]
+    nextTick(() => editor.value?.focus())
+  }
   // 在当前草稿中临时忽略某个已检测到的协作者胶囊，避免随口提及误派生子线程。
   function dismissCollaborator(agent: string) {
     const d = draft.value
     if (!d || !agent) return
+    d.selectedCollaborators = d.selectedCollaborators?.filter(name => name!==agent)
     const prev = d.dismissedCollaborators || []
     if (!prev.includes(agent)) d.dismissedCollaborators = [...prev, agent]
   }
   // 草稿正文被清空且未处于待发状态时自动复位已忽略协作者列表。
   watch(
-    () => !(draft.value?.text || '').trim(),
-    isEmpty => {
+    () => [draft.value, !(draft.value?.text || '').trim()] as const,
+    ([d, isEmpty], [previous]) => {
       const s = active.value
-      const d = draft.value
-      if (isEmpty && d?.dismissedCollaborators?.length && (!s || !pending.value.has(s.ID))) {
+      if (isEmpty && d && d===previous && (!s || !pending.value.has(s.ID))) {
+        d.selectedCollaborators = undefined
         d.dismissedCollaborators = []
       }
     },
@@ -857,6 +869,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       const canonical = normalizeAgentToken(raw)
       if (canonical !== lead && !dismissed.has(canonical)) names.add(canonical)
     }
+    draft.value?.selectedCollaborators?.forEach(addAgent)
     const patterns = [
       // 1. 显式 @ 提及：@Claude Code / @Claude / @Codex / @Antigravity / @agy
       /(?<![\w@./-])@(claude(?:\s+code)?|codex|antigravity|agy)(?![\w./-])/gi,
@@ -2076,18 +2089,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const pageHidden = ref(typeof document !== 'undefined' && document.hidden)
   type NativeChild = { ID:string; Role:string; Model?:string; Status?:string; Unavailable:boolean; Steps?:{At:string; Title:string; Detail:string}[] }
   const nativeChildren = ref<NativeChild[]>([])
-  // 浮层不占分屏宽度，首条消息在滚动起点避开浮层。
-  const childPopover = ref<HTMLElement>()
-  watch(childPopover, (el, _, cleanup) => {
-    const stage = el?.parentElement
-    if (!el || !stage || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => stage.style.setProperty('--child-list-height', el.offsetHeight + 'px'))
-    observer.observe(el)
-    cleanup(() => {
-      observer.disconnect()
-      stage.style.removeProperty('--child-list-height')
-    })
-  })
   const childID = ref('')
   const childError = ref('')
   const selectedChild = computed(() => nativeChildren.value.find(c => c.ID === childID.value))
@@ -2156,6 +2157,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     return rows
   })
   const openChildRow = computed(() => childRows.value.find(row => row.session?.ID === openSubtaskId.value))
+  const childList = ref<HTMLElement>()
+  watch(() => openChildRow.value?.ID || childID.value, id => {
+    if (id) childList.value?.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'})
+  }, {flush:'post'})
   function showChild(id:string) {
     if (!id) return closeSubtaskDrawer()
     const child = childRows.value.find(c => c.ID === id)?.session
@@ -2986,6 +2991,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (recovered && s.SendID >= recovered.seq) {
         state.channel.restoredSends.delete(owner)
         if (s.SendID === recovered.seq && s.Status !== '失败' && owner.text === recovered.text) {
+          owner.selectedCollaborators = undefined
           owner.text = ''
           owner.files = owner.files.filter(file => !recovered.files?.includes(file))
           owner.images = owner.images.filter(image => !recovered.images?.includes(image))
@@ -3008,6 +3014,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         }
       }
       if (accepted && draft?.text === request.text) {
+        drafts.value[s.ID].selectedCollaborators = undefined
         drafts.value[s.ID].text = ''
       }
       if (request.promoteTurn === s.SendID && request.promoteTurn && s.Follows?.some(f => f.ID === request.id)) {
@@ -3056,7 +3063,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         d.fast = sent.Lead === 'Codex' ? undefined : false
         d.pendingSwitch = undefined
         d.switchBackup = undefined
-        d.dismissedCollaborators = undefined
         d.files = d.files.filter(path => !request.files?.includes(path))
         d.images = d.images.filter(url => !request.images?.includes(url))
       }
@@ -3170,6 +3176,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     draft.value.readOnly = false
     draft.value.review = false
     draft.value.fast = undefined
+    draft.value.selectedCollaborators = undefined
     s.Helper = ''
     s.Second = ''
     prepare()
@@ -4134,13 +4141,16 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     treeFailures.value.delete(s.ID)
     if (d.text.trim()) promptHistory.value=[...promptHistory.value,appendCmd ? prompt : d.text].slice(-50)
     historyIndex=-1
-    // 协作者由本轮文本计算，清空草稿前固定本次分工。
+    // 协作者由本轮选择和文本计算，清空草稿前固定本次分工。
     const [, helper = '', second = ''] = team.value
     const profile = sw?.lead === 'Codex' && sw.profile ? sw.profile : s.Profile
     const claudeProfile = sw?.lead === 'Claude Code' && sw.claudeProfile ? sw.claudeProfile : s.ClaudeProfile
     const prevMsgCount = s.ParentID ? sessions.value.find(row => row.ID === s.ID)?.Messages?.length || 0 : undefined
     state.channel.restoredSends.delete(d)
-    pending.value.set(s.ID, { seq, text: d.text, prompt, prevMsgCount, files: [...d.files], images: [...d.images] })
+    pending.value.set(s.ID, { seq, text: d.text, prompt, prevMsgCount, files: [...d.files], images: [...d.images],
+      selectedCollaborators:d.selectedCollaborators, dismissedCollaborators:d.dismissedCollaborators })
+    d.selectedCollaborators = undefined
+    d.dismissedCollaborators = undefined
     d.text = ''
     nextTick(() => {
       if (draft.value === d) editor.value?.focus({preventScroll:true})
@@ -5136,6 +5146,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         }
       }
       d.files = [...(item.AttachedFiles ?? []), ...(item.UploadedFiles ?? [])]
+      d.selectedCollaborators = [item.Helper, item.Second].filter((name): name is string => !!name)
+      d.dismissedCollaborators = undefined
       Object.assign(d, { text: item.Prompt, write:false, readOnly:true, review:false, fullFor:undefined, fast:false, plan:item.Plan })
       nextTick(() => { if (current.value === id) editor.value?.focus() })
     }
@@ -5464,8 +5476,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, collaboratorSwitchableAgents, cliSeq, cancelAgyLogin, agyLoginCanceling,
     closePopovers, currentAccount, accountSwitchGroups, accountReplacement, selectComposerAccount, localSwitchCreatesDraft,
     activeLead, pendingSwitch, pendingSwitchSummary, cancelPendingSwitch, adoptCurrentAgyAccount,
-    subtaskMessages, childRows, openChildRow, childPopover, childID, childError, childRetry, showChild,
-    dismissCollaborator, childrenByParent, subtaskById, activeSubtasks, openSubtaskId, activeSubtask, syncingSubtaskId, subtaskCardsFor, subtaskPermissionOptions, openSubtask, closeSubtaskDrawer, canSyncSubtask, syncSubtask,
+    subtaskMessages, childRows, openChildRow, childList, childID, childError, childRetry, showChild,
+    collaboratorChoices, addCollaborator, dismissCollaborator, childrenByParent, subtaskById, activeSubtasks, openSubtaskId, activeSubtask, syncingSubtaskId, subtaskCardsFor, subtaskPermissionOptions, openSubtask, closeSubtaskDrawer, canSyncSubtask, syncSubtask,
     permissionPopoverRoot, canPickPermission, permissionSummary, togglePermissionPopover, closePermissionView, permissionKeysDown, pickPermission,
     agyAccount,agyCurrent,agyAccounts,agyChecking,agyNeedsLogin,agyProfileError,agyBusy,agyOperating,agyCanSwitch,agySwitchingId,agySaving,agyFeedback,agyName,agyDefaultLabel,isAgyGoogleAccount,saveAgyAccount,addAgyAccount,switchAgyAccount,removeAgyAccount,setAgentHubCloser,
     toggleAgentPopover, moveSession, visible, projectExpanded, testsFailed, hasDraftContent, refreshDueQuota,
