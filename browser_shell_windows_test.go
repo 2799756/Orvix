@@ -3,10 +3,82 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
+
+	w "github.com/lxn/win"
 )
+
+func TestBrowserPrintLayout(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	parent := w.CreateWindowEx(0, u("STATIC"), nil, w.WS_POPUP, 0, 0, 1200, 800, 0, 0, 0, nil)
+	if parent == 0 {
+		t.Fatal("测试窗口创建失败")
+	}
+	defer w.DestroyWindow(parent)
+	b := newBrowserShell(&uiShell{hwnd: parent})
+	if b.hostHWND == 0 {
+		t.Fatal("浏览器宿主创建失败")
+	}
+	v := b.view(1)
+	b.currentChat, v.paneOpen, v.activeTabID = 1, true, "page"
+	var visible, moved bool
+	var bounds w.RECT
+	vt := &[128]uintptr{}
+	vt[4] = syscall.NewCallback(func(_, show uintptr) uintptr { visible = show != 0; return 0 })
+	vt[6] = syscall.NewCallback(func(_ uintptr, r *w.RECT) uintptr { bounds = *r; return 0 })
+	vt[23] = syscall.NewCallback(func(_ uintptr) uintptr { moved = true; return 0 })
+	owner := parent
+	vt[21] = syscall.NewCallback(func(_ uintptr, h *w.HWND) uintptr { *h = owner; return 0 })
+	vt[22] = syscall.NewCallback(func(_ uintptr, h w.HWND) uintptr { owner = h; return 0 })
+	tab := &browserTab{shell: b, owner: 1, id: "page", controller: &shellComObj{vtbl: vt}}
+	b.tabs = []*browserTab{tab}
+	var req browserShellReq
+	if err := json.Unmarshal([]byte(`{"op":"layout","chatId":1,"visible":true,"paneOpen":true,"left":700,"top":84,"right":1200,"bottom":800,"clientWidth":1200,"clientHeight":800}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	b.handleOp(0, req)
+	if !visible {
+		t.Fatal("正常布局未显示")
+	}
+	w.SetWindowPos(parent, 0, 0, 0, 900, 700, w.SWP_NOACTIVATE|w.SWP_NOZORDER)
+	b.handleOp(0, req)
+	if visible {
+		t.Error("缩放后仍展示过期布局")
+	}
+	w.SetWindowPos(parent, 0, 0, 0, 1200, 800, w.SWP_NOACTIVATE|w.SWP_NOZORDER)
+	b.handleOp(0, req)
+	printDone := func() {
+		tab.handleCDPEvent("Runtime.bindingCalled", `{"name":"__orvixAfterPrint","payload":""}`)
+		b.drainQueue()
+	}
+	bounds = w.RECT{}
+	moved = false
+	printDone()
+	if !visible || owner != b.hostHWND || !moved || bounds.Right != 500 || bounds.Bottom != 716 {
+		t.Error("打印退出后未恢复宿主和页面区域")
+	}
+	owner = parent
+	restore := vt[22]
+	vt[22] = syscall.NewCallback(func(_ uintptr, h w.HWND) uintptr { return 0x80004005 })
+	printDone()
+	if visible || len(tab.consoleLogs) != 1 {
+		t.Error("窗口绑定失败时应隐藏并记录错误")
+	}
+	vt[22] = restore
+	printDone()
+	if !visible || owner != b.hostHWND {
+		t.Error("重新绑定宿主后未恢复")
+	}
+	v.paneOpen = false
+	printDone()
+	if visible {
+		t.Error("迟到的打印回调重新显示已收起面板")
+	}
+}
 
 func TestBrowserControllerTimeout(t *testing.T) {
 	var callbacks []*browserComHandler

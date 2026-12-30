@@ -16,11 +16,7 @@
 
   <!-- 顶部标签栏（46px，与主顶栏水平对齐，无边框模式自动避让右上角窗口三键） -->
   <header class="browserTabBar">
-    <span v-if="!browserState.tabs.length" class="browserTabEmptyLabel">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>
-      <span>内置浏览器</span>
-    </span>
-    <div v-else class="browserTabs" role="tablist" aria-label="浏览器标签页">
+    <div v-if="browserState.tabs.length" class="browserTabs" role="tablist" aria-label="浏览器标签页">
       <div
         v-for="tab in browserState.tabs"
         :key="tab.id"
@@ -44,10 +40,10 @@
         </button>
       </div>
     </div>
-    <div class="browserTabActs">
-      <span v-if="browserState.agentBusy" class="browserAgentPill" role="status" :title="browserState.agentLabel || 'Thinking...'">
-        <i class="browserAgentDot" aria-hidden="true"></i>
-        <span>{{ browserState.agentLabel || 'Thinking...' }}</span>
+    <div class="paneHeaderActions browserTabActs" role="group" aria-label="内置浏览器操作">
+      <span v-if="!browserState.tabs.length" class="browserTabEmptyLabel">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>
+        <span>内置浏览器</span>
       </span>
       <button
         type="button"
@@ -63,6 +59,10 @@
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2.5"/><path d="M13 3v14M6.5 7.5 9 10l-2.5 2.5"/></svg>
       </button>
     </div>
+    <span v-if="browserState.agentBusy" class="browserAgentPill" role="status" :title="browserState.agentLabel || 'Thinking...'">
+      <i class="browserAgentDot" aria-hidden="true"></i>
+      <span>{{ browserState.agentLabel || 'Thinking...' }}</span>
+    </span>
   </header>
 
   <!-- 导航地址栏与调试工具条 -->
@@ -94,6 +94,9 @@
         @blur="browserUrlFocused = false"
         @keydown.esc.stop="browserUrlInput = browserActiveTab?.url && browserActiveTab.url !== 'about:blank' ? browserActiveTab.url : ''; ($event.target as HTMLInputElement).blur()"
       >
+      <button type="submit" class="iconBtn xs" title="前往" aria-label="前往" :disabled="!browserUrlInput.trim() || browserBusy">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5"/></svg>
+      </button>
     </form>
 
     <div class="browserToolBtns">
@@ -194,16 +197,6 @@
         </div>
       </div>
 
-      <form class="browserQuickForm" @submit.prevent="browserNavigate()">
-        <input
-          class="textField xs flex1"
-          v-model="browserUrlInput"
-          placeholder="输入网址，如 http://localhost:5173"
-          aria-label="快速打开网址"
-          spellcheck="false"
-        >
-        <button type="submit" class="primaryBtn sm" :disabled="!browserUrlInput.trim() || browserBusy">打开</button>
-      </form>
     </div>
 
     <div v-else-if="browserResizing" class="browserOverlayHint">

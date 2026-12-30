@@ -126,37 +126,51 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   }, { immediate: true })
 
   let lastLayoutKey = ''
+  let pageHidden = false
   // 将右侧视口占位盒子的物理像素坐标同步给原生 WebView2 宿主，有遮罩弹窗或拖拽时自动让位。
   function syncBrowserLayout(force = false) {
     if (!framed.value) return
     const el = browserViewportEl.value
     const hasActivePage = !!browserActiveTab.value && !!browserActiveTab.value.url && browserActiveTab.value.url !== 'about:blank'
-    const shouldShow = browserOpen.value && hasActivePage && !obscured.value && !browserResizing.value && !!el
+    const shouldShow = !pageHidden && browserOpen.value && hasActivePage && !obscured.value && !browserResizing.value && !!el && el.isConnected !== false
+    const dpr = window.devicePixelRatio || 1
+    const clientWidth = Math.round(window.innerWidth * dpr)
+    const clientHeight = Math.round(window.innerHeight * dpr)
     let left = 0, top = 0, right = 0, bottom = 0
     if (shouldShow && el) {
       const r = el.getBoundingClientRect()
-      const dpr = window.devicePixelRatio || 1
-      left = Math.round(r.left * dpr)
-      top = Math.round(r.top * dpr)
-      right = Math.round(r.right * dpr)
-      bottom = Math.round(r.bottom * dpr)
+      const pane = el.parentElement?.getBoundingClientRect() ?? r
+      left = Math.round(Math.max(0, pane.left, r.left) * dpr)
+      top = Math.round(Math.max(0, pane.top, r.top) * dpr)
+      right = Math.round(Math.min(window.innerWidth, pane.right, r.right) * dpr)
+      bottom = Math.round(Math.min(window.innerHeight, pane.bottom, r.bottom) * dpr)
     }
     const visible = shouldShow && right - left >= 80 && bottom - top >= 80
-    const key = `${visible ? 1 : 0}:${browserOpen.value ? 1 : 0}:${left}:${top}:${right}:${bottom}`
+    const key = `${visible ? 1 : 0}:${browserOpen.value ? 1 : 0}:${clientWidth}:${clientHeight}:${left}:${top}:${right}:${bottom}`
     if (!force && key === lastLayoutKey) return
-    lastLayoutKey = key
-    frameAction('browserLayout', { chatId: state.current.value, visible, paneOpen: browserOpen.value, left, top, right, bottom })
+    if (frameAction('browserLayout', { chatId: state.current.value, visible, paneOpen: browserOpen.value, clientWidth, clientHeight, left, top, right, bottom })) lastLayoutKey = key
   }
 
   let ro: ResizeObserver | null = null
+  let shifts: PerformanceObserver | undefined
   const onWindowResize = () => syncBrowserLayout()
+  const onPageHide = () => { pageHidden = true; syncBrowserLayout(true) }
+  const onPageShow = () => { pageHidden = false; syncBrowserLayout(true) }
   if (isBrowser) {
     window.addEventListener('resize', onWindowResize)
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
   }
   watch(browserViewportEl, el => {
     if (ro) {
       ro.disconnect()
       ro = null
+    }
+    shifts?.disconnect()
+    // 只移动而不改变尺寸时，ResizeObserver 不会触发。
+    if (el && framed.value && typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('layout-shift')) {
+      shifts = new PerformanceObserver(onWindowResize)
+      shifts.observe({ type: 'layout-shift' })
     }
     if (el && typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(() => syncBrowserLayout())
@@ -170,7 +184,13 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   if (getCurrentScope()) {
     onScopeDispose(() => {
       if (ro) ro.disconnect()
-      if (isBrowser) window.removeEventListener('resize', onWindowResize)
+      shifts?.disconnect()
+      if (isBrowser) {
+        window.removeEventListener('resize', onWindowResize)
+        window.removeEventListener('pagehide', onPageHide)
+        window.removeEventListener('pageshow', onPageShow)
+        if (browserViewportEl.value) onPageHide()
+      }
     })
   }
 

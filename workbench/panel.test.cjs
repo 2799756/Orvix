@@ -11264,22 +11264,6 @@ test('仅原生桌面主壳标记激活无边框模式，窄状态栏与窄内�
   const host = mountInBrowser({ __orvixShell: true })
   assert.equal(host.vm.framed, true)
   assert.equal(host.posted[0]?.op, 'sync')
-  host.vm.browserViewportEl = {
-    getBoundingClientRect: () => ({ left: 740, top: 84, right: 1280, bottom: 774, width: 540, height: 690 }),
-  }
-  host.vm.receiveBrowserState({
-    open: true,
-    activeTabId: 'tab-1',
-    tabs: [{ id: 'tab-1', url: 'http://127.0.0.1:5173/', title: 'Demo', loading: false, canGoBack: false, canGoForward: false }],
-    agentBusy: false,
-    pickerActive: false,
-    consoleErrors: 0,
-    networkErrors: 0,
-  })
-  await vue.nextTick()
-  const shownLayout = host.posted.filter(m => m.op === 'browserLayout').at(-1)
-  assert.equal(shownLayout?.visible, true)
-
   host.window.receiveWorkspace({
     State: { Projects: [{ ID: 'p1', Name: 'Demo' }], Select: 'p1' },
     Selected: 11,
@@ -11294,6 +11278,22 @@ test('仅原生桌面主壳标记激活无边框模式，窄状态栏与窄内�
     Models: [], Notice: '', ModelError: '',
   })
   await vue.nextTick()
+  host.vm.browserViewportEl = {
+    getBoundingClientRect: () => ({ left: 740, top: 84, right: 1280, bottom: 774, width: 540, height: 690 }),
+  }
+  host.vm.receiveBrowserState({
+    chatId: 11, open: true,
+    activeTabId: 'tab-1',
+    tabs: [{ id: 'tab-1', url: 'http://127.0.0.1:5173/', title: 'Demo', loading: false, canGoBack: false, canGoForward: false }],
+    agentBusy: false,
+    pickerActive: false,
+    consoleErrors: 0,
+    networkErrors: 0,
+  })
+  await vue.nextTick()
+  const shownLayout = host.posted.filter(m => m.op === 'browserLayout').at(-1)
+  assert.equal(shownLayout?.visible, true)
+
   assert.equal(host.vm.canCompact(host.vm.active), true)
   const confirmPromise = host.vm.confirmCompact(host.vm.active)
   await vue.nextTick()

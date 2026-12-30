@@ -684,7 +684,8 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 		if s.browser != nil {
 			s.browser.enqueue(0, browserShellReq{
 				Op: "layout", ChatID: q.ChatID,
-				Visible:  q.Visible,
+				Visible:     q.Visible,
+				ClientWidth: q.ClientWidth, ClientHeight: q.ClientHeight,
 				PaneOpen: q.PaneOpen,
 				Left:     q.Left,
 				Top:      q.Top,

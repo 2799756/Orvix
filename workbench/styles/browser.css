@@ -39,7 +39,7 @@
     max-width: 48vw;
   }
 }
-.demoPane .browserTabBar { justify-content: flex-start; gap: 4px; }
+.demoPane .browserTabBar { gap: 4px; }
 .demoTitle {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   height: 28px; padding: 0 4px; border-radius: var(--radius-sm);
@@ -79,9 +79,8 @@
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 10px 0 10px;
+  gap: 6px;
+  padding: 0 10px;
   border-bottom: 1px solid var(--line);
   background: var(--dock-bar);
   user-select: none;
@@ -94,7 +93,7 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -173,7 +172,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  padding-left: 3px;
+  padding: 0 6px;
   min-width: 0;
   font-size: var(--fs-sm);
   font-weight: var(--fw-medium);
@@ -196,23 +195,11 @@
   text-overflow: ellipsis;
 }
 .browserTabActs {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
+  min-width: 54px;
+  padding-left: 2px;
 }
-.browserCollapse {
-  position: relative;
-  margin-left: 7px;
-}
-.browserCollapse::before {
-  content: "";
-  position: absolute;
-  left: -6px;
-  height: 13px;
-  width: 1px;
-  background: var(--line-strong);
-}
+.browserTabs + .browserTabActs { flex: none; }
+.browserTabActs .iconBtn { flex: none; }
 .browserAgentPill {
   max-width: min(120px, 22cqi);
   display: inline-flex;
@@ -339,9 +326,6 @@
 @container browserPane (max-width: 315px) {
   .browserTabEmptyLabel span { display: none; }
   .browserTab .browserTabDot:not(.loading) { display: none; }
-  .browserTabActs { gap: 1px; }
-  .browserCollapse { margin-left: 0; }
-  .browserCollapse::before { display: none; }
 }
 @container browserPane (max-width: 340px) {
   .browserTabBar {
@@ -485,17 +469,6 @@
   border-color: color-mix(in srgb, var(--green) 36%, var(--line-strong));
   background: var(--green-soft);
   color: var(--ink);
-}
-.browserQuickForm {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-}
-.browserQuickForm button {
-  flex: none;
-  white-space: nowrap;
 }
 .browserOverlayHint {
   font-size: var(--fs-sm);

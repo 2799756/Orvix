@@ -282,6 +282,49 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       rows[0].click();await wait()
       return
     }
+    if(location.hash==='#browserEmpty'){
+      window.receiveBrowserState({chatId:1,open:true,tabs:[]})
+      await wait()
+      const label=$('.browserTabEmptyLabel').getBoundingClientRect()
+      const add=$('.browserNewTabBtn').getBoundingClientRect()
+      const collapse=$('.browserCollapse').getBoundingClientRect()
+      if(add.left-label.right>8||collapse.left-add.right>4)throw Error('浏览器操作未紧跟标题')
+      $('.browserCollapse').click();await wait()
+      if($('.browserPane'))throw Error('浏览器未收起')
+      $('.browserToggle').click();await wait()
+      if(!$('.browserNewTabBtn'))throw Error('浏览器重新打开后缺少新建按钮')
+      return
+    }
+    if(location.hash.startsWith('#browserLayout')){
+      let layout
+      window.chrome.webview.postMessage=raw=>{
+        const m=JSON.parse(raw)
+        if(m.op==='browserLayout')layout=m
+      }
+      window.receiveBrowserState({chatId:1,open:true,activeTabId:'page',tabs:[{id:'page',title:'打印预览',url:'http://localhost:3000/report'}]})
+      await wait()
+      const pane=$('.browserPane'),view=$('.browserViewport')
+      const checkLayout=()=>{
+        const r=view.getBoundingClientRect(),px=v=>Math.round(v*devicePixelRatio)
+        if(!layout?.visible||layout.left!==px(r.left)||layout.right!==px(r.right)||layout.top!==px(r.top)||layout.bottom!==px(r.bottom))throw Error('网页区域与面板不一致')
+        if(layout.clientWidth!==px(innerWidth)||layout.clientHeight!==px(innerHeight))throw Error('缺少客户区尺寸')
+      }
+      checkLayout()
+      if($('.browserNewTabBtn').getBoundingClientRect().left-$('.browserTab').getBoundingClientRect().right>10)throw Error('新建按钮未紧跟标签')
+      pane.style.right='36px';await wait();checkLayout()
+      pane.style.right='';await wait();checkLayout()
+      window.dispatchEvent(new Event('pagehide'));await wait()
+      if(layout.visible)throw Error('页面离开时原生窗口残留')
+      window.dispatchEvent(new Event('pageshow'));await wait();checkLayout()
+      // 在预览页按实际发送的物理坐标标出原生窗口，便于截图核对遮挡。
+      const marker=document.createElement('div'),css=v=>v/devicePixelRatio+'px'
+      Object.assign(marker.style,{position:'fixed',left:css(layout.left),top:css(layout.top),
+        width:css(layout.right-layout.left),height:css(layout.bottom-layout.top),display:'grid',placeItems:'center',
+        background:'#e9f2ff',color:'#235cac',boxShadow:'inset 0 0 0 1px #4786da',pointerEvents:'none'})
+      marker.textContent='WebView2 显示范围（模拟）'
+      document.body.append(marker)
+      return
+    }
     if(location.hash.startsWith('#browserChats')){
       const show=id=>window.receiveBrowserState({chatId:id,open:true,activeTabId:'own',tabs:[
         {id:'public',public:true,title:'公共文档',url:'http://localhost:8080'},
@@ -320,6 +363,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       }
       const add=$('.browserNewTabBtn')
       add.focus();add.click();await wait()
+      if($('.browserCollapse').getBoundingClientRect().right>$('.browserTabActs').getBoundingClientRect().right)throw Error('收起按钮超出操作组')
       if(focus!==1||attempts!==2||$('.browserNotice.warn')||!$('.browserTab.active')?.innerText.includes('新标签页')||document.activeElement!==add)
         throw Error('重新聚焦后未恢复标签或按钮焦点')
       return
@@ -1444,6 +1488,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   check().then(()=>{if(!document.title.startsWith('ERROR'))document.title='CHECK_OK'}).catch(e=>document.title='ERROR '+e.message)
   </script>`)
   for(const [name,size] of [
+    ['browserEmpty','1400,820'],['browserLayout','1400,820'],['browserLayoutSmall','850,720'],
     ['browserChats','1400,820'],['browserChatsSmall','850,720'],
     ['frame','1150,810'],
     ['focus','1000,760'],
@@ -1481,7 +1526,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       const {targetId}=await request('Target.createTarget',{url:'about:blank'})
       sessionId=(await request('Target.attachToTarget',{targetId,flatten:true})).sessionId
       const [width,height]=size.split(',').map(Number)
-      await request('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false})
+      await request('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:name==='browserLayoutSmall'?1.25:1,mobile:false})
       await request('Page.navigate',{url:require('node:url').pathToFileURL(html).href+'#'+name})
       let status=''
       for(let i=0;i<100&&!status;i++){

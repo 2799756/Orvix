@@ -139,6 +139,9 @@ type browserShellReq struct {
 	Right       int32   `json:"right,omitempty"`
 	Bottom      int32   `json:"bottom,omitempty"`
 	PaneOpen    bool    `json:"paneOpen,omitempty"`
+
+	ClientWidth  int32 `json:"clientWidth,omitempty"`
+	ClientHeight int32 `json:"clientHeight,omitempty"`
 }
 
 var (
@@ -288,10 +291,11 @@ type browserShell struct {
 	suspends    map[*browserComHandler]struct{}
 	creating    map[*browserComHandler]struct{}
 
-	layoutVisible bool
-	layoutRect    w.RECT
-	hostHidden    bool
-	offscreen     bool
+	layoutVisible             bool
+	layoutRect                w.RECT
+	layoutWidth, layoutHeight int32
+	hostHidden                bool
+	offscreen                 bool
 
 	pickerActive bool
 	queueMu      sync.Mutex
@@ -777,6 +781,9 @@ func (tab *browserTab) attachCDPObservers() {
 	tab.callCDP("Network.enable", "{}", nil)
 	tab.callCDP("Page.enable", "{}", nil)
 	tab.callCDP("Runtime.addBinding", `{"name":"__orvixPick"}`, nil)
+	// 独立脚本环境监听打印完成和取消，不覆盖网页的 window.print。
+	tab.callCDP("Runtime.addBinding", `{"name":"__orvixAfterPrint","executionContextName":"orvix-print"}`, nil)
+	tab.callCDP("Page.addScriptToEvaluateOnNewDocument", `{"worldName":"orvix-print","source":"addEventListener('afterprint', () => globalThis.__orvixAfterPrint(''))","runImmediately":true}`, nil)
 }
 
 // callCDP 在当前标签页上异步调用 WebView2 原生 Chrome DevTools Protocol 方法。
@@ -1029,7 +1036,14 @@ func (tab *browserTab) handleCDPEvent(event, raw string) {
 			Name    string `json:"name"`
 			Payload string `json:"payload"`
 		}
-		if json.Unmarshal([]byte(raw), &p) != nil || p.Name != "__orvixPick" || !tab.shell.pickerActive || tab.id != tab.shell.view(tab.shell.currentChat).activeTabID {
+		if json.Unmarshal([]byte(raw), &p) != nil {
+			return
+		}
+		if p.Name == "__orvixAfterPrint" {
+			tab.shell.postUI(tab.restoreAfterPrint)
+			return
+		}
+		if p.Name != "__orvixPick" || !tab.shell.pickerActive || tab.id != tab.shell.view(tab.shell.currentChat).activeTabID {
 			return
 		}
 		var el browserPickedElement
@@ -1233,6 +1247,26 @@ func (b *browserShell) onHostHidden(hidden bool) {
 	b.syncLayout()
 }
 
+// 打印预览退出后重新绑定宿主，按此刻的对话和面板状态恢复，避免唤回已关闭的页面。
+func (tab *browserTab) restoreAfterPrint() {
+	b := tab.shell
+	ctrl := tab.controller
+	if tab.closing || ctrl == nil || b.hostHWND == 0 || b.findTab(tab.id) != tab {
+		return
+	}
+	ptr := uintptr(unsafe.Pointer(ctrl))
+	syscall.SyscallN(ctrl.vtbl[4], ptr, 0)
+	var parent w.HWND
+	if hr, _, _ := syscall.SyscallN(ctrl.vtbl[21], ptr, uintptr(unsafe.Pointer(&parent))); int32(hr) < 0 || parent != b.hostHWND {
+		if hr, _, _ := syscall.SyscallN(ctrl.vtbl[22], ptr, uintptr(b.hostHWND)); int32(hr) < 0 {
+			tab.appendConsole(browserConsoleEntry{Level: "error", Text: fmt.Sprintf("打印后恢复浏览器窗口失败 (0x%08X)", uint32(hr)), At: time.Now().UnixMilli()})
+			return
+		}
+	}
+	b.syncLayout()
+	syscall.SyscallN(ctrl.vtbl[23], ptr)
+}
+
 // syncLayout 按前端汇报的矩形更新原生子容器与各标签页的可见性和尺寸。
 func (b *browserShell) syncLayout() {
 	if b == nil || b.hostHWND == 0 || b.ui == nil || b.ui.hwnd == 0 {
@@ -1241,8 +1275,15 @@ func (b *browserShell) syncLayout() {
 	var client w.RECT
 	w.GetClientRect(b.ui.hwnd, &client)
 
-	showVisible := b.view(b.currentChat).paneOpen && b.layoutVisible && !b.hostHidden && b.ui.splash == 0 &&
-		b.layoutRect.Right-b.layoutRect.Left >= 80 && b.layoutRect.Bottom-b.layoutRect.Top >= 80 &&
+	// WM_SIZE 先于工作台重排，等待匹配的坐标。CSS 像素换算允许少量舍入差。
+	matches := func(actual, reported int32) bool { return reported > 0 && actual >= reported-2 && actual <= reported+2 }
+	rc := b.layoutRect
+	rc.Left, rc.Top = max(0, rc.Left), max(0, rc.Top)
+	rc.Right, rc.Bottom = min(client.Right, rc.Right), min(client.Bottom, rc.Bottom)
+	width, height := rc.Right-rc.Left, rc.Bottom-rc.Top
+	showVisible := matches(client.Right, b.layoutWidth) && matches(client.Bottom, b.layoutHeight) &&
+		b.view(b.currentChat).paneOpen && b.layoutVisible && !b.hostHidden && b.ui.splash == 0 &&
+		width >= 80 && height >= 80 &&
 		b.view(b.currentChat).activeTabID != ""
 	busy := false
 	for _, tab := range b.tabs {
@@ -1253,21 +1294,6 @@ func (b *browserShell) syncLayout() {
 
 	if showVisible {
 		b.offscreen = false
-		rc := b.layoutRect
-		if rc.Left < 0 {
-			rc.Left = 0
-		}
-		if rc.Top < 0 {
-			rc.Top = 0
-		}
-		if rc.Right > client.Right {
-			rc.Right = client.Right
-		}
-		if rc.Bottom > client.Bottom {
-			rc.Bottom = client.Bottom
-		}
-		width := max(int32(80), rc.Right-rc.Left)
-		height := max(int32(80), rc.Bottom-rc.Top)
 		w.SetWindowPos(b.hostHWND, w.HWND_TOP, rc.Left, rc.Top, width, height, w.SWP_NOACTIVATE|w.SWP_SHOWWINDOW)
 		inner := w.RECT{Left: 0, Top: 0, Right: width, Bottom: height}
 		for _, tab := range b.tabs {
@@ -1451,6 +1477,7 @@ func (b *browserShell) handleOp(id uint64, req browserShellReq) {
 	switch req.Op {
 	case "layout":
 		b.layoutVisible = req.Visible
+		b.layoutWidth, b.layoutHeight = req.ClientWidth, req.ClientHeight
 		b.layoutRect = w.RECT{Left: req.Left, Top: req.Top, Right: req.Right, Bottom: req.Bottom}
 
 		b.syncLayout()
