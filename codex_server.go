@@ -375,7 +375,10 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 		command, cwd string
 	}
 	pendingItems := map[string]pendingItem{}
-	var tests codexTests
+	tests := q.roundTests
+	if tests == nil {
+		tests = &codexTests{}
+	}
 	// 待审批的补丁仅在本轮按操作编号暂存，未批准的内容不进入活动和历史。
 	pendingEdits := map[string]*fileApproval{}
 	// 分片可能把凭证标记和值拆开，保留有界原始行供下一次脱敏。

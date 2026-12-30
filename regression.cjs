@@ -6,6 +6,8 @@ const root=__dirname
 // 真机 CLI 测试单独按需运行，不能因修改同名源码而启动。
 const integration=new Set(['AgentCLIHelp','LocalCodexHandshake','CodexLocalThread'])
 const groups=[
+  [/^relay(_project_windows|_test|_secret)?\.go$|^workbench\/relays\.ts$/,['Relay.*'],'模型菜单内的权限|排队消息继承完全|运行中修改权限'],
+  [/^(agent_quality(_test)?|transport_windows|agents|agent_history|codex_server)\.go$/,['CompletionCheck.*'],''],
   [/^attachment_ocr\.ps1$/,['AttachmentWindowsPDF'],''],
   [/^acp_(policy|tools|turn)\.go$/,['ACPAttachmentScope','ACPPolicy','ACPPermissionAndSteer','ACPDuplicateApproval','ACPSessionIsolation'],''],
   [/^(?:attachment\w*|workbench|relay_secret|secret_request|browser_mcp|codex_steer)\.go$|^workbench\/(?:confirm|attachments)\.ts$/,['Attachment.*','RunningAttachments','LocalAttachments','Stage2Attachments','Relay.*','Secret.*'],'附件|回形针|引用对话'],

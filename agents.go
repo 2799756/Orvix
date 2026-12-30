@@ -80,6 +80,8 @@ type agentRequest struct {
 	createSubtasks                func([]subtaskSpec) []int
 	spawnSubtasks                 func(context.Context, []subtaskSpec) []int
 	verifyTests                   bool
+	roundTests                    *codexTests
+	finalCall                     agentCall
 	agyHome                       string
 	agyProfile                    string
 	waited                        bool
@@ -156,6 +158,7 @@ func turnStarted(id int, agent string) agentEvent {
 }
 
 type agentEvent struct {
+	incomplete                             bool
 	claudeChild                            *claudeChildEvent
 	autoCompact                            *compactRecord
 	agySession                             string
@@ -289,8 +292,8 @@ func (q agentRequest) validate(dir string) error {
 	if q.ID == 0 || (q.ID < 0) != q.side || q.Project == "" || !filepath.IsAbs(dir) {
 		return fmt.Errorf("项目已移除或目录无效")
 	}
-	if q.Lead == "API" && (q.RelayID == "" || q.Helper != "" || q.Second != "" || q.Write || q.Compact || len(q.AttachedFiles) > 0 || q.Thread != "") {
-		return fmt.Errorf("API 连接仅支持独立对话，不允许项目路径和写入权限")
+	if q.Lead == "API" && (q.RelayID == "" || q.Helper != "" || q.Second != "" || q.Compact || q.Thread != "" || !q.Write && len(q.AttachedFiles) > 0 || q.Write && (q.Project == standaloneChat || q.side || q.remote)) {
+		return fmt.Errorf("API 项目工具仅支持本地项目的独立会话")
 	}
 	if (q.Lead != "API" && agentArgs(q.Lead) == nil) || q.Helper != "" && (agentArgs(q.Helper) == nil || q.Helper == q.Lead) {
 		return fmt.Errorf("Agent 选择无效")
@@ -338,10 +341,10 @@ func (q agentRequest) validate(dir string) error {
 		return fmt.Errorf("规划模式只能只读执行")
 	}
 	if q.Permission != "" {
-		if (q.Permission != "auto" && q.Permission != "full" && !(q.Permission == "accept-edits" && q.Lead == "Antigravity")) || !q.Write || q.Review || q.Plan || q.Compact || q.Lead == "API" {
+		if (q.Permission != "auto" && q.Permission != "full" && !(q.Permission == "accept-edits" && q.Lead == "Antigravity")) || !q.Write || q.Review || q.Plan || q.Compact {
 			return fmt.Errorf("当前请求不支持所选权限")
 		}
-	} else if q.Write && q.Lead != "Codex" && !(q.Lead == "Antigravity" && q.Review) {
+	} else if q.Write && q.Lead != "Codex" && !((q.Lead == "Antigravity" || q.Lead == "API") && q.Review) {
 		return fmt.Errorf("请明确选择主 Agent 的写入权限")
 	}
 	switch q.ClaudeEffort {
@@ -424,7 +427,11 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 		if final && q.firstTurn && !q.Compact && q.Lead != "Antigravity" {
 			prompt += titleInstruction
 		}
-		body, err := call(ctx, name, dir, prompt)
+		invoke := call
+		if final && q.finalCall != nil {
+			invoke = q.finalCall
+		}
+		body, err := invoke(ctx, name, dir, prompt)
 		event := agentEvent{ID: q.ID, Agent: name, Stage: stage, Body: body, Done: final}
 		if ctx.Err() != nil {
 			event.Stage = "已停止"

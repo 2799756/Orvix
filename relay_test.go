@@ -325,6 +325,118 @@ func TestRelayReject(t *testing.T) {
 	}
 }
 
+func TestRelayProjectCompletion(t *testing.T) {
+	for _, protocol := range []string{"chat", "responses", "messages"} {
+		t.Run(protocol, func(t *testing.T) {
+			dir := t.TempDir()
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				data, _ := io.ReadAll(r.Body)
+				if !strings.Contains(string(data), `"name":"project"`) || !strings.Contains(string(data), "任务验收") {
+					t.Error("缺少项目工具或验收指令")
+				}
+				n := calls.Add(1)
+				if n == 1 {
+					args := `{"action":"write","path":"demo.txt","text":"saved"}`
+					switch protocol {
+					case "chat":
+						json.NewEncoder(w).Encode(rpcFields{"choices": []any{rpcFields{"message": rpcFields{"tool_calls": []any{rpcFields{"id": "1", "function": rpcFields{"name": "project", "arguments": args}}}}}}})
+					case "messages":
+						json.NewEncoder(w).Encode(rpcFields{"content": []any{rpcFields{"type": "tool_use", "name": "project", "id": "1", "input": json.RawMessage(args)}}})
+					case "responses":
+						json.NewEncoder(w).Encode(rpcFields{"output": []any{rpcFields{"type": "function_call", "name": "project", "call_id": "1", "arguments": args}}})
+					}
+					return
+				}
+				body := "完成\n" + hintMarker + `{"check":"done"}-->`
+				if n == 2 {
+					if !strings.Contains(string(data), "写入成功") {
+						t.Error("缺少写入结果")
+					}
+					body = "草稿\n" + hintMarker + `{"check":"retry","remaining":"核对文件"}-->`
+				} else if !strings.Contains(string(data), "核对文件") || !strings.Contains(string(data), "demo.txt") {
+					t.Error("续做丢失任务或变更路径")
+				}
+				json.NewEncoder(w).Encode(rpcFields{"choices": []any{rpcFields{"message": rpcFields{"content": body}}}, "content": []any{rpcFields{"type": "text", "text": body}}, "output": []any{rpcFields{"content": []any{rpcFields{"type": "output_text", "text": body}}}}})
+			}))
+			defer server.Close()
+			s := chatStore{jobs: agentSessions{}, relays: []relayAccount{{relayInfo: relayInfo{ID: "one", Name: "main", Base: server.URL, Model: "demo", Protocol: protocol}, Key: "fake-key"}}}
+			dirs := map[string]string{"p": dir}
+			cmd := chatCommand{ID: 1, SendID: 1, Action: "send", Request: agentRequest{Lead: "API", Project: "p", RelayID: "one", Prompt: "保存文件", Write: true, Permission: "full"}}
+			if err := s.handle(cmd, dirs); err != nil {
+				t.Fatal(err)
+			}
+			events := make(chan func(), 32)
+			s.schedule(dirs, func(q agentRequest, dir string) error {
+				return s.jobs.start(q, dir, func(f func()) { events <- f }, s.update)
+			})
+			for len(s.jobs) > 0 {
+				select {
+				case f := <-events:
+					f()
+				case <-time.After(5 * time.Second):
+					t.Fatal("模拟 API 超时")
+				}
+			}
+			c := s.find(1)
+			got, err := os.ReadFile(filepath.Join(dir, "demo.txt"))
+			if err != nil || string(got) != "saved" || calls.Load() != 3 || c.Messages[len(c.Messages)-1].Body != "完成" {
+				t.Fatal(err, calls.Load(), c.Messages[len(c.Messages)-1].Body)
+			}
+		})
+	}
+}
+
+func TestRelayProjectPermissions(t *testing.T) {
+	dir := t.TempDir()
+	choices := make(chan string, 1)
+	choice := "accept"
+	approvals := 0
+	p := relayProject{dir: dir, q: agentRequest{ID: 1, Project: "p", Lead: "API", RelayID: "a", Prompt: "test", Write: true, Review: true}, decisions: choices, emit: func(e agentEvent) {
+		if e.Approval != "" {
+			approvals++
+			choices <- choice
+		}
+	}}
+	run := func(args, want string) {
+		t.Helper()
+		got, err := p.run(t.Context(), json.RawMessage(args))
+		if err != nil || !strings.Contains(got, want) {
+			t.Fatalf("got %q, %v, want %q", got, err, want)
+		}
+	}
+	if err := p.q.validate(dir); err != nil {
+		t.Fatal(err)
+	}
+	run(`{"action":"write","path":"a.txt","text":"  first\r\n"}`, "写入成功")
+	run(`{"action":"read","path":"a.txt"}`, "  first\r\n")
+	if approvals != 2 {
+		t.Fatal(approvals)
+	}
+	p.q.Review, p.q.Permission = false, "auto"
+	run(`{"action":"write","path":"a.txt","old":"stale","text":"lost"}`, "不匹配")
+	run(`{"action":"write","path":"a.txt","old":"  first\r\n","text":"second"}`, "写入成功")
+	run(`{"action":"read","path":"../a.txt"}`, "允许范围")
+	run(`{"action":"read","path":".env"}`, "允许范围")
+	choice = "reject"
+	cmd := json.RawMessage(`{"action":"command","command":"Get-Content a.txt"}`)
+	if _, err := p.run(t.Context(), cmd); err == nil || approvals != 3 {
+		t.Fatal(err, approvals)
+	}
+	p.q.Permission = "full"
+	run(string(cmd), "second")
+	if approvals != 3 {
+		t.Fatal(approvals)
+	}
+	p.q.Project = standaloneChat
+	if p.q.validate(dir) == nil {
+		t.Fatal("独立聊天获得写入权限")
+	}
+	if _, err := p.run(t.Context(), cmd); err == nil {
+		t.Fatal("独立聊天可执行命令")
+	}
+}
+
 // TestRelayRotation 验证多密钥加密、轮询、编辑保留和会话隔离。
 func TestRelayRotation(t *testing.T) {
 	s := &chatStore{file: filepath.Join(t.TempDir(), "sessions")}

@@ -10,10 +10,10 @@ import (
 
 var errAttachmentToolsUnavailable = errors.New("当前 API 不支持附件工具")
 
-// 同一 API 最多六次只读调用，密钥代调仍限一次且在调用后停止提供工具。
+// 附件读取和项目操作独立计数，密钥代调后停止提供所有工具。
 func (a relayAccount) callWithSecret(ctx context.Context, path string, payload rpcFields, out any) (tokenCount, error) {
 	var usage tokenCount
-	if a.grant == nil && a.resources == nil {
+	if a.grant == nil && a.resources == nil && a.project == nil {
 		return usage, a.call(ctx, path, payload, out)
 	}
 	var tools []rpcFields
@@ -30,6 +30,9 @@ func (a relayAccount) callWithSecret(ctx context.Context, path string, payload r
 			tools = append(tools, rpcFields{"type": "function", "function": fn})
 		}
 	}
+	if a.project != nil {
+		add(relayProjectTool())
+	}
 	if a.resources != nil {
 		add(attachmentTool())
 	}
@@ -41,9 +44,13 @@ func (a relayAccount) callWithSecret(ctx context.Context, path string, payload r
 	}
 	payload["tools"] = tools
 	remaining := 6
+	operations := 24
 	for round := 0; ; round++ {
 		var raw json.RawMessage
 		if err := a.call(ctx, path, payload, &raw); err != nil {
+			if err == errAttachmentToolsUnavailable && a.project != nil {
+				return usage, errors.New("当前 API 不支持项目工具，请切换支持工具调用的模型或使用仅聊天模式")
+			}
 			if round == 0 && err == errAttachmentToolsUnavailable && a.grant == nil && len(a.images) == 0 {
 				delete(payload, "tools")
 				if a.resources.current > 0 {
@@ -131,7 +138,8 @@ func (a relayAccount) callWithSecret(ctx context.Context, path string, payload r
 			return usage, invalid
 		}
 		isRead := calls[0].name == "attachment_read" && a.resources != nil
-		if !isRead && (len(calls) != 1 || calls[0].name != "request_secret" || a.grant == nil) {
+		project := calls[0].name == "project" && a.project != nil && len(calls) == 1
+		if !project && !isRead && (len(calls) != 1 || calls[0].name != "request_secret" || a.grant == nil) {
 			return usage, invalid
 		}
 		seen := map[string]bool{}
@@ -149,7 +157,11 @@ func (a relayAccount) callWithSecret(ctx context.Context, path string, payload r
 		for _, c := range calls {
 			var result string
 			var err error
-			if !isRead {
+			if project {
+				operations--
+				result, err = a.project.run(ctx, c.args)
+				result = strings.ReplaceAll(result, a.Key, "[已隐藏]")
+			} else if !isRead {
 				result, err = a.grant(ctx, c.args)
 			} else if remaining > 0 {
 				remaining--
@@ -194,12 +206,12 @@ func (a relayAccount) callWithSecret(ctx context.Context, path string, payload r
 			msgs := append(payload["messages"].([]rpcFields), rpcFields{"role": "assistant", "tool_calls": requests})
 			payload["messages"] = append(msgs, results...)
 		}
-		if isRead && remaining > 0 {
+		if isRead && remaining > 0 || project && operations > 0 {
 			continue
 		}
 		delete(payload, "tools")
 		if err := a.call(ctx, path, payload, out); err != nil {
-			if isRead {
+			if isRead || project {
 				return usage, err
 			}
 			return usage, errors.New("接口已调用，原模型未能处理结果。请勿重复执行写操作")

@@ -82,7 +82,7 @@
               </div>
 
               <div v-if="activeLead==='API'" class="relayInfo">
-                 <span>{{relay.selected ? '仅文本 · '+relay.selected.Base : '账号已移除，请切换账号'}}</span>
+                 <span>{{relay.selected ? relay.selected.Base : '账号已移除，请切换账号'}}</span>
                  <button v-if="!providers.has(current)" class="textBtn" @click="selectLead(active,'Codex')">返回 Codex</button>
                  <button class="textBtn" @click="openAgentHub();chooseProvider('API')">选择账号</button>
                </div>
@@ -373,7 +373,6 @@
                       <span>只读计划</span>
                       <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
                     </button>
-                    <span v-else-if="activeLead==='API'" class="chipBtn">仅聊天</span>
 
                   </div>
                   <div class="composerRight">

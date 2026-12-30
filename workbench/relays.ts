@@ -621,7 +621,7 @@ export function createRelays(state: PanelState, hub: Ref<boolean>, create: (proj
     const target = state.active.value
     if (!target || state.saved.value.some(t => t.ID === target.ID)) return
     Object.assign(target, { Lead: 'API', RelayID: id, Profile: undefined, ClaudeProfile: undefined, Helper: '', Second: '' })
-    Object.assign(state.draft.value, { fast: false, write: false, plan: false, effort: '' })
+    Object.assign(state.draft.value, { fast: false, write: false, review:false, readOnly:true, fullFor:undefined, plan: false, effort: '' })
     state.agentPopover.value = false
     hub.value = false
   }

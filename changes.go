@@ -29,12 +29,17 @@ type fileImage struct {
 	present bool
 }
 type treeImage struct {
+	binary         map[string]binaryStamp
 	files          map[string]fileImage
 	skipped        map[string]bool
 	bytes, limited int
 	excluded       map[string]bool
 	problem        string
 	root           fs.FileInfo
+}
+type binaryStamp struct {
+	digest [32]byte
+	mode   fs.FileMode
 }
 type filePair struct {
 	archive          string
@@ -45,6 +50,7 @@ type filePair struct {
 	undone, verified bool
 }
 type roundChanges struct {
+	unchangedBinary        int
 	beforeDirty            bool
 	autoBase, verifiedTree string
 	id                     string
@@ -128,8 +134,9 @@ func captureTree(ctx context.Context, dir string) treeImage {
 	}
 	// 每批最多四个文件并行读取，按遍历顺序计入预算，避免大文件挤掉更早的路径。
 	type candidate struct {
-		path  string
-		image fileImage
+		path   string
+		image  fileImage
+		binary *binaryStamp
 	}
 	var batch [4]candidate
 	var readers sync.WaitGroup
@@ -139,6 +146,12 @@ func captureTree(ctx context.Context, dir string) treeImage {
 		for _, item := range batch[:count] {
 			img := item.image
 			if !img.present || t.bytes+cap(img.data) > maxRoundBytes {
+				if item.binary != nil {
+					if t.binary == nil {
+						t.binary = make(map[string]binaryStamp)
+					}
+					t.binary[item.path] = *item.binary
+				}
 				t.limited++
 				t.skipped[item.path] = true
 				continue
@@ -190,7 +203,13 @@ func captureTree(ctx context.Context, dir string) treeImage {
 		item.path = path
 		readers.Go(func() {
 			if ctx.Err() == nil {
-				item.image, _ = readImage(root, path)
+				img, err := readProjectBytes(root, path, maxReviewFile)
+				if err == nil && img.present && (bytes.IndexByte(img.data, 0) >= 0 || !utf8.Valid(img.data)) {
+					// 只保留指纹，不把二进制资源纳入文本预览或撤销。
+					item.binary = &binaryStamp{sha256.Sum256(img.data), img.mode}
+				} else if err == nil {
+					item.image = img
+				}
 			}
 		})
 		count++
@@ -221,6 +240,11 @@ type checkpointSummary struct {
 func compareRound(dir string, q agentRequest, a, b treeImage) *roundChanges {
 	v := &roundChanges{id: id(), dir: dir, session: q.ID, project: q.Project, at: time.Now().UnixMilli(), files: map[string]*filePair{}, root: a.root}
 	v.skipped = max(a.limited, b.limited)
+	for path, stamp := range a.binary {
+		if other, ok := b.binary[path]; ok && stamp == other {
+			v.unchangedBinary++
+		}
+	}
 	if a.problem != "" {
 		v.notice = a.problem
 		return v

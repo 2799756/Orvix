@@ -268,6 +268,9 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		q.idle = newAgentIdle(time.Duration(q.timeout)*time.Minute, cancelCause)
 		defer q.idle.stop()
 		var changes *roundChanges
+		var initial *treeImage
+		var base string
+		var quality *completionCheck
 		reports, record := changeReports(dir)
 		// 登录、CLI 初始化与只读快照可重叠，缓冲结果允许启动失败时直接退出。
 		var snapshot <-chan treeImage
@@ -284,6 +287,12 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		var pendingHint string
 		var mask secretMask
 		emit := func(event agentEvent) {
+			if quality != nil && event.ID == q.ID {
+				quality.observe(event)
+				if event.Done {
+					event.incomplete = quality.incomplete
+				}
+			}
 			if event.Done && event.ID == q.ID {
 				q.idle.stop()
 			} else {
@@ -373,6 +382,14 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		// 在协议返回时截断模型耗时，进程回收和文件核对仍占用原任务槽位。
 		call := func(ctx context.Context, name, dir, prompt string) (answer string, callErr error) {
 			q := q
+			if quality != nil {
+				q.Thread, q.baseline, q.roundTests = quality.thread, quality.baseline, &quality.tests
+				q.agyProfile = quality.agyProfile
+				if q.Helper != "" {
+					q.summaryThread = quality.thread
+				}
+				pendingHint = ""
+			}
 			childID := subtaskTarget(ctx)
 			childMode := childID > 0
 			targetID := q.ID
@@ -429,7 +446,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				if (childMode || name == q.Lead && (stage == "回答" || stage == "汇总")) && ctx.Err() == nil {
 					emit(agentEvent{ID: targetID, Agent: name, finish: &turnFinish{
 						At: ended.UnixMilli(), Millis: workMillis(),
-						Checking: !childMode && name != "API" && q.canWrite(name, stage),
+						Checking: !childMode && q.canWrite(name, stage),
 					}})
 				}
 				return body, err
@@ -461,20 +478,6 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				}
 				emit(agentEvent{ID: targetID, Agent: name, Stat: &stat, Meter: meter, Model: stat.Model})
 			}()
-			if name == "API" {
-				relay := q.relay
-				relay.idle = q.idle
-				if q.resources != nil || len(q.images()) > 0 {
-					relay.images = q.images()
-					relay.resources = q.resources
-					relay.backup = nil
-				}
-				if q.secretAPI {
-					relay.grant = (&secretScope{ctx: ctx, ask: askSecret, api: true}).request
-					relay.backup = nil
-				}
-				return finish(relay.turn(ctx, prompt, &stat))
-			}
 			// 分派和协作阶段一律只读，持久子线程以独立只读会话运行并保留原生线程供后续直接追问。
 			turn := q
 			turn.ID = targetID
@@ -516,7 +519,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				if !turn.Write {
 					turn.Permission = ""
 				}
-				if !q.remote && (stage == "汇总" || q.Helper == "") && !q.Compact && !q.Plan && name == q.Lead {
+				if name != "API" && !q.remote && (stage == "汇总" || q.Helper == "") && !q.Compact && !q.Plan && name == q.Lead {
 					turn.browserMCP = currentBrowserMCP(q.Project)
 					if turn.browserMCP != nil {
 						if !childMode {
@@ -533,7 +536,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			if err != nil {
 				return "", err
 			}
-			if turn.Helper == "" && name != "Codex" {
+			if turn.Helper == "" && name != "API" && name != "Codex" {
 				defer func() {
 					if callErr != nil {
 						stat.USD = nil
@@ -551,25 +554,29 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					}
 				}()
 			}
-			keep := turn.Helper == "" && !turn.Compact
+			keep := name != "API" && turn.Helper == "" && !turn.Compact
 			if turn.Write {
 				// 原生工具回执只用于核实来源，整轮预览和撤销仍以本地快照为准。
-				if snapshot == nil {
+				if snapshot == nil && initial == nil {
 					snapshot = startSnapshot(ctx, dir, targetID)
 				}
 				var before treeImage
-				var base string
 				turn.report = record
 				ready := false
 				turn.beforePrompt = func() error {
-					select {
-					case <-ctx.Done():
-						return ctx.Err()
-					case before = <-snapshot:
-						snapshot = nil
-					}
-					if q.autoStart != "" {
-						base = roundBase(ctx, dir, q.autoStart, q.autoPrevious)
+					if initial != nil {
+						before = *initial
+					} else {
+						select {
+						case <-ctx.Done():
+							return ctx.Err()
+						case before = <-snapshot:
+							snapshot = nil
+						}
+						initial = &before
+						if q.autoStart != "" {
+							base = roundBase(ctx, dir, q.autoStart, q.autoPrevious)
+						}
 					}
 					ready = ctx.Err() == nil
 					return ctx.Err()
@@ -595,6 +602,27 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					}
 				}()
 			}
+			if name == "API" {
+				relay := q.relay
+				if quality != nil && quality.retrying {
+					relay.backup = nil
+				}
+				relay.idle = q.idle
+				if turn.Write {
+					relay.project = &relayProject{q: turn, dir: dir, emit: emit, decisions: decisions, mask: &mask}
+					relay.backup = nil
+				}
+				if q.resources != nil || len(q.images()) > 0 {
+					relay.images = q.images()
+					relay.resources = q.resources
+					relay.backup = nil
+				}
+				if q.secretAPI {
+					relay.grant = (&secretScope{ctx: ctx, ask: askSecret, api: true}).request
+					relay.backup = nil
+				}
+				return finish(relay.turn(ctx, prompt, &stat))
+			}
 			if keep {
 				started = time.Time{}
 			}
@@ -605,8 +633,8 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			switch name {
 			case "Antigravity":
 				ctx := withAgyHome(ctx, q.agyHome)
-				if stage == "汇总" {
-					// 协作可能持续很久，汇总前确认账号目录仍属于分派时的身份。
+				if stage == "汇总" || quality != nil && quality.retrying {
+					// 协作或自动续做前重新确认账号，避免交接到其他身份。
 					current, err := agyTurnAccount(ctx, dir)
 					if err != nil {
 						return "", err
@@ -734,6 +762,15 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			}
 			q.agyProfile = current
 			emit(agentEvent{ID: q.ID, agyProfile: current})
+		}
+		if q.checkCompletion() {
+			// 协作者全部结束后才创建验收状态，分派和子任务不共享测试、线程或用量。
+			q.finalCall = func(ctx context.Context, name, dir, prompt string) (string, error) {
+				req := q
+				req.Prompt = prompt
+				quality = req.newCompletionCheck()
+				return quality.run(ctx, req, dir, call, &changes, emit, mask.active)
+			}
 		}
 		runAgentFlow(ctx, q, dir, call, emit)
 	}()

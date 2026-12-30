@@ -250,7 +250,11 @@ func (t *acpTurn) toolUpdate(v acpToolCall) error {
 					// agy 的 run_command 每次从 ACP 会话工作目录启动。
 					cwd = t.dir
 				}
-				t.tests.verify(&event, t.dir, cwd, tool.command, v.Status, done.Detail, tool.exitCode)
+				tests := t.q.roundTests
+				if tests == nil {
+					tests = &t.tests
+				}
+				tests.verify(&event, t.dir, cwd, tool.command, v.Status, done.Detail, tool.exitCode)
 			}
 		}
 		if v.Status != "completed" || tool.exitCode != nil && *tool.exitCode != 0 {

@@ -1333,7 +1333,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 在统一浮层内切入或退出权限子视图；通过 /permissions 独立唤起时支持选择后自动收起。
   function togglePermissionPopover(standalone = false) {
     const s = active.value
-    if (!s || activeLead.value === 'API' || draft.value?.plan) {
+    if (!s || !canPickPermission.value) {
       permissionPopoverOpen.value = false
       permissionStandalone.value = false
       return
@@ -1395,7 +1395,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 应用并持久化权限：卡内点选后平滑返回主视图（双击或 /permissions 独立唤起时直接收起并返回输入框）。
   function pickPermission(mode: string, closeAll = false) {
     const lead = activeLead.value
-    if (chooseMode(mode)) {
+    if (chooseMode(mode) && lead !== 'API') {
       const pref = globalSettings.value.agent
       const permissions = pref.permissions ??= {}
       permissions[lead] = mode
@@ -1427,7 +1427,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     },
     { flush: 'sync' },
   )
-  // 切换至 API 或进入只读计划时自动退出权限子视图。
+  // 切换账号或进入只读计划时自动退出权限子视图。
   watch(
     [activeLead, () => draft.value?.plan],
     ([lead, plan]) => {
@@ -4058,7 +4058,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         else if (permissionPopoverOpen.value) closePermissionView()
         break
       case '/permissions':
-        if (activeLead.value === 'API') notice.value = 'API 账号固定使用账号配置中的模型，可在 Agent 管理中调整；API 对话不支持工具权限'
+        if (activeLead.value === 'API' && active.value?.Project === standaloneChat) notice.value = '请在项目会话中选择 API 工具权限'
         else if (d.plan) notice.value = '当前处于只读计划模式，退出后可调整工具权限'
         else if (!permissionPopoverOpen.value) togglePermissionPopover(true)
         break
@@ -4192,7 +4192,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       notice.value = '模型不支持当前附件或 Fast，请移除后再发送'
       return
     }
-    if(lead==='API'&&(!relay.selected||d.files.some(f=>typeof f==="string"))){notice.value='请选择有效的 API 账号，项目路径暂不可用';return}
+    if(lead==='API'&&!relay.selected){notice.value='请选择有效的 API 账号';return}
     if(unavailable.value.length){notice.value='请先连接 '+unavailable.value.join('、');return}
     if(accountIssue.value){notice.value=accountIssue.value.message;return}
     const rawPrompt = draftPrompt(d)
@@ -4792,13 +4792,18 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 计划与纯聊天始终只读，完全访问仅对当前生效的主 Agent 生效。
   const permission = computed(() => draftPermission(draft.value,activeLead.value))
   function draftPermission(d:Draft,lead:string){
-    if (!d || d.plan || d.readOnly || !lead || lead === 'API') return 'read'
+    if (!d || d.plan || d.readOnly || !lead || lead === 'API' && active.value?.Project === standaloneChat) return 'read'
     if (d.write) return d.fullFor === lead ? 'full' : lead==='Antigravity' && d.acceptEdits ? 'accept-edits' : 'auto'
-    return lead === 'Codex' || (lead === 'Antigravity' && d.review) ? 'review' : 'read'
+    return lead === 'Codex' || ((lead === 'Antigravity' || lead === 'API') && d.review) ? 'review' : 'read'
   }
   // ACP 的自动模式由当前账号与 Windows 终端沙箱共同决定。
   const agyAutoUnavailable = computed(() => activeLead.value === 'Antigravity' && state.agyCatalog.value?.Auto === false)
-  const permissionModes = computed(() => [
+  const permissionModes = computed(() => activeLead.value === 'API' ? [
+    {id:'read',label:'仅聊天',hint:'仅发送对话和所选附件，不提供本机工具',disabled:false},
+    {id:'review',label:'审核',hint:'读取、写入或运行命令前逐次确认，结果发给当前 API',disabled:false},
+    {id:'auto',label:'自动',hint:'允许 API 读写项目文本，运行本机命令前需确认',disabled:false},
+    {id:'full',label:'完全访问',hint:'无需审批，可执行本机命令、访问项目外文件并将结果发给当前 API',disabled:false},
+  ] : [
     {id:'read', label:'只读', hint:'仅查看和分析，不修改文件'},
     {id:'review', label:'审核', hint:'修改文件或运行不受信任的命令前询问'},
     {id:'accept-edits',label:'自动编辑',disabled:!state.agyCatalog.value?.AcceptEdits,
@@ -4809,7 +4814,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   ].filter(item => item.id==='accept-edits'
     ? activeLead.value==='Antigravity' && (state.agyCatalog.value?.AcceptEdits || permission.value===item.id)
     : item.id !== 'review' || activeLead.value === 'Codex' || activeLead.value === 'Antigravity'))
-  const canPickPermission = computed(() => activeLead.value !== 'API' && !draft.value?.plan)
+  const canPickPermission = computed(() => (activeLead.value !== 'API' || active.value?.Project !== standaloneChat) && !draft.value?.plan)
   const permissionSummary = computed(() => canPickPermission.value ? ' · 访问权限：' + selectedPermission.value.label : '')
   const permissionOptions = computed(() => permissionModes.value.filter(item => !item.disabled))
   const selectedPermission = computed(() => permissionModes.value.find(item => item.id === permission.value)!)
@@ -4855,7 +4860,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const d = draft.value
     const s = active.value
     const lead = activeLead.value
-    if (!s || d.plan || !lead || lead === 'API' || !permissionOptions.value.some(item => item.id === mode && !item.disabled)) return false
+    if (!s || !canPickPermission.value || !lead || !permissionOptions.value.some(item => item.id === mode && !item.disabled)) return false
     applyPermission(d,lead,mode)
     return true
   }

@@ -753,6 +753,9 @@ func (store *chatStore) update(e agentEvent) {
 		return
 	}
 	if e.Stage != "" {
+		if !e.Done {
+			s.finish = nil
+		}
 		if !e.Done && s.Status == "等待中" {
 			s.Status = "进行中"
 		}
@@ -829,7 +832,7 @@ func (store *chatStore) update(e agentEvent) {
 		s.Status = "已完成"
 		s.Interaction = nil
 		s.Approval, s.ApprovalID = "", ""
-		if e.Failed {
+		if e.Failed || e.incomplete {
 			s.Status = "失败"
 		}
 		if e.Stage == "已停止" || e.Stage == "超时" {
@@ -1029,11 +1032,11 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 					return fmt.Errorf("只读追加任务不能写入")
 				}
 			case "review":
-				if !q.Review || q.Write || q.Permission != "" || q.Plan || (s.Lead != "Codex" && s.Lead != "Antigravity") {
-					return fmt.Errorf("审核仅适用于普通 Codex 或 Antigravity 对话")
+				if !q.Review || q.Write || q.Permission != "" || q.Plan || (s.Lead != "Codex" && s.Lead != "Antigravity" && s.Lead != "API") {
+					return fmt.Errorf("当前会话不支持审核")
 				}
 			case "auto", "full", "accept-edits":
-				if !q.Write || q.Permission != mode || q.Review || q.Plan || s.Lead == "API" {
+				if !q.Write || q.Permission != mode || q.Review || q.Plan || s.Lead == "API" && (s.Project == standaloneChat || mode == "accept-edits") {
 					return fmt.Errorf("追加任务写入权限无效")
 				}
 			default:
@@ -1249,8 +1252,8 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 	q.AllowSwitch = cmd.AllowSwitch || cmd.Request.AllowSwitch
 	// 审核通过后可能写入，与自动模式共用变更记录和撤销保护。
 	if q.Review {
-		if q.Write || q.Plan || q.Compact || (q.Lead != "Codex" && q.Lead != "Antigravity") {
-			return fmt.Errorf("审核权限仅适用于普通 Codex 或 Antigravity 对话")
+		if q.Write || q.Plan || q.Compact || (q.Lead != "Codex" && q.Lead != "Antigravity" && q.Lead != "API") {
+			return fmt.Errorf("当前会话不支持审核")
 		}
 		q.Write = true
 	}

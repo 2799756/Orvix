@@ -25,6 +25,7 @@ type relayInfo struct {
 	KeyCount                        int
 }
 type relayAccount struct {
+	project   *relayProject
 	images    []string
 	resources *attachmentSet
 	grant     func(context.Context, json.RawMessage) (string, error)
@@ -351,7 +352,7 @@ func (a relayAccount) call(ctx context.Context, path string, payload any, out an
 		if resp.StatusCode >= 500 {
 			return relayUnavailable{fmt.Sprintf("服务暂不可用（HTTP %d）", resp.StatusCode)}
 		}
-		if a.resources != nil && (resp.StatusCode == 400 || resp.StatusCode == 422) {
+		if (a.resources != nil || a.project != nil) && (resp.StatusCode == 400 || resp.StatusCode == 422) {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 			detail := strings.ToLower(string(body))
 			if strings.Contains(detail, "tool") && (strings.Contains(detail, "not support") || strings.Contains(detail, "unsupported") || strings.Contains(detail, "不支持")) {

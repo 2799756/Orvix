@@ -9654,7 +9654,7 @@ test('模型菜单内的权限子视图支持卡内切换、定位、键盘导�
   assert.equal(vm.agentHubOpen, true)
   vm.agentHubOpen = false
 
-  // 3. /permissions 直达权限子视图且点选后自动收起；/model 从权限子视图切回模型视图；只读计划和 API 会话隐藏权限入口并给出清晰提示。
+  // 3. /permissions 直达权限子视图且点选后自动收起；/model 从权限子视图切回模型视图；只读计划隐藏权限入口，API 项目会话按当前会话授权。
   vm.choose('/permissions')
   assert.equal(vm.agentPopover, true)
   assert.equal(vm.permissionPopoverOpen, true)
@@ -9693,7 +9693,14 @@ test('模型菜单内的权限子视图支持卡内切换、定位、键盘导�
   vm.notice = ''
   vm.choose('/permissions')
   assert.doesNotMatch(vm.notice, /API 账号栏/)
-  assert.match(vm.notice, /不支持工具权限/)
+  assert.equal(vm.permissionPopoverOpen,true)
+  assert.equal(vm.selectedPermission.id,'read')
+  vm.pickPermission('full')
+  assert.equal(vm.selectedPermission.id,'full')
+  assert.equal(vm.globalSettings.agent.permissions?.API,undefined)
+  vm.choose('/permissions')
+  vm.pickPermission('review')
+  assert.equal(vm.selectedPermission.id,'review')
 })
 
 test('协作者账号选择器内联至输入工具栏，且已发送会话切换协作者账号时保留原主 Agent 与非默认账号', async () => {

@@ -2,6 +2,8 @@
 
 | 模块 / 症状 | 修改后怎么验证 |
 | --- | --- |
+| 复测通过后仍提示验收失败，项目有图片就无法自动续做 | 用 TestCodexVerificationBroaderRetry 验证 gofmt 后接 Go 复测、精确筛选被分组筛选覆盖，无关测试不能清除失败。用 TestCompletionCheckRound 的 asset、changedAsset、external 核对未变二进制资源不阻塞，资源变化或外部编辑仍停止。 |
+| API 项目工具误拒绝普通文本、覆盖校验失败或权限丢失 | 用 TestRelayProjectPermissions 确认审核和读取保留首尾空白与 CRLF，旧内容不匹配时拒写，自动模式命令需审批。用 TestRelayProjectCompletion 检查三种协议的落盘和验收续做，desk.browser.test.cjs 的 apiPermission 检查窄屏选权、焦点与重开菜单。 |
 | 主 Agent 长时间无进展、自动派发的子线程不可见 | 主线程只按自身可见事件计时。Codex 按实例和父线程从 thread_spawn_edges 查直接子线程，不能用 open 判断仍在执行。Claude Code 通过 Agent/Task 的工具编号关联子消息和后台通知。用 TestCodexChildren、TestClaudeChildren 和 desk.browser.test.cjs 的 codexChild、codexChildSmall、claudeChild、claudeChildSmall 检查状态、消息、切回和恢复。窄屏收起分栏时 visibility 过渡会阻止输入框聚焦，用 childrenSmall 验证。 |
 | 双击选词后侧聊按钮闪退、引用丢失 | 在真实浏览器双击正文，确认原生弹层在 click 后保留。用 desk.browser.test.cjs 的 sideChat、sideChatSmall 检查浮动按钮和右键入口、引用移除、草稿保留及失败恢复。 |
 | 工作台卡死、鼠标保持手形且点击无效 | 查 CrashLogs 的 lifecycle 日志中 shell_health。window_timeout 表示原生消息未应答，page_timeout 表示窗口仍应答但页面回执超时。LastPage 是最后一次回执，不能当作卡住后的实时状态。用 TestShellHealth 验证超时、恢复、去重与日志字段。临时 WebView2 窗口中阻塞页面 10 秒，确认可见但未获前台焦点时仍记录超时和恢复，最小化时暂停。 |
