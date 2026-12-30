@@ -84,7 +84,7 @@
   height: 46px; padding: 0 12px; border-bottom: 1px solid var(--line);
   display: flex; align-items: center;
 }
-.fileDrawerActions {
+.paneHeaderActions {
   display: inline-flex; align-items: center; height: 28px; padding-right: 2px;
   background: var(--ctrl-grad); border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm); box-shadow: var(--shadow-sm); color: var(--ink-2);
@@ -112,21 +112,19 @@
   font-size: var(--fs-control); color: var(--ink-body); text-align: left;
   transition: background-color .12s ease, color .12s ease;
 }
-.fileTreeRow:has(.dir) { color: var(--ink); font-weight: var(--fw-medium); }
+.fileTreeRow[aria-expanded] { color: var(--ink); font-weight: var(--fw-medium); }
 .fileTreeRow:hover { background: var(--surface-hover); color: var(--ink); }
 .fileTreeRow.active {
   background: var(--selected); color: var(--ink); font-weight: var(--fw-medium);
   box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-rim);
 }
 /* Git 文件状态复用全局语义色，避免硬编码破坏明暗对比度。 */
+.fileTreeRow .folderIcon { color: var(--icon-tone, var(--muted)); }
 .fileTreeRow[data-git="已添加"] .fileTreeName { color: var(--green); }
 .fileTreeRow[data-git="已修改"] .fileTreeName { color: var(--blue); }
 .fileTreeRow[data-git="未跟踪"] .fileTreeName { color: var(--amber); }
 .fileTreeRow[data-git="冲突"] .fileTreeName { color: var(--red); }
 .fileTreeRow[data-git="已忽略"] .fileTreeName { color: var(--muted); }
-.fileTreeChevron { width: 12px; height: 12px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
-.fileTreeChevron svg { width: 11px; height: 11px; transition: transform .13s ease; }
-.fileTreeChevron svg.open { transform: rotate(90deg); }
 .fileTreeName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fileTreeSize { font-size: var(--fs-xs); flex: none; font-variant-numeric: tabular-nums; }
 .codeLine.targetLine {

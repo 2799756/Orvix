@@ -626,10 +626,9 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 18%, transparent);
 }
 .serviceProjectCard[data-collapsed="true"] .spcList { display: none; }
-.spcCollapseBtn { width: 22px; height: 22px; color: var(--muted); flex: none; }
-.spcCollapseBtn svg { width: 12px; height: 12px; transition: transform .14s ease; }
-.serviceProjectCard[data-collapsed="false"] .spcCollapseBtn svg,
-.spcCollapseBtn[aria-expanded=true] svg { transform: rotate(90deg); }
+.spcCollapseBtn { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 24px; text-align: left; }
+.spcCollapseBtn .folderIcon { color: var(--muted); }
+.spcCollapseBtn:hover .folderIcon { color: var(--blue); }
 .spcGitInfo {
   display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 170px; flex: 0 1 auto;
   font: var(--fs-2xs)/1 var(--font-mono); color: var(--muted);

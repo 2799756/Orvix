@@ -97,11 +97,20 @@ button.sideSectionHead:hover { color: var(--ink); background: var(--surface-hove
 .sideEmpty p { margin: 0 0 12px; }
 
 .projGroup { margin-bottom: 5px; }
-.projectFolder, .sessionPin { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; color: light-dark(#6c6c74, rgb(235 235 245 / 62%)); }
-.projectFolder svg, .sessionPin svg { width: 14px; height: 14px; }
-.sessionPin { width: 13px; color: var(--side-icon); }
+.projectFolder { display: inline-flex; align-items: center; justify-content: center; flex: none; color: light-dark(#6c6c74, rgb(235 235 245 / 62%)); }
+.projectFolder { width: 22px; height: 22px; border-radius: var(--radius-2xs); }
+.folderIcon { flex: none; width: 16px; height: 16px; }
+.folderIcon path:first-child { display: none; }
+:is([aria-expanded=true], details[open] > summary) > .folderIcon path:first-child { display: inline; }
+:is([aria-expanded=true], details[open] > summary) > .folderIcon path:last-child { display: none; }
+.sessionPin {
+  position: absolute; left: -6px; top: -5px; z-index: 1; display: grid; place-items: center;
+  width: 12px; height: 12px; border-radius: 50%; color: var(--side-icon); background: var(--side);
+}
+.sessionItem.active .sessionPin { background: var(--side-active-bg); }
 .remoteHostName { display:flex; align-items:center; gap:6px; width:100%; padding:5px 8px; text-align:left; font-weight:var(--fw-semibold); }
-.remoteHost summary { cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:5px 9px; font-size:var(--fs-label); color:var(--ink-2); }
+.remoteHost summary { display:flex; align-items:center; gap:7px; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:5px 9px; font-size:var(--fs-label); color:var(--ink-2); }
+.remoteHost summary span { overflow:hidden; text-overflow:ellipsis; }
 .remoteHost small { color:var(--muted); font-size:var(--fs-xs); }
 .remoteHost .remoteRunning { color:var(--green); }
 .remoteHostName:enabled:hover, .remoteHost summary:hover { background:var(--surface-hover); border-radius:var(--radius-row); }
@@ -110,7 +119,7 @@ button.sideSectionHead:hover { color: var(--ink); background: var(--surface-hove
   display: flex; align-items: center; gap: 5px;
   height: calc(var(--row-h) + 3px); padding: 0 4px;
 }
-.projRow:has(.caretBtn) { cursor: pointer; }
+.projRow:has(.projectFolder:enabled) { cursor: pointer; }
 .projRow:hover { background: var(--surface-hover); }
 /* 当前项目行保持轻柔中性，突出下方激活会话的 Apple 浅蓝胶囊。 */
 .projRow.current {
@@ -120,9 +129,6 @@ button.sideSectionHead:hover { color: var(--ink); background: var(--surface-hove
 /* 当前激活项目文件夹采用通透苹果蓝双色填充 */
 .projRow:hover .projectFolder { color: var(--ink-2); }
 .projRow.current .projectFolder, .projRow.current:hover .projectFolder { color: var(--side-icon); }
-.caretBtn { width: 16px; height: 20px; border-radius: var(--radius-2xs); display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
-.caretBtn svg { width: 11px; height: 11px; transition: transform .13s ease; }
-.caretBtn svg.rotated { transform: rotate(90deg); }
 .projName {
   flex: 1; min-width: 0; text-align: left; font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--ink);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px; border-radius: var(--radius-xs);

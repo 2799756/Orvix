@@ -316,7 +316,7 @@
           <button v-if="'folded' in row" class="fileRow folderRow" type="button" :title="row.path"
             :style="{ paddingLeft: (7 + Math.min(row.depth, 5) * 12) + 'px' }"
             :aria-expanded="!row.folded" @click="toggleDirectory(row.path)">
-            <svg viewBox="0 0 24 16" aria-hidden="true"><path :d="row.folded ? 'M1 5l3 3-3 3' : 'M0 7l3 3 3-3'"/><path d="M9 3h5l2 2h6v8H9z"/></svg>
+            <!-- include:folder_icon.html -->
             <span class="fileName">{{ row.name }}</span><span class="mutedText">{{ row.count }}</span>
           </button>
           <div v-else :class="review.Mode==='checkpoint' && !review.CompareID ? 'checkpointFile' : 'plainReviewFile'">

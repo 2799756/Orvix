@@ -204,10 +204,11 @@
         <div class="projGroupHead" v-if="group.name">{{ group.name }}</div>
         <section v-for="p in group.projects" :key="p.ID || '__detached'" class="projGroup">
           <div class="projRow" :class="{ current: p.ID && (servicesOpen ? focusedProjectID === p.ID : p.ID === project?.ID) }" @click="toggleProjectRow(p.ID)" @contextmenu.prevent.stop="p.ID && openProjectContextMenu($event, p)">
-            <button v-if="p.ID" class="caretBtn" :disabled="!visible(p.ID).length" @click.stop="collapsed[p.ID] = !collapsed[p.ID]" :title="!visible(p.ID).length ? '暂无会话' : collapsed[p.ID] ? '展开' : '折叠'">
-              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" :class="{ rotated: projectExpanded(p.ID) }"><path d="M4.2 2.5 7.8 6l-3.6 3.5"/></svg>
+            <button class="projectFolder" type="button" :disabled="!p.ID || !visible(p.ID).length"
+              :aria-expanded="projectExpanded(p.ID)" :title="!p.ID || !visible(p.ID).length ? '暂无会话' : collapsed[p.ID] ? '展开' : '折叠'"
+              @click.stop="collapsed[p.ID] = !collapsed[p.ID]">
+              <!-- include:folder_icon.html -->
             </button>
-            <span class="projectFolder"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="duotoneFill" d="M1.5 4a1 1 0 0 1 1-1h4l1.5 2h5.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></svg></span>
             <button class="projName" :title="p.Name" :aria-expanded="p.ID ? projectExpanded(p.ID) : undefined">{{ p.Name }}</button>
 
             <button v-if="p.ID && filter !== '已归档'" class="tinyBtn projectNewChat" :aria-label="'新建会话 · ' + p.Name" :title="'新建会话' + (p.ID === project?.ID && globalSettings.shortcuts.enabled ? ' · ' + globalSettings.shortcuts.bindings.newSession : '')" @click.stop="newSession(p.ID)">
@@ -232,7 +233,7 @@
             <small>{{ !host.Online ? '离线' : host.Unavailable ? '列表不可用' : host.Worker ? '执行服务器' : '电脑' }}</small>
           </button>
           <details v-for="p in host.Projects" :key="p.ID || p.Name" open>
-            <summary :title="p.Name">{{ p.Name }}</summary>
+            <summary :title="p.Name"><!-- include:folder_icon.html --><span>{{ p.Name }}</span></summary>
             <div class="sessionList">
               <div class="sessionItem" v-for="s in p.Chats" :key="s.ID" @contextmenu.prevent.stop="remoteMenu($event,host,s)">
                 <button class="sessionRow" @click="openRemote(host,p.ID,s.ID)" :title="s.Title">

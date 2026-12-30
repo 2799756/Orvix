@@ -158,7 +158,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     }
     if(url.startsWith('/api/files/list?')){
       fileLists++
-      return new Response(JSON.stringify([{Name:'main.go',Path:'main.go'}]))
+      return new Response(JSON.stringify(url.includes('&path=src') ? [{Name:'app.go',Path:'src/app.go'}] : [{Name:'src',Path:'src',IsDir:true},{Name:'main.go',Path:'main.go'}]))
     }
     let v={}
     if(url==='/api/command')commands.push(JSON.parse(opt.body))
@@ -192,6 +192,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   const input=(el,v)=>{el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}))}
   async function check(){
     const Chats=['登录页交互','检查服务启动','校验权限','整理接口文档'].map((Title,i)=>({Title,Partial:'',ID:i+1,SendID:10+i,Project:'p',Lead:'Codex',Status:['已完成','进行中','待确认','失败'][i],Model:'gpt-5',Messages:[{User:true,Body:Title},{Label:'Codex',Body:['已调整登录页表单，等待验收。','正在检查前端启动命令和后端健康检查。','需要你确认操作。','服务启动失败。'][i]}]}))
+    if(location.hash==='#collapse')Chats[0].Pinned=Chats[1].Pinned=true
     if(location.hash==='#collapse')Chats.push({...Chats[0],ID:5,Project:':chat',Title:'独立对话'})
     if(location.hash.startsWith('#children')){
       if(!singleChild)Chats.push({ID:7,ParentID:1,Project:'p',Title:'审查项目配置',SubTask:'审查项目配置',Lead:'Codex',Model:'gpt-5',Status:idleChildren?'已完成':'进行中',Messages:[]})
@@ -512,16 +513,25 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       return
     }
     if(location.hash==='#collapse'){
+      const pin=reachable('.projGroup .sessionIdentity .sessionPin')
+      if(!pin.parentElement.querySelector('.sessionModel') || !$('.sessionIdentity:has(.sessionPin) .sessionDot'))throw Error('置顶遮盖模型或运行状态')
       const draft='折叠后继续编辑'
       input($('.composerInput'),draft)
-      for(const [group,toggle] of [['.projGroup','.caretBtn'],['.standaloneGroup','.sideSectionHead']]){
+      for(const [group,toggle] of [['.projGroup','button.projectFolder'],['.standaloneGroup','.sideSectionHead']]){
         const root=$(group)
         const rows=()=>[...root.querySelectorAll('.sessionTitle')].map(el=>el.textContent).join('|')
+        const folder=root.querySelector('button.projectFolder')
+        const icon=()=>folder && [...folder.querySelectorAll('path')].find(p=>getComputedStyle(p).display!=='none')?.getAttribute('d')
+        const opened=icon()
+        folder?.focus()
+        if(folder && (folder.getAttribute('aria-expanded')!=='true' || root.querySelectorAll('.projRow svg:not(.projectNewChat svg)').length!==1))throw Error('项目展开图标异常')
         const before=rows()
         if(!before)throw Error('缺少会话列表 '+group)
         root.querySelector(toggle).click();await wait()
+        if(folder && (icon()===opened || folder.getAttribute('aria-expanded')!=='false'))throw Error('未切换到闭合文件夹')
         if(root.querySelector('.sessionItem'))throw Error('折叠后仍挂载会话行 '+group)
         root.querySelector(toggle).click();await wait()
+        if(folder && (icon()!==opened || document.activeElement!==folder))throw Error('未恢复打开的文件夹')
         if(rows()!==before || $('.composerInput').value!==draft)throw Error('展开后会话或草稿丢失 '+group)
       }
       return
@@ -861,6 +871,13 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       if(!$('.svcTable')?.textContent.includes('取消重启'))throw Error('表格缺少取消重启')
       if(!$('.liveTask [data-health="unhealthy"]'))throw Error('侧栏未反映健康检查异常')
       if(location.hash!=='#servicesTable')await click('卡片')
+      if(location.hash==='#services'){
+        const toggle=reachable('.spcCollapseBtn')
+        toggle.focus();toggle.querySelector('strong').click();await wait()
+        if(toggle.getAttribute('aria-expanded')!=='false')throw Error('项目名无法收起卡片')
+        toggle.querySelector('svg').dispatchEvent(new MouseEvent('click',{bubbles:true}));await wait()
+        if(toggle.getAttribute('aria-expanded')!=='true'||document.activeElement!==toggle)throw Error('卡片未恢复')
+      }
       if(location.hash==='#servicesFind'){await find();input(document.activeElement,'订单');await wait()}
       for(const sel of ['.servicesPage','.serviceToolbar','.servicesBody']){
         if($(sel).scrollWidth>$(sel).clientWidth+1)throw Error(sel+' 横向溢出')
@@ -998,6 +1015,11 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       })
       if(drawer.getBoundingClientRect().right>innerWidth+.5)throw Error('文件栏超出窗口')
       for(const name of ['收起文件栏','项目文件，刷新目录','筛选文件名'])reachable('[aria-label="'+name+'"]')
+      const dir=reachable('.fileTreeRow[aria-expanded]')
+      dir.click();await wait()
+      if(!drawer.textContent.includes('app.go')||dir.getAttribute('aria-expanded')!=='true'||dir.querySelectorAll('svg').length!==1)throw Error('目录展开异常')
+      dir.click();await wait()
+      if(drawer.textContent.includes('app.go')||dir.getAttribute('aria-expanded')!=='false')throw Error('目录收起异常')
       const before=fileLists
       await click('项目文件，刷新目录')
       if(fileLists!==before+1||drawer.querySelectorAll('.fileDrawerActions > button').length!==2)throw Error('文件栏标题刷新异常')

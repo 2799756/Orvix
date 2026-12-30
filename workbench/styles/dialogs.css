@@ -622,7 +622,7 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .reviewSearch input { flex: 1; min-width: 0; }
 .reviewSearch .segTabs button { padding: 3px 8px; white-space: nowrap; }
 .reviewFiles .folderRow { color: var(--ink); font-weight: var(--fw-medium); }
-.folderRow svg { width: 24px; height: 16px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.folderRow .folderIcon { color: var(--muted); }
 .reviewFiles .diffNums { margin-left: auto; }
 .gitSections { min-height: 0; overflow: auto; padding: 16px; width: min(100%, 820px); margin: 0 auto; }
 .gitSections .reviewSection { margin-top: 12px; }

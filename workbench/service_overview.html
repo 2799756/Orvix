@@ -139,12 +139,12 @@
                    @contextmenu.prevent.stop="openServiceCardContextMenu($event, card.project)">
             <header class="spcHead">
               <div class="spcTitle">
-                <button class="iconBtn xs spcCollapseBtn" :aria-expanded="!collapsedCards[card.project.ID]"
+                <button class="spcCollapseBtn" :aria-expanded="!collapsedCards[card.project.ID]"
                         :title="collapsedCards[card.project.ID] ? '展开项目任务' : '折叠项目任务'"
                         @click.stop="toggleCardCollapse(card.project.ID)">
-                  <svg class="sectionChevron" :class="{ open: !collapsedCards[card.project.ID] }" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
+                  <!-- include:folder_icon.html -->
+                  <strong :title="[card.project.Name, card.meta?.Dir, card.meta?.RuntimeSummary ? '运行环境：' + card.meta.RuntimeSummary : '', card.running ? card.running + ' 运行中 · CPU ' + card.cpu.toFixed(1) + '% · ' + card.memory.toFixed(0) + ' MB' : ''].filter(Boolean).join(' · ')">{{ card.project.Name }}</strong>
                 </button>
-                <strong :title="[card.project.Name, card.meta?.Dir, card.meta?.RuntimeSummary ? '运行环境：' + card.meta.RuntimeSummary : '', card.running ? card.running + ' 运行中 · CPU ' + card.cpu.toFixed(1) + '% · ' + card.memory.toFixed(0) + ' MB' : ''].filter(Boolean).join(' · ')">{{ card.project.Name }}</strong>
                 <span v-if="card.git?.IsRepo && card.git.Branch" class="spcGitInfo"
                       :class="{ dirty: card.git.Dirty > 0 || (card.git.Conflicts?.length || 0) > 0 }"
                       :title="card.git.Branch + (card.git.Dirty ? ' · ' + card.git.Dirty + ' 项未提交改动' : ' · 工作区干净')">
