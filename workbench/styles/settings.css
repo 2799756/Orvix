@@ -274,6 +274,12 @@ details.reviewSection[open] > summary::after { transform: rotate(90deg); }
 .previewVeil { backdrop-filter: none; }
 .filePreviewModal { width: min(1240px, 96vw); height: 92vh; }
 .filePreviewModal .modalHead { padding-block: 12px; }
+.filePreviewModal .fileMarkdown { max-width: 960px; margin: auto; padding: 12px clamp(18px, 4vw, 44px) 32px; user-select: text; }
+.fileMarkdown > :first-child { margin-top: 0; }
+@media (max-width: 720px) {
+  .filePreviewModal .modalHead:has(.segTabs) { flex-wrap: wrap; }
+  .filePreviewModal .modalHead:has(.segTabs) > .rowGap { max-width: 100%; flex-wrap: wrap; }
+}
 .filePreviewModal .modalFoot { padding: 10px 20px; font-size: var(--fs-sm); }
 .previewChunk { content-visibility: auto; contain: layout style paint; }
 /* 预览行与滚动分块共用行高，避免块末尾的代码被裁掉。 */

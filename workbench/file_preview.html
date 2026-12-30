@@ -1,18 +1,22 @@
 <!-- ========== 弹窗：只读代码文件预览 ========== -->
 <Transition name="veil">
 <div class="modalVeil previewVeil" v-if="filePreviewOpen" @click.self="filePreviewOpen = false" @keydown.esc="filePreviewOpen = false">
-  <section class="modalCard filePreviewModal" role="dialog" aria-modal="true" aria-label="只读代码文件预览">
+  <section class="modalCard filePreviewModal" role="dialog" aria-modal="true" aria-label="只读文件预览">
     <header class="modalHead">
       <div style="min-width:0">
         <div class="rowGap">
           <h3 class="monoText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ filePreviewData?.Path || '文件预览' }}</h3>
-          <span class="subtlePill" v-if="filePreviewTargetLine > 0">定位第 {{ filePreviewTargetLine }} 行</span>
+          <span class="subtlePill" v-if="!showFileMarkdown && filePreviewTargetLine > 0">定位第 {{ filePreviewTargetLine }} 行</span>
         </div>
         <p class="modalSub" v-if="filePreviewData">
           {{ filePreviewData.Lines }} 行 · {{ (filePreviewData.Size / 1024).toFixed(1) }} KiB
         </p>
       </div>
       <div class="rowGap">
+        <div v-if="isMarkdownFile" class="segTabs" role="group" aria-label="Markdown 视图">
+          <button type="button" :aria-pressed="showFileMarkdown" @click="switchFileView(false)">预览</button>
+          <button type="button" :aria-pressed="!showFileMarkdown" @click="switchFileView(true)">源码</button>
+        </div>
         <button class="ghostBtn sm" type="button" v-if="filePreviewData && previewProject === project?.ID" @click="attachPreviewFileToDraft()">附到对话</button>
         <button class="ghostBtn sm" type="button" v-if="filePreviewData" @click="openPreviewInEditor()">外部编辑器打开</button>
         <button class="iconBtn sm" type="button" aria-label="关闭文件预览" title="关闭 (Esc)" @click="filePreviewOpen = false">
@@ -24,6 +28,7 @@
     <div class="filePreviewCanvas" ref="filePreviewBox" :style="{'--preview-line-height':previewLineHeight+'px'}">
       <div class="mutedText" v-if="filePreviewLoading" style="padding:16px">正在读取文件内容…</div>
       <div class="emptyBox" v-else-if="filePreviewError" style="margin:16px;color:var(--red)">{{ filePreviewError }}</div>
+      <article v-else-if="showFileMarkdown" class="mdBody fileMarkdown" v-html="fileMarkdownHTML" @click="onHistoryClick"></article>
       <div class="patchInner" v-else-if="filePreviewLines.length">
         <div class="previewChunk" v-for="(chunk,index) in previewBlocks" :key="chunk.start" :data-block="index"
              :style="{height:chunk.height+'px'}" v-memo="[chunk,filePreviewTargetLine,previewProject,project?.ID]">

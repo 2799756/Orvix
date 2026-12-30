@@ -4293,6 +4293,47 @@ test('五个终端隔离输入与 Shell，收藏直接执行，搜索及清屏�
   assert.equal(vm.termTabs.length,4)
 })
 
+test('Markdown 文件默认预览，行号定位保留源码，换文件重置视图',async()=>{
+  const {vm}=panel(async url=>waveResponse({
+    Path:new URL(url,'http://localhost').searchParams.get('path'),
+    Content:'# 标题\r\n\r\n- [x] 完成\n- [ ] 待办\n\n<script>alert(1)</script>\n\n```sh\necho ok\n```'
+  }))
+  await vm.openFilePreview('TODO.MD')
+  assert.equal(vm.showFileMarkdown,true)
+  assert.match(vm.fileMarkdownHTML,/mdH1/)
+  assert.match(vm.fileMarkdownHTML,/mdTask done/)
+  assert.doesNotMatch(vm.fileMarkdownHTML,/<script>|codeRunBtn/)
+  assert.equal(vm.previewBlocks.length,0)
+  await vm.switchFileView(true)
+  assert.equal(vm.previewBlocks[0].rows[2].raw,'- [x] 完成')
+  await vm.openFilePreview('notes.markdown',3)
+  assert.equal(vm.isMarkdownFile,true)
+  assert.equal(vm.showFileMarkdown,false)
+  await vm.openFilePreview('notes.md')
+  assert.equal(vm.showFileMarkdown,true)
+  await vm.openFilePreview('a.ts')
+  assert.equal(vm.isMarkdownFile,false)
+  assert.equal(vm.showFileMarkdown,false)
+})
+
+test('Markdown 内的路径沿用预览工作树，程序链接只定位',async()=>{
+  const calls=[]
+  const {vm}=panel(async url=>{
+    calls.push(url)
+    return waveResponse({Path:'notes.md',Content:'# Notes'})
+  })
+  await vm.openFilePreview('notes.md',0,'q','tree-q')
+  const click=dataset=>vm.onHistoryClick({
+    currentTarget:{classList:{contains:name=>name==='fileMarkdown'}},
+    target:{closest:s=>s.includes('data-local-file')?{dataset}:null}
+  })
+  await click({projectFile:'src/demo.ts',fileLine:'5'})
+  assert.match(calls.at(-1),/project=q&path=src%2Fdemo.ts&worktreeDir=tree-q/)
+  assert.equal(vm.filePreviewTargetLine,5)
+  await click({localFile:'D:/app.exe'})
+  assert.equal(calls.at(-1),'/api/chat/reveal-local')
+})
+
 test('文件树按层展开并复用缓存，定位代码后引用和附加不发送',async()=>{
   const urls=[]
   const {vm,actions}=panel(async url=>{

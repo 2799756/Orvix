@@ -5,7 +5,7 @@ import { computed, getCurrentScope, nextTick, onScopeDispose, ref, toRefs, watch
 import type { ServiceTask, DesktopSnapshot, Project, Message, Session, RuntimeInstall, RuntimeCatalog, RuntimePlan, ProjectDetail, ProjectSettingsPayload, EnvRow, ContextMenuItem, ContextMenuState, WorkbenchCmd, ChatActions, DockPlacement, DockMode, LogTab, LogTabItem, ServiceAction, DesktopExtra, ShellSlotMeta, LogSnapshotEvent, LogAppendEvent, LogResetEvent, ProjectEnvFile, ServiceOverviewExtras } from './types'
 import type { createSettings } from './settings'
 import type { GitRemoteStatus, ProjectFileEntry, FilePreview, ProjectTaskEdit } from './types'
-import { fileIconTone, highlightCode, escapeHtml, previewableChatFile } from './format'
+import { createMarkdownStream, fileIconTone, highlightCode, escapeHtml, previewableChatFile } from './format'
 import { createOutputPane, type OutputPane } from './output'
 import { canKeepCommand, createTerminalHistory } from './terminalHistory'
 import { parseEnvRows, serializeEnvRows } from './api'
@@ -1563,8 +1563,10 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     const data = (e.target as Element | null)?.closest?.<HTMLElement>('[data-local-file],[data-project-file]')?.dataset
     const path = data?.localFile || data?.projectFile
     if (!path) return
-    const id = session?.Detached || session?.Project===standaloneChat ? undefined : session?.Project || project.value?.ID
-    const tree = session?.WorktreeDir || (session===active.value?worktreeDir.value:'')
+    const inDocument = (e.currentTarget as Element | null)?.classList?.contains('fileMarkdown')
+    if (inDocument) session = undefined
+    const id = inDocument ? previewProject.value : session?.Detached || session?.Project===standaloneChat ? undefined : session?.Project || project.value?.ID
+    const tree = inDocument ? previewTree.value : session?.WorktreeDir || (session===active.value?worktreeDir.value:'')
     // 复制相对路径前由宿主解析并校验项目文件。
     async function absolutePath() {
       if (data?.localFile) return data.localFile.replace(/\//g, '\\')
@@ -1583,7 +1585,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       open: async () => {
         if (demo && session && demoOpener) return demoOpener(session.ID, path)
         if (id && previewableChatFile(path)) return source()
-        try { await apiRequest('/api/chat/open-local', 'POST', {path:await absolutePath()}) }
+        // 文档中的路径可能来自任意仓库，无法预览时只定位文件。
+        try { await apiRequest(inDocument ? '/api/chat/reveal-local' : '/api/chat/open-local', 'POST', {path:await absolutePath()}) }
         catch (err) { showToast(fileActionError(err)) }
       },
       reveal: async () => {
@@ -2878,6 +2881,28 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   const filePreviewError = ref(''), filePreviewTargetLine = ref(0)
   const filePreviewData = ref<FilePreview>()
   const filePreviewBox = ref<HTMLElement>()
+  const isMarkdownFile = computed(() => /\.(md|markdown)$/i.test(filePreviewData.value?.Path || ''))
+  const sourceView = ref(false)
+  const showFileMarkdown = computed(() => isMarkdownFile.value && !sourceView.value)
+  // 文件没有对话会话，图片保留为链接，不向会话附件接口请求资源。
+  const fileMarkdownHTML = computed(() => {
+    const text = filePreviewData.value?.Content || ''
+    return createMarkdownStream({previewImages:false})(text.replace(/^\uFEFF/, ''), 0).join('')
+  })
+  const viewScroll = {source:[0,0], preview:[0,0]}
+  async function switchFileView(source:boolean) {
+    if (!isMarkdownFile.value || source === sourceView.value) return
+    const box = filePreviewBox.value
+    if (box) viewScroll[sourceView.value ? 'source' : 'preview'] = [box.scrollLeft,box.scrollTop]
+    sourceView.value = source
+    const request = previewRequest
+    await nextTick()
+    if (box && request === previewRequest && source === sourceView.value) {
+      const [left,top] = viewScroll[source ? 'source' : 'preview']
+      box.scrollLeft = left
+      box.scrollTop = top
+    }
+  }
   const previewProject = ref('')
   const previewTree = ref('')
   let previewRequest = 0
@@ -2951,6 +2976,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   // 代码以 48 行为一块，保留完整可选文本，滚动时只高亮靠近视口的块。
   const blockLines=48,lineHeight=21,blockHeight=blockLines*lineHeight
   const previewBlocks=computed(()=>{
+    if(showFileMarkdown.value)return []
     const rows=filePreviewLines.value,blocks=[]
     for(let i=0;i<rows.length;i+=blockLines){
       const part=rows.slice(i,i+blockLines)
@@ -2992,6 +3018,9 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   async function openFilePreview(path:string,line=0,id=project.value?.ID,tree=id===project.value?.ID ? worktreeDir.value : '') {
     if (!id || !path) return
     const request = ++previewRequest
+    sourceView.value = line > 0
+    viewScroll.source = [0,0]
+    viewScroll.preview = [0,0]
     previewProject.value = id
     previewTree.value = tree
     filePreviewOpen.value = filePreviewLoading.value = true
@@ -3189,6 +3218,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     dirEntries, expandedDirs, fileTreeFilter, fileTreeLoading, fileTreeError, visibleFileRows,
     loadFileDir, refreshFileTree, toggleFileDrawer, toggleFileDir, openFilePreview, openEditorFile, onLogClick,
     filePreviewOpen, filePreviewLoading, filePreviewError, filePreviewData, filePreviewTargetLine,
+    isMarkdownFile, showFileMarkdown, fileMarkdownHTML, switchFileView,
     filePreviewBox, filePreviewLines, previewBlocks, previewLineHeight: lineHeight, previewProject, openPreviewInEditor, attachPreviewFileToDraft, quotePreviewLine,
     refreshDesktop, projectSort, sidebarProjects, groupProjects, projectGitStatuses, pollInterval, serviceBadges,
     logLevel, logFoldDup, openDraftInSettings,
