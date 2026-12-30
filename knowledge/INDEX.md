@@ -2,7 +2,9 @@
 
 | 模块 / 症状 | 修改后怎么验证 |
 | --- | --- |
-| 协作者误带到下一轮、子代理切换时丢草稿 | 用「手选协作者」用例验证发送后立即清空选择、拒发恢复、旧回执保留新选择。用 desk.browser.test.cjs 的 children 和 childrenSmall 验证分屏内直接切换、独立草稿、窄屏覆盖时后台控件不可聚焦及关闭后恢复。用 childrenSingle 检查深色输入栏内的协作者，分屏与顶部标签只显示一份任务标题。 |
+| 工作台卡死、鼠标保持手形且点击无效 | 查 CrashLogs 的 lifecycle 日志中 shell_health。window_timeout 表示原生消息未应答，page_timeout 表示窗口仍应答但页面回执超时。LastPage 是最后一次回执，不能当作卡住后的实时状态。用 TestShellHealth 验证超时、恢复、去重与日志字段。临时 WebView2 窗口中阻塞页面 10 秒，确认可见但未获前台焦点时仍记录超时和恢复，最小化时暂停。 |
+| 点击模型后菜单偏到右侧、对话区移位 | 用 desk.browser.test.cjs 的 fullAccess 和 fullAccessMenu 验证输入卡片带 transform 时打开菜单，按钮位置不变、菜单贴近按钮，切换权限后 Esc 恢复焦点。用 splitPicker 和 splitPickerWide 检查分屏窗口按钮不被遮挡。 |
+| 协作者误带到下一轮、子代理切换时丢草稿 | 用「手选协作者」用例验证发送后立即清空选择、拒发恢复、旧回执保留新选择。用 desk.browser.test.cjs 的 children 和 childrenSmall 验证分屏内直接切换、独立草稿、窄屏覆盖时后台控件不可聚焦及关闭后恢复。用 childrenSingle 检查深色输入栏内的协作者，配合 childrenList 确认宽屏任务靠正文右上侧、不遮挡消息，分屏时标题只显示一次。 |
 | 桌面端闪退、崩溃日志缺少错误首行 | 按进程号核对 `%LOCALAPPDATA%\Orvix\CrashLogs` 中的 `lifecycle-*.log` 和崩溃堆栈，区分手动重开与更新。对照关闭来源、`main_return` 和独立监控写入的 `main_exit`，空堆栈或退出码 0 都不能单独证明正常退出。用 Windows GUI 参数运行 `TestLifecycleExit`、`TestLifecycleRetention` 和 `TestCrashLog`，覆盖主进程强制终止、重开保留、后台 panic、致命错误首行、界面退出码及正常退出清理。仅用 Go 的 `SetCrashOutput` 可能漏掉 fatal error 首行。 |
 | 服务名被端口挤掉、日志错误提示重复 | 用 500px 宽卡片同时展示双端口、运行指标和多条日志错误，确认名称与启停按钮完整，侧栏和服务行不重复显示错误数。日志区验证单处定位、多处循环跳转、筛选与恢复。 |
 | Codex 引导被旧回复挤出视口、分段耗时联动展开 | 引导确认不代表回复结束。用 TestSteerQueuedFollow 核对失败保留原文、同一消息续写、新消息分段及重载。用 chatStream.browser.test.cjs 的 steer、steerOnlyBefore 检查引导前后正文各显示一次，运行和完成时各段独立折叠，纯正文段无空按钮。 |
@@ -14,6 +16,7 @@
 | Windows 后台进程、闪黑窗 | 检查直接启动和脚本派生的子进程。在桌面端启动、停止、重启服务，确认全程无控制台闪现。 |
 | 服务就绪、端口可用但首页白屏 | 冷启动后从工作台打开实际地址，确认关键资源加载、首页内容可见且可交互。端口连通只证明有进程监听。 |
 | 内置浏览器提示当前对话已切换、标签页一直初始化 | 用 desk.browser.test.cjs 的 browserChats、browserChatsSmall 核对聚焦回执后只重试一次，切走后旧操作失效。用 TestBrowserControllerTimeout 核对控制器超时重建、迟到回调、删除和再次打开。 |
+| 内置浏览器打印后越界、遮挡对话 | 用 TestBrowserPrintLayout 检查过期尺寸、打印后宿主归属和收起状态，用 browserLayout、browserLayoutSmall 核对面板平移、高 DPI 和页面恢复。实机打印和取消后检查网页仍在面板内。 |
 | 浏览器、默认外部打开失效 | 修改默认打开方式后分别立即打开、重启后再打开同一链接，核对实际打开位置。 |
 | 项目排序、启动选中错误或多出空草稿 | 把空项目移到首位，选中其他项目的会话后冷启动，确认恢复原会话。无有效记录时按侧栏顺序选项目，空项目多次刷新不创建草稿，手动新建仍可用。 |
 | AI 会话、恢复后仍显示失败 | 让失败会话续聊成功，切走再切回并重启，核对列表和详情的当前状态，保留历史失败记录。 |
