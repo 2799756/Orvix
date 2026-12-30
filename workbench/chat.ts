@@ -3525,7 +3525,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const result: {m: typeof rows[number]['m']; i:number; showHead:boolean; approvals?:typeof rows}[]=[]
     let pending:typeof rows=[]
     for(const {m,i} of rows){
-      if(m.Role==='switch' || m.Role==='subtask-sync'){
+      if(m.Role==='switch' || m.Role==='clear' || m.Role==='subtask-sync'){
         previous=''
         result.push({m,i,showHead:false})
         pending=[]
@@ -3636,7 +3636,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const rows=visibleMessages.value
     for(let i=rows.length-1;i>=0;i--){
       const m=rows[i].m
-      if(m.Role==='switch' || m.Role==='subtask-sync') return true
+      if(m.Role==='switch' || m.Role==='clear' || m.Role==='subtask-sync') return true
       if(!m.User && m.Label!=='权限审批') return m.Label?.replace(/ · 回答$/, '')!==activeLead.value
     }
     return true
@@ -3783,7 +3783,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 命令列表与搜索描述共用同一份定义。
   const commandHints: Record<string, string> = {
     '/plan': '开启本轮只读规划模式',
-    '/clear': '清空上下文，保留原对话和当前模型',
+    '/clear': '在当前对话清空上下文，保留历史消息',
     '/new': '按默认设置新建空白会话',
     '/resume': '搜索并继续历史对话',
     '/search': '查找当前对话中的消息',
@@ -3920,7 +3920,17 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         editor.value?.focus()
         break
       case '/clear':
-        resetSession()
+        if (s.ParentID || state.paneID) return showToast('请在主对话中清空上下文')
+        if (busy(s) || d.loading || s.TreeApplying || s.Detached || s.Status === '已归档') {
+          return showToast('请在会话恢复且空闲后清空上下文')
+        }
+        d.files = []
+        d.images = []
+        d.image = ''
+        editor.value?.focus()
+        if (!providers.value.has(s.ID) || s.Messages?.at(-1)?.Role === 'clear') return showToast('上下文已清空')
+        scrollBottom()
+        void command('clearContext', s.ID, undefined, undefined, s.SendID)
         break
       case '/resume':
         togglePalette()

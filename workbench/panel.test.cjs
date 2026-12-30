@@ -5259,7 +5259,7 @@ test('文件候选只接受当前会话和当前查询的回包',()=>{
   assert.ok(vm.options.includes('src/main.go'))
 })
 
-test('斜杠 clear 隔离历史和附件，保留当前模型与账号，支持独立对话',()=>{
+test('斜杠 clear 原地清空上下文，保留历史、模型和账号，支持独立对话',()=>{
   for (const Project of ['p', ':chat']) {
     const {vm,actions,push}=panel()
     const s={...vm.active,ID:51,Project,Lead:'Claude Code',ClaudeProfile:'work',Messages:[{Body:'历史',Context:true}]}
@@ -5271,26 +5271,29 @@ test('斜杠 clear 隔离历史和附件，保留当前模型与账号，支持�
     assert.equal(vm.draft.text,'/clear')
     assert.equal(vm.current,s.ID)
     enter()
-    assert.notEqual(vm.current,s.ID)
+    assert.equal(vm.current,s.ID)
+    assert.equal(actions.at(-1)?.Action,'clearContext')
+    assert.equal(actions.at(-1).ID,s.ID)
+    assert.equal(actions.at(-1).SendID,s.SendID)
     assert.equal(vm.active.Project,Project)
     assert.equal(vm.active.Lead,s.Lead)
     assert.equal(vm.active.ClaudeProfile,'work')
     assert.equal(vm.draft.claude,'sonnet')
-    assert.equal(vm.active.Messages.length,0)
+    assert.equal(vm.active.Messages.length,1)
     assert.equal(vm.draft.files.length,0)
-    assert.equal(vm.draft.write,false)
+    assert.equal(vm.draft.write,true)
     assert.equal(vm.draft.text,'')
     assert.equal(vm.saved.find(item=>item.ID===s.ID).Messages[0].Body,'历史')
     assert.ok(!actions.some(a=>['send','delete','stop'].includes(a.Action)))
   }
 })
 
-test('斜杠 clear 不复用原会话管理的临时工作树',()=>{
-  const {vm}=panel()
+test('斜杠 clear 空会话保留工作树，不发送命令',()=>{
+  const {vm,actions}=panel()
   Object.assign(vm.active,{WorktreeDir:'temp-tree',Parallel:{Auto:true}})
   vm.choose('/clear')
-  assert.equal(vm.active.WorktreeDir,'')
-  assert.equal(vm.active.DevelopmentMode,'parallel')
+  assert.equal(vm.active.WorktreeDir,'temp-tree')
+  assert.ok(!actions.some(a=>a.Action==='clearContext'))
 })
 
 test('斜杠帮助列出可用操作，模型选择与刷新分开，状态直达额度',()=>{

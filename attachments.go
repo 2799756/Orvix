@@ -307,6 +307,9 @@ func (store *chatStore) includePastFiles(s *chatSession, q *agentRequest) {
 	added := false
 	for i := len(s.Messages) - 1; i >= 0 && len(seen) < maxAttachments; i-- {
 		m := s.Messages[i]
+		if m.Role == "clear" {
+			break
+		}
 		if !m.User {
 			continue
 		}

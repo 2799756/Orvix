@@ -1065,6 +1065,31 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 			if paused && len(s.Follows) > 0 {
 				s.Follows[0].Paused = true
 			}
+		case "clearContext":
+			if s.ParentID != 0 || s.AgyChild != "" {
+				return fmt.Errorf("请在主对话中清空上下文")
+			}
+			if job != nil || s.interrupted() || s.TreeApplying || s.Status == "已归档" || cmd.SendID != s.SendID {
+				return fmt.Errorf("会话已更新或仍在运行，请在空闲时重试")
+			}
+			if n := len(s.Messages); n > 0 && s.Messages[n-1].Role == "clear" {
+				return nil
+			}
+			// 保留历史正文和工作树，断开所有账号的原生线程与本地交接记录。
+			forgetAgent(s.ID)
+			s.Thread, s.Actual, s.PendingSummary = "", "", ""
+			s.Parked, s.NativeProgress, s.Baseline, s.ClaudeCost = nil, nil, nil, nil
+			s.Steps, s.PlanID, s.suggestion = nil, "", ""
+			s.Verification, s.testsPassed = nil, false
+			s.Diagnosis, s.FailedAgent, s.Progress = "", "", ""
+			s.Status = "已完成"
+			if len(s.Follows) > 0 {
+				s.Follows[0].Paused = true
+			}
+			for i := range s.Messages {
+				s.Messages[i].Context, s.Messages[i].Unfinished = false, false
+			}
+			s.append(chatMessage{Role: "clear", Label: "上下文已清空", Done: true})
 		case "localHistory":
 			// 只解除本地线程引用，不删除 CLI 历史或跨实例重绑。
 			if s.Thread == "" || s.interrupted() || job != nil || s.Status == "已归档" || cmd.SendID != s.SendID {

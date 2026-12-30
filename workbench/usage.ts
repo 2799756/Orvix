@@ -374,7 +374,8 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   }
   const {apiRequest,showToast}=api
   const contextMeter=computed(()=>{
-    const used=lastCall.value?.ContextUsed??0, size=lastCall.value?.ContextSize??0
+    const cleared=active.value?.Messages?.at(-1)?.Role==='clear'
+    const used=cleared?0:lastCall.value?.ContextUsed??0, size=lastCall.value?.ContextSize??0
     const percent=size>0?used*100/size:0
     const {warn70,warn85,warn95}=globalSettings.value.context
     const level=percent>=warn95?3:percent>=warn85?2:percent>=warn70?1:0

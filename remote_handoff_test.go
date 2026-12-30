@@ -41,6 +41,12 @@ func TestRemoteHandoffDesktop(t *testing.T) {
 	if len(c.snapshot.Messages) != 2 || c.snapshot.Messages[1].Text != "已处理" || !s.Messages[1].Context {
 		t.Fatal("lost history")
 	}
+	s.append(chatMessage{Role: "clear", Label: "上下文已清空"})
+	s.append(chatMessage{User: true, Context: true, Body: "新问题", At: 103})
+	c.snapshot.Messages = nil
+	if err = c.execute(store, &p, true); err != nil || len(c.snapshot.Messages) != 1 || c.snapshot.Messages[0].Text != "新问题" {
+		t.Fatalf("迁移跨越清空分隔线: %v", err)
+	}
 	s.Status = "进行中"
 	if c.execute(store, &p, true) == nil {
 		t.Fatal("running transfer")

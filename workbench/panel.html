@@ -496,9 +496,9 @@
               <template v-if="approvals && m.Label==='权限审批'">
                 <!-- include:approval_history.html -->
               </template>
-              <div v-else-if="m.Role==='switch'" :data-message="i" class="msgSwitchDivider" :class="{highlightJump:highlightJump===i}" role="separator" :aria-label="[m.Label, m.Body].filter(Boolean).join('：')">
+              <div v-else-if="m.Role==='switch' || m.Role==='clear'" :data-message="i" class="msgSwitchDivider" :class="{highlightJump:highlightJump===i}" role="separator" :aria-label="[m.Label, m.Body].filter(Boolean).join('：')">
                 <span class="msgSwitchPill" :title="m.At ? new Date(m.At).toLocaleString() : undefined">
-                  <svg class="msgSwitchIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg v-if="m.Role==='switch'" class="msgSwitchIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M3 5.5h9.5m-2.5-2.5 2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13"/>
                   </svg>
                   <span v-if="m.Label" class="msgSwitchLabel">{{ m.Label }}</span>

@@ -101,6 +101,11 @@ func (c *desktopHandoff) execute(store *chatStore, p *workspacePacket, writable 
 	c.version = remoteVersion(s)
 	c.snapshot.Title = s.Title
 	for _, m := range s.Messages {
+		// 迁移后所有消息都会成为有效上下文，不能带回清空前的用户提问。
+		if m.Role == "clear" {
+			c.snapshot.Messages = nil
+			continue
+		}
 		if (m.User || m.Context) && m.Body != "" {
 			c.snapshot.Messages = append(c.snapshot.Messages, handoff.Message{User: m.User, Text: m.Body, At: m.At})
 		}
