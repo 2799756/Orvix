@@ -569,9 +569,9 @@ func (store *chatStore) update(e agentEvent) {
 			s.steeringQueued = 0
 			if r.problem == "" {
 				// 仅在当前轮确认接收后移除原排队项。
-				if job := store.jobs[e.ID]; job != nil && job.resources != nil && len(r.files) > 0 {
+				if job := store.jobs[e.ID]; job != nil && job.resources != nil && r.resources != nil {
 					job.resources.mu.Lock()
-					job.resources.files = append(job.resources.files, r.files...)
+					job.resources.files = append(job.resources.files, r.resources.files...)
 					job.resources.mu.Unlock()
 				}
 				if queued != 0 {
@@ -1010,7 +1010,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 				return err
 			}
 			select {
-			case job.steer <- steerInput{id: cmd.FollowID, text: text, block: block, label: q.fileLabel(), files: q.UploadedFiles, paths: q.AttachedFiles, images: q.images()}:
+			case job.steer <- steerInput{resources: q.resources, id: cmd.FollowID, text: text, block: block, label: q.fileLabel(), files: q.UploadedFiles, paths: q.AttachedFiles, images: q.images()}:
 				s.steering = cmd.FollowID
 				s.steeringQueued = cmd.QueuedID
 				s.SteerError = ""

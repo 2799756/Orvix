@@ -361,6 +361,14 @@ func (m *browserMCPServer) callTool(ctx context.Context, name string, argsRaw js
 		if name == "attachment_frame" {
 			return scope.resources.frame(scope.ctx, argsRaw)
 		}
+		url, err := scope.resources.referenceImage(scope.ctx, argsRaw)
+		if err != nil {
+			return nil, err
+		}
+		if url != "" {
+			head, data, _ := strings.Cut(url, ",")
+			return map[string]any{"content": []map[string]any{{"type": "image", "mimeType": strings.TrimSuffix(strings.TrimPrefix(head, "data:"), ";base64"), "data": data}}}, nil
+		}
 		body, err := scope.resources.readMCP(scope.ctx, argsRaw)
 		if err != nil {
 			return nil, err

@@ -3,8 +3,8 @@ import type {PanelState} from './panel'
 import type {createApi} from './api'
 import type {createChat} from './chat'
 import type {createServices} from './services'
-import type {Draft,Session,Message,ContextMenuItem} from './types'
-import {uploadAttachment} from './attachments'
+import type {Draft,Session,Message,Upload,ContextMenuItem} from './types'
+import type {ReferencePreview} from './attachments'
 import {needsUpload,savePastes} from './pasteDraft'
 import {standaloneChat,maxAttachments,quoteID} from './types'
 import {createMarkup} from './markup'
@@ -113,10 +113,13 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
  }
  // 历史消息只保留用顿号分隔的附件名，按完整文件名还原引用标题。
  function sentFileNames(names:string){
-   return names.replace(/(^|、)会话-(\d+)\.(?:txt|jsonl)(?=、|$)/g,(name,separator,id)=>{
+   return names.replace(/(^|、)会话-(\d+)(?=、|$)/g,(name,separator,id)=>{
      const session=find(Number(id))
      return session ? separator+'@'+(session.Title||'对话 #'+id) : name
    })
+ }
+ function isSentQuote(name:string){
+   return !name.includes('、') && sentFileNames(name)!==name
  }
  function viewQuote(file:Draft['files'][number]){
    const s=find(quoteID(file))
@@ -127,7 +130,7 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
  let controller:AbortController|undefined
  onScopeDispose(()=>controller?.abort())
  watch(current,()=>controller?.abort())
- // 未订阅的实时会话只有列表信息，等待主工作台收到正文后再取快照。
+ // 未订阅的实时会话只有列表信息，等到正文可用后记录消息边界。
  function waitForSession(id:number,signal:AbortSignal){
    return new Promise<Session>((resolve,reject)=>{
      const stop=watch(()=>find(id),s=>{
@@ -144,30 +147,40 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
      source.value=id
    })
  }
- // 上传前遮盖明显的凭据赋值，预览和模型读取同一份快照。
+ // 预览在本地按需加载，发送请求不携带历史正文。
  function snapshotText(value:string){
    return value.replace(/((?:\b[\w.-]*(?:password|passwd|secret|token|api[_-]?key|authorization)|密码|密钥)["']?\s*[:=：]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|(?:bearer\s+|basic\s+)?[^\s,;，；}]+)/gi,'$1[已遮盖]')
      .replace(/\bBearer\s+[a-z0-9._~+\/=-]+/gi,'Bearer [已遮盖]')
  }
- async function snapshot(s:Session,signal:AbortSignal){
-   const key=s.HistoryKey
-   let before=s.HistoryCount||0
-   const chunks:string[]=[]
-   do{
-     let rows=s.Messages||[]
-     if(key&&before){
+ async function previewQuote(file:Upload,history=false){
+   const original=find(file.Source||0)
+   if(!original||original.Detached||!file.Until)return showToast('引用对话不可用')
+   if(reading.value||source.value&&!original.HistoryKey&&!original.Messages)return showToast('正在读取其他对话')
+   const owner=draft.value
+   controller=new AbortController()
+   const {signal}=controller
+   reading.value=true
+   try{
+     const s=original.HistoryKey||original.Messages?original:await waitForSession(original.ID,signal)
+     const key=s.HistoryKey
+     const before=file.Until
+     let rows=(s.Messages||[]).slice(0,before)
+     if(key){
        const page=await apiRequest<Page>('/api/chat/history?id='+s.ID+'&key='+encodeURIComponent(key)+'&before='+before,'GET',undefined,signal)
        if(page.Key!==key||page.Start>=before||find(s.ID)?.HistoryKey!==key)throw Error('对话已更新，请重新引用')
        rows=page.Messages
-       before=page.Start
-     }else before=0
-     const text=rows.filter(m=>!m.Maintenance&&(m.Body?.trim()||m.ImageIDs?.length||m.UploadedFiles?.length)&&m.Label!=='权限审批'&&m.Label!=='交互提问')
-       .map(m=>JSON.stringify({role:m.User?'用户':m.Label||s.Lead,text:snapshotText(m.Body||''),at:m.At,images:m.ImageIDs?.length,files:m.UploadedFiles?.map(f=>f.Name),projectFiles:m.AttachedFiles})).join('\n')
-     if(text)chunks.unshift(text)
-   }while(before>0&&!signal.aborted)
-   if(!chunks.length)throw Error('这段对话暂无可引用的消息')
-   const header=JSON.stringify({session:s.ID,title:snapshotText(s.Title||''),project:projectName(s)})
-   return uploadAttachment('会话-'+s.ID+'.jsonl',new Blob([header+'\n',...chunks.map(c=>c+'\n')]),signal)
+     }
+     if(!rows.length||file.LastAt&&rows.at(-1)?.At!==file.LastAt||file.Version&&file.Version!==key)throw Error('对话已更新，请重新引用')
+     const preview:ReferencePreview={title:snapshotText(s.Title||''),earlier:before>rows.length,rows:rows
+       .filter(m=>!m.Maintenance&&(m.Body?.trim()||m.ImageIDs?.length||m.UploadedFiles?.length||m.AttachedFiles?.length)&&m.Label!=='权限审批'&&m.Label!=='交互提问')
+       .map(m=>({role:m.User?'用户':snapshotText(m.Label||s.Lead),text:snapshotText(m.Body||''),images:m.ImageIDs?.length,files:[...(m.UploadedFiles||[]).map(f=>f.Name),...m.AttachedFiles||[]].map(snapshotText)}))}
+     if(!signal.aborted&&owner===draft.value)chat.viewResource(file,history,()=>viewQuote(file),preview)
+   }catch(e){if(!signal.aborted)showToast(e instanceof Error?e.message:String(e))}
+   finally{
+     if(source.value===original.ID)source.value=0
+     reading.value=false
+     controller=undefined
+   }
  }
  const sessionType='application/x-orvix-session'
  const dragging=ref(0),quoteTarget=ref(0)
@@ -259,7 +272,7 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    const d=draft.value
    if(d?.loading)return showToast('正在加载附件，请稍后再试')
    if(!d||s.ID===current.value||s.Detached||s.ParentID||!saved.value.includes(s))return
-   if(source.value&&!s.HistoryKey&&!s.Messages)return showToast('正在读取其他对话')
+   if(reading.value||source.value&&!s.HistoryKey&&!s.Messages)return showToast('正在读取其他对话')
    mode.value=''
    if(d.files.some(f=>quoteID(f)===s.ID))return showToast('已引用该对话')
    if(d.files.length+d.images.length>=maxAttachments)return showToast('附件数量已达上限')
@@ -269,7 +282,9 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    try{
      const session=s.HistoryKey||s.Messages?s:await waitForSession(s.ID,signal)
      signal.throwIfAborted()
-     const file=await snapshot(session,signal)
+     const Until=session.HistoryKey?session.HistoryCount:session.Messages?.length
+     if(!Until)throw Error('这段对话暂无可引用的消息')
+     const file={Name:'会话-'+s.ID,ID:'thread:'+s.ID,Until,Version:session.HistoryKey,LastAt:session.HistoryKey?undefined:session.Messages?.at(-1)?.At}
      if(signal.aborted||draft.value!==d)return
      d.files.push({...file,Source:s.ID})
    }catch(e){if(!signal.aborted&&draft.value===d)showToast(e instanceof Error?e.message:String(e))}
@@ -358,5 +373,5 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
  }
  return reactive({selectRow,selected,selectedSide,markup,mode,query,projectName,split,sides,panes,width,childWidth,childOverlayWidth,resize,remove,pin,
  dragging,dragHint,dragTitle,sortOver,sortDrop,fromPane,before,after,expandedPane,selectPane,startDrag,endDrag,dragOver,dropSplit,
- candidates,reading,quoteTitle,sentFileNames,viewQuote,open,quoteTarget,dragComposer,dropComposer,pasteQuote,quote,actions,entries,saving,error,stash})
+ candidates,reading,quoteTitle,sentFileNames,isSentQuote,viewQuote,previewQuote,open,quoteTarget,dragComposer,dropComposer,pasteQuote,quote,actions,entries,saving,error,stash})
 }

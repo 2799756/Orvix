@@ -86,11 +86,25 @@
 .msgItem.isUser { align-items: flex-end; gap: 4px; }
 .userTools .msgHoverBar { justify-content: flex-end; }
 .sentFiles {
-  display: inline-flex; align-items: baseline; gap: 6px; margin-bottom: 7px; padding: 4px 9px;
-  border-radius: 9px; background: light-dark(rgb(255 255 255 / 62%), rgb(255 255 255 / 6.5%));
-  color: var(--ink-2); font-size: var(--fs-xs); overflow-wrap: anywhere;
+  display: flex; flex-wrap: wrap; gap: 5px;
 }
-.sentFiles svg { width: 13.5px; height: 13.5px; flex: none; align-self: flex-start; margin-top: 1.5px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.sentFiles + .userText:not(:empty) { margin-top: 6px; }
+.sentFile {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 8px;
+  border-radius: 7px; background: light-dark(rgb(255 255 255 / 62%), rgb(255 255 255 / 6.5%));
+  color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.5; text-align: left;
+  white-space: normal; overflow-wrap: anywhere;
+}
+.sentFile::before, .attachFileChip::before {
+  content: ""; flex: none; width: 1.15em; height: 1.15em; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.65' stroke-linecap='round'%3E%3Cpath d='M17 9l-7 7a5 5 0 0 1-7-7l7-7a3.5 3.5 0 0 1 5 5l-7 7a2 2 0 0 1-3-3l6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.sentQuote { color: var(--blue); background: color-mix(in srgb, var(--blue) 8%, transparent); font-weight: var(--fw-medium); }
+.sentQuote::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M6 3h8a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4H9l-5 3v-3.6A4 4 0 0 1 2 11V7a4 4 0 0 1 4-4ZM6 8h8m-8 3h5'/%3E%3C/svg%3E");
+}
+button.sentFile:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+button.sentFile:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .sentImages, .userBubble { max-width: 78%; }
 .sentImages { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .sentImages + .userBubble { margin-top: 4px; }

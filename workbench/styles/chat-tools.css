@@ -143,10 +143,11 @@
 .attachThumbRm:hover { background: var(--danger-solid); border-color: transparent; }
 .attachFileChip {
   display: inline-flex; align-items: center; gap: 5px; max-width: 240px;
-  padding: 3px 6px 3px 9px; border-radius: var(--radius-pill); font-size: var(--fs-xs); font-family: var(--font-mono);
+  padding: 4px 5px 4px 8px; border-radius: 7px; font-size: var(--fs-sm);
   background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2);
   box-shadow: var(--shadow-rim);
 }
+.attachFileChip.sentQuote { background: var(--blue-soft); color: var(--blue); border-color: transparent; box-shadow: none; }
 .attachFileName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attachFileChip button {
   width: 16px; height: 16px; border-radius: var(--radius-pill); flex: none;
@@ -514,12 +515,39 @@
 .workStep .workStepStatus { color: inherit; font-weight: var(--fw-medium); }
 
 .resourcePreview {
-  margin:auto; width:min(740px,92vw); max-height:84vh; padding:14px;
+  margin:auto; width:min(820px,94vw); max-height:90vh; padding:0; overflow:hidden;
   color:var(--ink); background:var(--modal-bg); border:1px solid var(--line); border-radius:12px;
 }
-.resourcePreview::backdrop { background:rgb(0 0 0 / 45%) }
-.resourcePreview header { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
-.resourcePreview strong { flex:1; min-width:65px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
-.resourcePreview pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:65vh; overflow:auto; user-select:text }
-.resourcePreview video,.resourcePreview audio { width:100%; max-height:62vh }
-.sentFiles .textBtn { max-width:100%; overflow-wrap:anywhere; white-space:normal; text-align:left }
+.resourcePreview[open] { display:flex; flex-direction:column; box-shadow:0 16px 60px rgb(0 0 0 / 20%) }
+.resourcePreview::backdrop { background:rgb(10 15 25 / 38%) }
+.resourcePreview header {
+  display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:13px 18px;
+  border-bottom:1px solid var(--line); flex:none; max-height:45vh; overflow:auto;
+}
+.resourceInfo { flex:1 1 190px; min-width:0 }
+.resourceTitle { font-size:var(--fs-base); font-weight:600; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.resourceMeta { color:var(--muted); font-size:var(--fs-xs); margin-top:3px }
+.resourceActions { display:flex; flex-wrap:wrap; gap:4px; margin-left:auto }
+.resourceActions .textBtn { border-radius:6px; text-decoration:none; padding:5px 8px; background:var(--surface-2) }
+.resourceActions .resourceToggle { color:var(--blue); background:var(--blue-soft) }
+.resourceContent {
+  padding:18px 22px; overflow:auto; overscroll-behavior:contain; user-select:text; overflow-wrap:anywhere;
+  font-size:var(--fs-base); line-height:1.7;
+}
+.resourceContent:focus-visible { outline-offset:-3px }
+.resourceContent .mdBody { padding:0 }
+.resourceContent .mdBody > :first-child { margin-top:0 }
+.resourceContent .mdBody > :last-child { margin-bottom:0 }
+.resourceRaw { margin:0; white-space:pre-wrap; font:inherit; font-family:var(--font-mono); tab-size:4 }
+.resourceRaw:empty { display:none }
+.snapshotMessage + .snapshotMessage { margin-top:20px }
+.snapshotUser { padding:10px 14px; border-radius:9px; background:var(--bubble-bg) }
+.snapshotPlain { white-space:pre-wrap }
+.snapshotRole { color:var(--blue); font-weight:600; font-size:var(--fs-sm); margin-bottom:4px }
+.snapshotUser .snapshotRole { color:var(--ink-2) }
+.resourceContent > :is(video,audio,img) { display:block; width:100%; max-height:66vh; object-fit:contain; border-radius:8px }
+.resourceContent > img { width:auto; max-width:100%; margin:auto }
+@media (max-width:600px) {
+  .resourcePreview header,.resourceContent { padding:12px }
+  .resourceActions { margin-left:0 }
+}

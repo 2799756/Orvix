@@ -3293,15 +3293,15 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     : solo.value && !!selectedModel.value?.InputModalities?.includes('image'))
   const attachment = ref<HTMLInputElement>()
 
-  function viewResource(file:import('./types').Upload,history=false,source?:()=>void){
+  function viewResource(file:import('./types').Upload,history=false,source?:()=>void,preview?:import('./attachments').ReferencePreview){
     const owner=draft.value
     previewAttachment(file,history?f=>{
       if(!owner||owner!==draft.value||owner.loading||owner.files.length+owner.images.length>=maxAttachments)return showToast('当前无法添加附件')
-      if(owner.files.some(x=>typeof x!=='string'&&x.ID===f.ID))return showToast('已添加该附件')
+      if(owner.files.some(x=>typeof x!=='string'&&(f.Source?x.Source===f.Source:x.ID===f.ID)))return showToast('已添加该附件')
       owner.files.push(f)
     }:undefined,file.Source?source:undefined,canImage.value?blob=>{
       if(owner===draft.value)void attach(blob)
-    }:undefined)
+    }:undefined,onHistoryClick,preview)
   }
   const folderInput = ref<HTMLInputElement>()
   // 读取选择结果后清空控件，允许再次选择相同文件。

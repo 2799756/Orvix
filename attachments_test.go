@@ -381,7 +381,7 @@ func TestAttachmentRemoveSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "agent-sessions.json")
 	src := &chatSession{ID: 4, Project: "p", Dir: dir, Status: "已完成", Lead: "Codex"}
-	dst := &chatSession{ID: 5, Project: "p", Dir: dir, Status: "已完成", Lead: "Codex", Messages: []chatMessage{{User: true, Body: "保留", UploadedFiles: []uploadedFile{{Source: 4, Name: "会话-4.jsonl"}, {Name: "other.txt"}}}}}
+	dst := &chatSession{ID: 5, Project: "p", Dir: dir, Status: "已完成", Lead: "Codex", Messages: []chatMessage{{User: true, Label: "你 · 附件 会话-4、会话-40", Body: "保留", UploadedFiles: []uploadedFile{{Source: 4, Name: "会话-4"}, {Name: "other.txt"}}}}}
 	store := &chatStore{file: file, items: []*chatSession{src, dst}}
 	if e := store.save(); e != nil {
 		t.Fatal(e)
@@ -405,7 +405,7 @@ func TestAttachmentRemoveSnapshot(t *testing.T) {
 	if e := store.ensureBody(dst); e != nil {
 		t.Fatal(e)
 	}
-	if dst.Messages[0].Body != "保留" || len(dst.Messages[0].UploadedFiles) != 1 || dst.Messages[0].UploadedFiles[0].Name != "other.txt" {
+	if dst.Messages[0].Label != "你 · 附件 已移除的对话引用、会话-40" || dst.Messages[0].Body != "保留" || len(dst.Messages[0].UploadedFiles) != 1 || dst.Messages[0].UploadedFiles[0].Name != "other.txt" {
 		t.Fatal("影响其他内容")
 	}
 }

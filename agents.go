@@ -275,11 +275,15 @@ func agentArgs(name string) []string {
 
 // uploadedFile 的名称仅用于展示，不用于打开本地路径。
 type uploadedFile struct {
-	Name   string
-	Text   string `json:",omitempty"`
-	ID     string `json:",omitempty"`
-	Size   int64
-	Source int `json:",omitempty"`
+	Name      string
+	Text      string `json:",omitempty"`
+	ID        string `json:",omitempty"`
+	Size      int64
+	Source    int              `json:",omitempty"`
+	Until     int              `json:",omitempty"`
+	LastAt    int64            `json:",omitempty"`
+	Version   string           `json:",omitempty"`
+	reference *threadReference // 只在本轮授权的附件集合中持有。
 }
 
 // fileCount 合并统计项目文件和本地文本。

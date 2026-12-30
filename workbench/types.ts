@@ -162,7 +162,7 @@ export type ActivityFile = { Path:string; Kind:'add'|'delete'|'update'|'move'; P
 export type Activity = { ID:string; Kind:'read'|'image'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'|'commentary'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number; Files?:ActivityFile[] }
 export type AgentTask = { Step:string; Status:'pending'|'inProgress'|'completed'|'skipped'|'failed' }
 export type Verification = { Status:'passed'|'failed'|'unverified'; Command?:string; ExitCode?:number; Hint?:string }
-export type Upload={Name:string; Text?:string; ID?:string; Size?:number; Source?:number}
+export type Upload={Name:string; Text?:string; ID?:string; Size?:number; Source?:number; Until?:number; LastAt?:number; Version?:string}
 export type Message = { UploadedFiles?:Upload[]; AttachedFiles?:string[]; At?:number; Millis?:number; LocalMillis?:number; Verification?:Verification; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Subtasks?:number[]; Context?: boolean; Unfinished?:boolean; Maintenance?: boolean; Steer?:boolean; BeforeReply?:string; HadTasks?:boolean; Fallback?:string; Role?:string; Done?:boolean; Label: string; Body: string; User: boolean }
 // 优先使用结构化标记，旧消息兼容带文件名和清理标记的引导标签。
 export function isSteer(m?:Message) {
@@ -752,7 +752,5 @@ export const standaloneChat = ':chat'
 
 export function quoteID(file:Draft['files'][number]){
   if(typeof file==="string")return 0
-  if(file.Source)return file.Source
-  if(!file.Text?.startsWith('[引用对话 · '))return 0
-  return Number(/^会话-(\d+)\.txt$/.exec(file.Name)?.[1]||0)
+  return file.Source||0
 }

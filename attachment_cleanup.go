@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -125,7 +126,7 @@ func snapshotOwners(db *sql.DB, source int) ([]int, error) {
 	return ids, rows.Err()
 }
 
-// 仅解除已确认会话中的快照关联，不改其他附件、草稿、排队请求或消息正文。
+// 仅解除已确认会话中的引用关联，不改其他附件、草稿、排队请求或消息正文。
 func (store *chatStore) deleteWithSnapshots(source *chatSession, cmd chatCommand) error {
 	ids, err := snapshotOwners(store.db, source.ID)
 	if err != nil {
@@ -138,7 +139,7 @@ func (store *chatStore) deleteWithSnapshots(source *chatSession, cmd chatCommand
 	for _, id := range ids {
 		s := store.find(id)
 		if s == nil || s.interrupted() || store.jobs[id] != nil || len(s.Follows) > 0 {
-			return errors.New("有引用会话正在运行或排队，无法清除快照")
+			return errors.New("有引用会话正在运行或排队，无法移除引用")
 		}
 		if err := store.ensureBody(s); err != nil {
 			return err
@@ -148,13 +149,14 @@ func (store *chatStore) deleteWithSnapshots(source *chatSession, cmd chatCommand
 	if err := store.stopAndDeleteSession(source, cmd.SendID); err != nil {
 		return err
 	}
+	label := regexp.MustCompile(fmt.Sprintf(`(附件 |、)会话-%d(、| · |$)`, source.ID))
 	for _, s := range targets {
 		for i := range s.Messages {
 			m := &s.Messages[i]
 			before := len(m.UploadedFiles)
 			m.UploadedFiles = slices.DeleteFunc(slices.Clone(m.UploadedFiles), func(f uploadedFile) bool { return f.Source == source.ID })
 			if before != len(m.UploadedFiles) {
-				m.Label = strings.ReplaceAll(m.Label, fmt.Sprintf("会话-%d.jsonl", source.ID), "已移除的对话快照")
+				m.Label = label.ReplaceAllString(m.Label, "${1}已移除的对话引用${2}")
 				s.saved = false
 			}
 		}

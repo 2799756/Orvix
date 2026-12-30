@@ -299,7 +299,7 @@
 
 .attachFileChip button.quoteLink {
   display:block; width:auto; min-width:0; flex:1; height:auto; overflow:hidden;
-  white-space:nowrap; text-overflow:ellipsis; color:var(--blue); font:inherit;
+  white-space:nowrap; text-overflow:ellipsis; color:inherit; font:inherit;
 }
 .attachFileChip button.quoteLink:hover { background:transparent; color:var(--blue); text-decoration:underline }
 

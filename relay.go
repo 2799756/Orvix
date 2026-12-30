@@ -418,15 +418,7 @@ func (a relayAccount) turn(ctx context.Context, prompt string, stat *callStat) (
 			parts = append(parts, rpcFields{"type": textType, "text": prompt})
 		}
 		for _, url := range a.images {
-			switch a.Protocol {
-			case "responses":
-				parts = append(parts, rpcFields{"type": "input_image", "image_url": url})
-			case "messages":
-				head, data, _ := strings.Cut(url, ",")
-				parts = append(parts, rpcFields{"type": "image", "source": rpcFields{"type": "base64", "media_type": strings.TrimSuffix(strings.TrimPrefix(head, "data:"), ";base64"), "data": data}})
-			default:
-				parts = append(parts, rpcFields{"type": "image_url", "image_url": rpcFields{"url": url}})
-			}
+			parts = append(parts, relayImage(a.Protocol, url))
 		}
 		if a.Protocol == "responses" {
 			payload["input"] = []any{rpcFields{"role": "user", "content": parts}}
@@ -514,4 +506,16 @@ func (a relayAccount) turn(ctx context.Context, prompt string, stat *callStat) (
 		stat.Tokens.Total += prior.Total
 	}
 	return strings.ReplaceAll(answer, a.Key, "[已隐藏]"), nil
+}
+
+func relayImage(protocol, url string) rpcFields {
+	switch protocol {
+	case "responses":
+		return rpcFields{"type": "input_image", "image_url": url}
+	case "messages":
+		head, data, _ := strings.Cut(url, ",")
+		return rpcFields{"type": "image", "source": rpcFields{"type": "base64", "media_type": strings.TrimSuffix(strings.TrimPrefix(head, "data:"), ";base64"), "data": data}}
+	default:
+		return rpcFields{"type": "image_url", "image_url": rpcFields{"url": url}}
+	}
 }

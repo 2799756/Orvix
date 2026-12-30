@@ -7,6 +7,7 @@ import (
 )
 
 type steerInput struct {
+	resources    *attachmentSet
 	files        []uploadedFile
 	paths        []string
 	id           int64

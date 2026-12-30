@@ -153,7 +153,7 @@ func (a relayAccount) callWithSecret(ctx context.Context, path string, payload r
 		usage.Input += max(u.Input, u.Prompt)
 		usage.Output += max(u.Output, u.Completion)
 		usage.Total += max(u.Total, max(u.Input, u.Prompt)+max(u.Output, u.Completion))
-		var requests, results []rpcFields
+		var requests, results, images []rpcFields
 		for _, c := range calls {
 			var result string
 			var err error
@@ -165,7 +165,18 @@ func (a relayAccount) callWithSecret(ctx context.Context, path string, payload r
 				result, err = a.grant(ctx, c.args)
 			} else if remaining > 0 {
 				remaining--
-				result, err = a.resources.read(ctx, c.args)
+				var url string
+				url, err = a.resources.referenceImage(ctx, c.args)
+				if err == nil && url != "" {
+					images = append(images, relayImage(a.Protocol, url))
+					result = fmt.Sprintf("引用图片 %d 见随附图片", len(images))
+				} else if err == nil {
+					result, err = a.resources.read(ctx, c.args)
+				}
+				if err != nil {
+					result = err.Error()
+					err = nil
+				}
 			} else {
 				result = "本轮读取已达上限，该部分未读取。"
 			}
@@ -199,12 +210,19 @@ func (a relayAccount) callWithSecret(ctx context.Context, path string, payload r
 			for _, item := range results {
 				input = append(input, item)
 			}
+			if len(images) > 0 {
+				input = append(input, rpcFields{"role": "user", "content": images})
+			}
 			payload["input"] = input
 		case "messages":
-			payload["messages"] = append(payload["messages"].([]rpcFields), rpcFields{"role": "assistant", "content": requests}, rpcFields{"role": "user", "content": results})
+			payload["messages"] = append(payload["messages"].([]rpcFields), rpcFields{"role": "assistant", "content": requests}, rpcFields{"role": "user", "content": append(results, images...)})
 		default:
 			msgs := append(payload["messages"].([]rpcFields), rpcFields{"role": "assistant", "tool_calls": requests})
-			payload["messages"] = append(msgs, results...)
+			msgs = append(msgs, results...)
+			if len(images) > 0 {
+				msgs = append(msgs, rpcFields{"role": "user", "content": images})
+			}
+			payload["messages"] = msgs
 		}
 		if isRead && remaining > 0 || project && operations > 0 {
 			continue

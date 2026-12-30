@@ -147,6 +147,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       return new Response(window.uploads[Number(q.get('id').split('-')[1])])
     }
     if(url.startsWith('/api/chat/history?')){
+      window.historyReads=(window.historyReads||0)+1
       const before=Number(new URLSearchParams(url.split('?')[1]).get('before'))
       const Start=Math.max(0,before-60)
       const Messages=Array.from({length:before-Start},(_,i)=>({Context:true,Label:'Codex',Body:Start+i===1?'早期记录':'第 '+(Start+i+1)+' 条消息'}))
@@ -247,7 +248,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     if(location.hash.startsWith('#attachment')||location.hash==='#reference'||location.hash==='#referenceBody'){
       Chats[1].Messages=[
         {Label:'你',User:true,Context:true,Body:'检查服务启动 DEMO_PASSWORD=FAKE_ONLY Authorization: Bearer fake_token'},
-        {Label:'Codex',Context:true,Done:true,Body:'正在检查前端启动命令和后端健康检查。'},
+        {Label:'Codex',Context:true,Done:true,Body:'正在检查前端启动命令和后端健康检查。\\n\\n## 检查结果\\n\\n| 服务 | 状态 |\\n| --- | --- |\\n| 前端 | **正常** |\\n\\n<img src=x onerror=alert(1)>'},
         {Label:'Orvix',Maintenance:true,User:true,Body:'内部维护信息'},
         {Label:'权限审批',Body:'待审批信息'}
       ]
@@ -1420,9 +1421,16 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     if(location.hash==='#attachmentPreview'||location.hash==='#attachmentPaste'){
       const chip=$('.quoteLink')
       chip.focus();chip.click();await wait()
-      if(!$('.resourcePreview[open] pre')?.textContent.includes('检查服务启动')||!$('.resourcePreview').contains(document.activeElement))throw Error('快照预览或焦点异常')
-      const snapshot=await window.uploads[0].text()
-      if(/FAKE_ONLY|fake_token/.test(snapshot)||!snapshot.includes('[已遮盖]'))throw Error('快照未遮盖凭据')
+      const preview=$('.resourcePreview[open]')
+      if(!preview?.querySelector('.resourceTitle')?.textContent.includes('检查服务启动')||!preview.contains(document.activeElement))throw Error('快照标题或焦点异常')
+      if(!preview.querySelector('.snapshotUser')||!preview.querySelector('table strong')||preview.querySelector('img,.codeRunBtn'))throw Error('快照排版或内容隔离异常')
+      const toggle=preview.querySelector('.resourceToggle')
+      toggle.click();await wait()
+      if(!preview.innerText.includes('**正常**'))throw Error('原文不可读')
+      toggle.click();await wait()
+      if(!preview.querySelector('table').offsetWidth||preview.scrollWidth>preview.clientWidth+1)throw Error('预览恢复或宽度异常')
+      const snapshot=preview.querySelector('.resourceRaw').textContent
+      if(/FAKE_ONLY|fake_token|内部维护信息|待审批信息/.test(snapshot)||!snapshot.includes('[已遮盖]'))throw Error('快照未遮盖凭据')
       if(location.hash==='#attachmentPreview')return
       $('.resourcePreview').close();await wait()
       if(document.activeElement!==chip)throw Error('关闭后焦点丢失')
@@ -1470,25 +1478,44 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     if(location.hash==='#referenceBody'){
       $('.sendBtn').click();await wait()
       const file=JSON.parse(sends.at(-1)).Request.UploadedFiles[0]
-      if(file.Text||!file.ID)throw Error('会话正文泄漏到发送请求')
-      const text=(await window.uploads.at(-1).text()).trim().split(String.fromCharCode(10)).map(line=>JSON.parse(line)).map(r=>r.role+'：'+r.text).join(' ')
-      if(!text.includes('用户：检查服务启动')||!text.includes('Codex：正在检查前端启动命令')||/内部维护信息|待审批信息/.test(text))throw Error('引用正文筛选错误')
+      if(file.Text||file.Source!==2||!file.Until||file.Name!=='会话-2'||window.uploads?.length)throw Error('引用应只发送会话标识和范围')
       if($('.sentFiles')?.textContent.trim()!=='@检查服务启动')throw Error('发送中未显示引用标题')
       const {SendID}=JSON.parse(sends.at(-1))
       const Messages=[
-        {User:true,Context:true,Label:'你 · 附件 会话-2.txt',Body:'这个对话说了什么'},
-        {User:true,Context:true,Label:'你 · 附件 说明.txt、会话-2.txt、会话-3.txt · Fast 请求',Body:'对比这两段对话'}
+        {User:true,Context:true,Label:'你 · 附件 会话-2',Body:'这个对话说了什么'},
+        {User:true,Context:true,Label:'你 · 附件 说明.txt、会话-2、会话-3 · Fast 请求',Body:'对比这两段对话'}
       ]
       window.receiveWorkspace({Chats:Chats.map(c=>c.ID===1?{...c,SendID,Messages}:c),ProcessedSend:SendID,Selected:1,State:{Projects:[{ID:'p',Name:'Orvix'}]}})
       await wait()
       const labels=[...document.querySelectorAll('.sentFiles')].map(el=>el.textContent.trim())
       if(labels.join('|')!=='@检查服务启动|说明.txt、@检查服务启动、@校验权限')throw Error('历史引用标题错误 '+labels)
+      const history=[...Messages,{User:true,Context:true,Label:'你 · 附件 '+file.Name,UploadedFiles:[file],Body:'查看引用对话'}]
+      window.receiveWorkspace({Chats:Chats.map(c=>c.ID===1?{...c,SendID,Messages:history}:c),ProcessedSend:SendID,Selected:1,State:{Projects:[{ID:'p',Name:'Orvix'}]}})
+      await wait()
+      const chip=$('button.sentQuote')
+      if(!chip||chip.textContent.trim()!=='@检查服务启动'||!$('.sentFiles span.sentQuote'))throw Error('会话引用样式丢失')
+      chip.focus();chip.click();await wait()
+      if(!$('.resourcePreview[open]')?.contains(document.activeElement))throw Error('历史引用预览未聚焦')
+      $('.resourcePreview').close();await wait()
+      if(document.activeElement!==chip)throw Error('关闭历史引用后焦点丢失')
+      const bubble=chip.closest('.userBubble')
+      bubble.style.width='124px'
+      await wait()
+      if(chip.scrollWidth>chip.clientWidth+1||bubble.scrollWidth>bubble.clientWidth+1)throw Error('窄窗口引用溢出')
+      bubble.style.width=''
       return
     }
     if(location.hash==='#referenceSend'){
+      if(window.historyReads)throw Error('添加引用时提前拉取了历史')
+      const refChip=$('.quoteLink')
+      refChip.focus();refChip.click();await wait()
+      const dialog=$('.resourcePreview[open]')
+      if(window.historyReads!==1||!dialog?.innerText.includes('第 125 条消息')||!dialog.innerText.includes('最近一页')||dialog.querySelector('a[download]'))throw Error('引用预览未按需加载')
+      dialog.close();await wait()
+      if(document.activeElement!==refChip)throw Error('关闭分页预览未恢复焦点')
       $('.sendBtn').click();await wait()
-      const req=JSON.parse(sends.at(-1)).Request,text=await window.uploads.at(-1).text()
-      if(req.Prompt!=='保留这段需求'||!text.includes('早期记录')||!text.includes('第 125 条消息'))throw Error('未随正文发送分页引用')
+      const req=JSON.parse(sends.at(-1)).Request,ref=req.UploadedFiles[0]
+      if(req.Prompt!=='保留这段需求'||ref.Source!==2||ref.Until!==125||window.uploads?.length)throw Error('分页引用不应上传快照')
       return
     }
     if(!$('.attachFileChip'))throw Error('引用未添加')
