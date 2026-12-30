@@ -27,22 +27,9 @@
     <div class="dockTaskCtrl" v-if="pane.id === 2 || (pane.id === 1 && (logTabItems.length > 1 || isAllLogs || (currentTask && dockProject)))">
       <div v-if="pane.id === 2" class="runSplitPill dockRunPill active" :class="{ running: !!secondTask?.task.Info.pid, empty: !secondTask }" @click.stop>
         <template v-if="secondTask">
-          <button
-            class="runSplitMain"
-            :disabled="isTaskPending(secondTask.task.ID, secondTask.projectID)"
-            :title="(secondTask.task.Info.pid ? '停止 ' : '启动 ') + (projects.length > 1 ? secondTask.projectName + ' / ' : '') + secondTask.task.Name"
-            :aria-label="secondTask.task.Info.pid ? '停止任务' : '启动任务'"
-            @click="paneAction(pane, secondTask.task.Info.pid ? 'stop' : 'start')"
-          >
-            <span v-if="secondTask.task.Info.pid" class="runStop"><svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/></svg></span>
-            <span v-else class="runPlay"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/></svg></span>
+          <button class="runSplitMain" :title="'切换对比任务 · ' + secondTask.task.Name"
+            aria-haspopup="menu" :aria-expanded="dockPickerPane === 2" @click="toggleDockTaskPicker(2)">
             <span class="runSplitName">{{ projects.length > 1 ? secondTask.projectName + ' / ' + secondTask.task.Name : secondTask.task.Name }}</span>
-          </button>
-          <button v-if="secondTask.task.Info.pid" class="iconBtn xs paneRestart"
-            :disabled="isTaskPending(secondTask.task.ID, secondTask.projectID)"
-            :title="'重启 ' + secondTask.task.Name" :aria-label="'重启 ' + secondTask.task.Name"
-            @click.stop="paneAction(pane, 'restart')">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4M12.8 3v2.5h-2.5"/></svg>
           </button>
           <button class="runSplitDrop" title="切换对比任务" aria-label="对比任务" aria-haspopup="menu" :aria-expanded="dockPickerPane === 2" @click="toggleDockTaskPicker(2)">
             <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
@@ -92,30 +79,8 @@
             :key="tab.id"
             class="runSplitPill dockRunPill"
             :class="{ active: activeLogTabId === tab.id, running: tab.running, failed: tab.failed, allTab: tab.id === 'all' }"
-            @click.stop
+            @click.stop @contextmenu.prevent.stop="tab.id === 'all' ? openOutputMenu($event, pane, true) : openLogTaskMenu($event, tab.projectId, tab.id)"
           >
-            <button
-              v-if="tab.id !== 'all'"
-              class="dockRunToggle"
-              :disabled="isTaskPending(tab.id, tab.projectId)"
-              :title="(tab.running ? '停止 ' : '启动 ') + tab.label"
-              :aria-label="(tab.running ? '停止 ' : '启动 ') + tab.label"
-              @click.stop="toggleLogTabTask(tab)"
-            >
-              <span v-if="tab.running" class="runStop"><svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/></svg></span>
-              <span v-else class="runPlay"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/></svg></span>
-            </button>
-            <button v-if="tab.id !== 'all' && tab.running" class="iconBtn xs paneRestart"
-              :disabled="isTaskPending(tab.id, tab.projectId)"
-              :title="'重启 ' + tab.label" :aria-label="'重启 ' + tab.label"
-              @click.stop="triggerTaskFromMenu(tab.projectId, tab.id, 'restart')">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4M12.8 3v2.5h-2.5"/></svg>
-            </button>
-            <button class="dockTaskAddBtn" v-if="activeLogTabId === tab.id && dockProject && ((taskMap[dockProject.ID]?.length || 0) > 1 || (live.length > 1 && !logTabItems.some(t => t.id === 'all')))"
-              :title="dockProject.Name + ' · 切换或启动任务'" aria-label="当前任务" aria-haspopup="menu"
-              :aria-expanded="dockPickerPane === 1" @click="toggleDockTaskPicker(1)">
-              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-            </button>
             <button
               class="dockRunLabel"
               role="tab"
@@ -132,6 +97,11 @@
             </button>
           </div>
         </div>
+        <button v-if="dockProject && ((taskMap[dockProject.ID]?.length || 0) > 1 || (live.length > 1 && !logTabItems.some(t => t.id === 'all')))"
+          class="dockTaskAddBtn" :title="dockProject.Name + ' · 切换或启动任务'" aria-label="当前任务" aria-haspopup="menu"
+          :aria-expanded="dockPickerPane === 1" @click.stop="toggleDockTaskPicker(1)">
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+        </button>
         <!-- 菜单放在横向滚动区外，避免被标签栏裁剪。 -->
         <div v-if="dockPickerPane === 1 && dockProject" class="menuPopover taskMenuPopover dockTaskMenu" role="menu" @click.stop>
           <div v-for="t in (taskMap[dockProject.ID] || [])" :key="t.ID" class="taskMenuRow" :class="{ checked: t.ID === currentTask?.ID, running: !!t.Info.pid }">
@@ -205,36 +175,14 @@
         </div>
       </template>
 
-      <div v-else-if="currentTask && dockProject" class="runSplitPill dockRunPill active" :class="{ running: !!currentTask.Info.pid, single: (taskMap[dockProject.ID]?.length || 0) <= 1 }" @click.stop>
-        <button
-          class="dockRunToggle"
-          :disabled="isTaskPending(currentTask.ID, dockProject.ID)"
-          :title="(currentTask.Info.pid ? '停止 ' : '启动 ') + currentTask.Name"
-          :aria-label="currentTask.Info.pid ? '停止任务' : '启动任务'"
-          @click="paneAction(pane, currentTask.Info.pid ? 'stop' : 'start')"
-        >
-          <span v-if="currentTask.Info.pid" class="runStop"><svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/></svg></span>
-          <span v-else class="runPlay"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/></svg></span>
-        </button>
-        <button v-if="currentTask.Info.pid" class="iconBtn xs paneRestart"
-          :disabled="isTaskPending(currentTask.ID, dockProject.ID)"
-          :title="'重启 ' + currentTask.Name" :aria-label="'重启 ' + currentTask.Name"
-          @click.stop="paneAction(pane, 'restart')">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4M12.8 3v2.5h-2.5"/></svg>
-        </button>
-        <button class="dockTaskAddBtn" v-if="(taskMap[dockProject.ID]?.length || 0) > 1"
-          :title="dockProject.Name + ' · 切换或启动任务'" aria-label="当前任务" aria-haspopup="menu"
+      <div v-else-if="currentTask && dockProject" class="runSplitPill dockRunPill active" :class="{ running: !!currentTask.Info.pid, single: (taskMap[dockProject.ID]?.length || 0) <= 1 }" @click.stop @contextmenu.prevent.stop="openLogTaskMenu($event, dockProject.ID, currentTask.ID)">
+        <button v-if="(taskMap[dockProject.ID]?.length || 0) > 1" class="dockRunLabel dockTaskAddBtn"
+          :title="currentTask.Name + ' · 切换或启动任务'" aria-haspopup="menu"
           :aria-expanded="dockPickerPane === 1" @click="toggleDockTaskPicker(1)">
+          <span class="runSplitName">{{ currentTask.Name }}</span>
           <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
         </button>
-        <button
-          class="dockRunLabel"
-          :disabled="isTaskPending(currentTask.ID, dockProject.ID)"
-          :title="currentTask.Info.pid ? currentTask.Name : '启动 ' + currentTask.Name"
-          @click="!currentTask.Info.pid && paneAction(pane, 'start')"
-        >
-          <span class="runSplitName">{{ currentTask.Name }}</span>
-        </button>
+        <span v-else class="dockRunLabel" :title="currentTask.Name"><span class="runSplitName">{{ currentTask.Name }}</span></span>
         <template v-if="(taskMap[dockProject.ID]?.length || 0) > 1">
           <div v-if="dockPickerPane === 1" class="menuPopover taskMenuPopover dockTaskMenu" role="menu">
             <div v-for="t in (taskMap[dockProject.ID] || [])" :key="t.ID" class="taskMenuRow" :class="{ checked: t.ID === currentTask.ID, running: !!t.Info.pid }">
@@ -283,6 +231,29 @@
   </template>
 
   <div class="outputActions" v-if="pane.terminal || paneTask(pane) || (pane.id === 1 && isAllLogs)">
+    <div v-if="paneTask(pane)" class="paneServiceActions" :key="paneTask(pane).ID" role="group" :aria-label="paneTask(pane).Name">
+      <button v-if="paneTask(pane).Info.pid" class="paneRestart"
+        :disabled="isTaskPending(paneTask(pane).ID, pane.id === 2 ? secondTask?.projectID : dockProject?.ID)"
+        :title="'重启 ' + paneTask(pane).Name" :aria-label="'重启 ' + paneTask(pane).Name"
+        @click="paneAction(pane, 'restart')">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4M12.8 3v2.5h-2.5"/></svg>
+        <span>重启</span>
+      </button>
+      <button v-if="paneTask(pane).Info.pid" class="paneStop"
+        :disabled="isTaskPending(paneTask(pane).ID, pane.id === 2 ? secondTask?.projectID : dockProject?.ID)"
+        :title="'停止 ' + paneTask(pane).Name" :aria-label="'停止 ' + paneTask(pane).Name"
+        @click="paneAction(pane, 'stop')">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1" fill="currentColor"/></svg>
+        <span>停止</span>
+      </button>
+      <button v-else class="paneStart"
+        :disabled="isTaskPending(paneTask(pane).ID, pane.id === 2 ? secondTask?.projectID : dockProject?.ID)"
+        :title="'启动 ' + paneTask(pane).Name" :aria-label="'启动 ' + paneTask(pane).Name"
+        @click="paneAction(pane, 'start')">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5 12 8 5 12.5Z" fill="currentColor"/></svg>
+        <span>启动</span>
+      </button>
+    </div>
     <div v-if="!pane.terminal && pane.rendered.errorCount" class="logErrorNav" role="group" aria-label="日志错误" @keydown.up.stop.prevent="pane.jumpError(-1)" @keydown.down.stop.prevent="pane.jumpError(1)">
       <button class="logErrorCount" :class="{ on: pane.errorsOnly }" :aria-pressed="pane.errorsOnly" :title="pane.errorsOnly ? '点击恢复全部日志' : '仅看错误（保留完整堆栈）'" @click="pane.errorsOnly = !pane.errorsOnly">{{ pane.errCursor && pane.rendered.errorCount > 1 ? pane.errCursor + '/' : '' }}{{ pane.rendered.errorCount }} 错误</button>
       <button v-if="pane.rendered.errorCount > 1" class="iconBtn xs logErrJump" title="上一处错误 (保留上下文)" aria-label="上一处错误" @click="pane.jumpError(-1)">

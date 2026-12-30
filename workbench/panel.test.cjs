@@ -4361,8 +4361,8 @@ test('观测区右侧独立工具栏、渐进隐藏空态按钮、单多日志�
   const oneTabDock=(await renderPanel(vm)).match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
   assert.doesNotMatch(oneTabDock,/class="logTabStrip"/)
   assert.doesNotMatch(oneTabDock,/class="dockTaskPills"/)
-  assert.match(oneTabDock,/aria-label="当前任务"/)
-  assert.match(oneTabDock,/class="iconBtn xs paneRestart"/)
+  assert.match(oneTabDock,/class="dockRunLabel dockTaskAddBtn"[^>]*aria-haspopup="menu"[^>]*>\s*<span class="runSplitName"/)
+  assert.match(oneTabDock,/class="paneServiceActions"/)
   // 正常运行稳态不渲染重复的「运行中」状态文字。
   assert.doesNotMatch(oneTabDock,/class="dockStatus"[^>]*>运行中<\/span>/)
 
@@ -9736,7 +9736,7 @@ test('统一分裂运行胶囊：观测区与顶栏下拉均支持切换日志�
   let dockHtml = html.match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
   assert.match(dockHtml, /class="runSplitPill dockRunPill active running"/)
   assert.match(dockHtml, /class="runSplitName">开发<\/span>/)
-  assert.match(dockHtml, /aria-label="当前任务"/)
+  assert.match(dockHtml, /class="dockRunLabel dockTaskAddBtn"[^>]*aria-haspopup="menu"[^>]*>\s*<span class="runSplitName">开发/)
   assert.doesNotMatch(dockHtml, /<select[^>]*aria-label="当前任务"/)
 
   vm.toggleDockTaskPicker(1)
@@ -9832,7 +9832,7 @@ test('日志项目命令跟随当前标签，切换项目收起旧菜单', async
   }
 })
 
-test('多任务统一胶囊：空占位启动真实任务不残留，多任务并排显示同款胶囊并支持各自切输出与启停', async () => {
+test('多任务统一胶囊：空占位启动真实任务不残留，标签只切换输出，工具栏与右键按目标启停', async () => {
   const { vm, window, actions } = panel(undefined, { innerWidth: 1440 })
   window.receiveWorkspace({ Chats: [], State: { Projects: [{ ID: 'p', Name: '前端' }] } })
   const tasks = (webPid, previewPid) => ({
@@ -9864,34 +9864,41 @@ test('多任务统一胶囊：空占位启动真实任务不残留，多任务�
   assert.doesNotMatch(dockHtml, /class="logTabStrip"/)
   assert.match(dockHtml, /class="dockTaskPills"/)
   assert.equal((dockHtml.match(/class="dockTaskAddBtn"/g) || []).length, 1)
-  assert.match(dockHtml, /aria-label="重启 启动前端2"[^]*?<\/button>\s*<button class="dockTaskAddBtn"/)
-  assert.equal((dockHtml.match(/class="runSplitPill dockRunPill/g) || []).length, 2)
-  assert.match(dockHtml, /aria-label="停止 启动前端1"/)
+  const tabs = dockHtml.split('class="dockTaskPills"')[1].split('class="outputActions"')[0]
+  assert.equal((tabs.match(/role="tab"/g) || []).length, 2)
+  assert.doesNotMatch(tabs, /dockRunToggle|aria-label="(停止|重启|启动) /)
+  assert.equal((dockHtml.match(/class="paneServiceActions"/g) || []).length, 1)
+  assert.match(dockHtml, /aria-label="重启 启动前端2"/)
   assert.match(dockHtml, /aria-label="停止 启动前端2"/)
-  assert.equal((dockHtml.match(/class="iconBtn xs paneRestart"/g) || []).length, 2)
-  for (const name of ['启动前端1', '启动前端2']) {
-    assert.match(dockHtml, new RegExp('aria-label="停止 ' + name + '"[^]*?</button>\\s*<button[^>]*aria-label="重启 ' + name + '"'))
-  }
 
   // 点击各自名称切换到各自输出。
   vm.selectLogTab('web')
   assert.equal(vm.activeLogTabId, 'web')
   const switched = await renderPanel(vm)
-  assert.match(switched, /aria-label="重启 启动前端1"[^]*?<\/button>\s*<button class="dockTaskAddBtn"/)
+  assert.match(switched, /class="paneServiceActions"[^]*?aria-label="重启 启动前端1"/)
   vm.selectLogTab('preview')
   assert.equal(vm.activeLogTabId, 'preview')
   flush(10, 20)
 
-  // 点击运行中胶囊左侧开关就地停止，不切走当前输出。
-  vm.toggleLogTabTask(vm.logTabItems.find(t => t.id === 'web'))
+  const menu = () => vm.openLogTaskMenu({clientX: 20, clientY: 40}, 'p', 'web')
+  menu()
+  assert.deepEqual(Array.from(vm.ctxMenu.items, item => item.label), ['重启 前端 · 启动前端1', '停止 前端 · 启动前端1'])
+  const stale = vm.ctxMenu.items[1]
+  flush(11, 20)
+  const initial = actions.length
+  stale.run()
+  assert.equal(actions.length, initial)
+  menu()
+  vm.runContextItem(vm.ctxMenu.items[1])
   assert.equal(vm.activeLogTabId, 'preview')
   assert.equal(actions.at(-1).Desktop.Op, 'stop')
   assert.equal(actions.at(-1).Desktop.Task, 'web')
 
-  // 点击未运行胶囊左侧开关直接切换并启动。
   flush(0, 20)
   const before = actions.length
-  vm.toggleLogTabTask(vm.logTabItems.find(t => t.id === 'web'))
+  menu()
+  assert.deepEqual(Array.from(vm.ctxMenu.items, item => item.label), ['启动 前端 · 启动前端1'])
+  vm.runContextItem(vm.ctxMenu.items[0])
   assert.equal(vm.activeLogTabId, 'web')
   assert.equal(actions.length - before, 1)
   assert.equal(actions.at(-1).Desktop.Op, 'start')

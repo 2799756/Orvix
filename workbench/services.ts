@@ -1739,16 +1739,23 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       }
     }
   }
-  // 按任务 ID 查找所属任务对象（供多任务胶囊右键菜单使用）。
-  function taskByID(taskId: string): ServiceTask | undefined {
-    return allTasks.value.find(item => item.task.ID === taskId)?.task
-  }
-  // 直接启停多任务胶囊对应任务：运行中就地停止，未运行时切换并启动。
-  function toggleLogTabTask(tab: LogTabItem) {
-    if (!tab || tab.id === 'all' || !tab.projectId) return
-    if (isTaskPending(tab.id, tab.projectId)) return
-    if (tab.running) desktop('stop', tab.projectId, tab.id)
-    else triggerTaskFromMenu(tab.projectId, tab.id, 'start')
+  function openLogTaskMenu(e: MouseEvent, projectId: string, taskId: string) {
+    const project = projects.value.find(p => p.ID === projectId)
+    const lookup = () => taskMap.value[projectId]?.find(t => t.ID === taskId)
+    const task = lookup()
+    if (!project || !task) return
+    const target = project.Name + ' · ' + task.Name
+    const pid = task.Info.pid
+    const action = (op: 'start' | 'stop' | 'restart', label: string): ContextMenuItem => ({
+      label: label + ' ' + target, icon: op, disabled: isTaskPending(taskId, projectId),
+      run: () => {
+        const current = lookup()
+        if (!current || current.Info.pid !== pid) return
+        runServiceTask(projectId, taskId, op)
+      },
+    })
+    const items = pid ? [action('restart', '重启'), action('stop', '停止')] : [action('start', '启动')]
+    showContextMenu(e.clientX, e.clientY, items, target)
   }
   // 从任务菜单一步完成切日志与启停/重启操作。
   function triggerTaskFromMenu(projectId: string, taskId: string, op: 'start' | 'stop' | 'restart') {
@@ -2086,9 +2093,6 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       )
     }
     if (settings.globalSettingsOpen.value && target?.closest?.('.globalSettingsModal')) {
-      if (!settings.modifiedOnly.value) {
-        items.push({ label: '仅看非默认', icon: 'filter', run: () => { settings.modifiedOnly.value = true } })
-      }
       if (!settings.globalSaving.value) {
         if (settings.settingsPage.value) items.push({ label: '本页恢复默认', icon: 'undo', run: () => settings.restoreSettings(false) })
         items.push({ label: '全部恢复默认', icon: 'undo', run: () => settings.resetGlobalSettingsToDefault() })
@@ -3250,7 +3254,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     pendingTasks, taskPendingOp, pendingShells, isGlobalPending, isTaskPending, isProjectPending, isGroupPending, isShellPending,
     projectErrorCount, totalIssueCount, totalErrorCount, existingGroups, reorderProjects,
     filterMenuOpen, svcPickerOpen, dockPickerPane, ctxMenu, contextMenuEl, contextIcons, output,
-    toggleDockTaskPicker, toggleSvcPicker, taskByID, toggleLogTabTask, triggerTaskFromMenu, runServiceTask, triggerSecondTask,
+    toggleDockTaskPicker, toggleSvcPicker, openLogTaskMenu, triggerTaskFromMenu, runServiceTask, triggerSecondTask,
     dockMode, termSplit, toggleTermSplit, logTabs, logTabItems, activeLogTabId, isAllLogs,
     openLogTab, openServiceLog, openAllLogs, selectLogTab, closeLogTab,
     syncLogStreams, closeAllLogStreams, shellSlotsMeta,

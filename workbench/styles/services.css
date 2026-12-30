@@ -219,7 +219,7 @@
 .dockPanel:has(.logSearchBar,.favCmdStrip) { min-height: min(215px, 50vh); }
 .dockGrip { height: 4px; cursor: ns-resize; touch-action: none; flex: none; background: var(--dock-bar); transition: background-color .14s ease; }
 .dockGrip:hover { background: var(--resize-line-h); }
-.dockPanel svg:not(.tinyBtn svg, .runSplitMain svg, .runSplitDrop svg, .dockRunToggle svg, .dockTaskAddBtn svg, .dockRunPill .tabClose svg, .taskMenuPopover svg) {
+.dockPanel svg:not(.tinyBtn svg, .runSplitMain svg, .runSplitDrop svg, .dockTaskAddBtn svg, .dockRunPill .tabClose svg, .taskMenuPopover svg) {
   width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round;
 }
 .dockPanel .tinyBtn:not(.taskMenuRestart, .taskMenuLog) svg { fill: currentColor; }
@@ -287,11 +287,31 @@
   background: var(--dock-bar); border-bottom: 1px solid var(--line);
 }
 .logPane > .paneTools { flex: none; padding: 4px 12px; border-bottom: 1px solid var(--line); }
-.paneTools:not(:has(.dockTaskCtrl)) .outputActions { margin-left: auto; }
-.dockRunPill .iconBtn.paneRestart { width: 21px; height: 21px; }
+.paneTools:not(:has(.dockTaskCtrl)) .outputActions,
+.paneTools .outputActions:has(.paneServiceActions) { margin-left: auto; }
+.paneTools:has(.paneServiceActions) { flex-wrap: wrap; row-gap: 3px; }
+.paneTools:has(.paneServiceActions) .dockTaskCtrl { flex: 1 1 115px; max-width: 100%; }
+.dockTaskCtrl > .dockRunPill { flex-shrink: 1; }
+@container outputTools (max-width: 260px) {
+  .paneTools:has(.paneServiceActions) .dockTaskCtrl { flex-basis: 100%; }
+}
+.paneServiceActions {
+  display: flex; align-items: center; gap: 6px; padding-right: 6px; margin-right: 3px; border-right: 1px solid var(--line);
+}
+.paneServiceActions button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  height: 25px; min-width: 26px; padding: 0 6px; border-radius: 5px; font-size: var(--fs-xs); color: var(--ink);
+}
+.paneServiceActions button:hover:not(:disabled) { background: var(--surface-hover); }
+.paneServiceActions .paneStop:hover:not(:disabled) { background: var(--red-soft); color: var(--red); }
+.paneServiceActions .paneStart { color: var(--green); }
+@container outputTools (max-width: 510px) {
+  .paneServiceActions button span { display: none; }
+  .paneServiceActions button { padding: 0 4px; }
+}
 .dockTaskCtrl { position: relative; font-size: var(--fs-sm); }
-.dockRunPill .dockTaskAddBtn { flex: none; width: 20px; height: 21px; }
-.dockTaskPills .dockTaskAddBtn { anchor-name: --dock-task-picker; }
+.dockRunPill .dockTaskAddBtn:not(.dockRunLabel) { flex: none; width: 20px; height: 21px; }
+.dockTaskCtrl > .dockTaskAddBtn { flex: none; anchor-name: --dock-task-picker; }
 .dockTaskCtrl > .dockTaskMenu {
   position-anchor: --dock-task-picker;
   left: clamp(0px, anchor(left, 0px), 100% - 240px);
@@ -308,19 +328,17 @@
 .dockRunPill .runSplitMain {
   max-width: 190px; min-width: 0; padding: 0 7px 0 8px; gap: 5px; font-weight: var(--fw-medium);
 }
-.dockRunPill .runSplitMain svg,
-.dockRunToggle svg { width: 11px; height: 11px; flex: none; fill: currentColor; }
-.dockRunToggle {
-  height: 100%; display: inline-flex; align-items: center; justify-content: center;
-  padding: 0 4px 0 8px; border-radius: var(--radius-pill) 0 0 var(--radius-pill); flex: none;
+.dockRunPill:not(.allTab, .empty) > :is(.dockRunLabel, .runSplitMain)::before {
+  content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted);
 }
-.dockRunToggle:hover:not(:disabled) { background: var(--surface-hover); }
+.dockRunPill.running > :is(.dockRunLabel, .runSplitMain)::before { background: var(--green); }
+.dockRunPill.failed > .dockRunLabel::before { background: var(--red); }
 .dockRunLabel {
   height: 100%; display: inline-flex; align-items: center; gap: 5px;
-  min-width: 0; max-width: 165px; padding: 0 7px 0 3px;
+  min-width: 0; max-width: 165px; padding: 0 7px 0 8px;
   font-size: var(--fs-xs); font-weight: var(--fw-medium); color: inherit;
 }
-.dockRunLabel:hover:not(:disabled) { background: var(--surface-hover); }
+button.dockRunLabel:hover:not(:disabled) { background: var(--surface-hover); }
 .dockRunPill.single .dockRunLabel { border-radius: 0 var(--radius-pill) var(--radius-pill) 0; padding-right: 9px; }
 .dockRunPill.allTab .dockRunLabel { border-radius: var(--radius-pill) 0 0 var(--radius-pill); padding-left: 9px; }
 .dockRunProj {
@@ -342,19 +360,18 @@
 }
 .dockTaskPills .dockRunPill:hover { background: var(--surface-hover); color: var(--ink); }
 .dockTaskPills .dockRunPill.active { background: var(--surface-2); color: var(--ink); border-color: var(--line); }
-.dockTaskPills .dockRunToggle { border-radius: 5px 0 0 5px; }
 .dockTaskPills .dockRunLabel { padding-right: 3px; }
 .dockTaskPills .dockRunPill.failed:not(.active) .runSplitName { color: var(--red); }
 @media (hover: hover) {
-  .dockTaskPills .dockRunPill:not(:hover, :focus-within) .tabClose { opacity: 0; }
+  .dockTaskPills .dockRunPill:not(:hover, :focus-within) .tabClose { opacity: .55; }
 }
 .dockTaskAddAnchor { position: relative; flex: none; }
 .dockTaskAddAnchor:has(> .menuPopover) { z-index: 45; }
-.dockTaskAddBtn {
+.dockTaskAddBtn:not(.dockRunLabel) {
   width: 24px; height: 24px; border-radius: 5px; color: var(--muted);
   display: inline-flex; align-items: center; justify-content: center;
 }
-.dockTaskAddBtn svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dockTaskAddBtn svg { flex: none; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .dockTaskAddBtn:hover:not(:disabled) { color: var(--ink); background: var(--surface-hover); }
 .dockRunPill .runSplitDrop { height: 23px; width: 21px; }
 .dockRunPill .runSplitDrop svg { width: 10px; height: 10px; fill: none; stroke: currentColor; }
