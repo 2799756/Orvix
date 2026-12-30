@@ -4051,18 +4051,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   // 只回看最近未完成的一轮，引导消息和原始请求属于同一轮。
-  function unfinishedImages(s:Session) {
-    const messages = s.Messages || []
-    for (let i=messages.length-1;i>=0;i--) {
-      const m=messages[i]
-      if (m.Role==='local-history' || m.Role==='switch' || m.Context && !m.User) break
-      if (!m.User) continue
-      if (!m.Unfinished || m.Maintenance) break
-      if (m.ImageIDs?.length) return m.ImageIDs
-      if (!m.Steer) break
-    }
-  }
-
   async function readChatImages(ids:string[],error:string) {
     return Promise.all(ids.map(async key=>{
       const response=await fetch('/api/chat-image?id='+encodeURIComponent(key))
@@ -4071,8 +4059,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }))
   }
 
-  // 预览后移除图片表示只发送文字，不再反复回填。
-  const reviewedImages=new WeakMap<Draft,string>()
   async function send(s: Session, fallback=false):Promise<void> {
     const d = draft.value
     if (d.text.length>4000){showToast('消息不能超过 4000 字符');return}
@@ -4112,29 +4098,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (s.Detached || rawPrompt === undefined || busy(s)) return
     const prompt=rawPrompt
     if(prompt === undefined)return
-    const ids=canImage.value && !d.images.length && !d.files.length ? unfinishedImages(s) : undefined
-    const imageKey=ids && [s.ID,s.SendID,...ids].join('/')
-    if(ids && imageKey && reviewedImages.get(d)!==imageKey){
-      const text=d.text, turn=s.SendID
-      d.loading=true
-      try {
-        const images=await readChatImages(ids,'上一轮图片不可用，请重新附图或再次发送纯文字')
-        const currentSession=active.value
-        if(!currentSession || currentSession.ID!==s.ID || currentSession.SendID!==turn ||
-          draft.value!==d || d.text!==text || d.images.length || d.files.length || busy(currentSession) ||
-          !canImage.value || unfinishedImages(currentSession)?.join('/')!==ids.join('/'))return
-        d.images=images
-        reviewedImages.set(d,imageKey)
-        if(sw || pendingSwitch.value || lead!==activeLead.value)return
-      } catch(err){
-        reviewedImages.set(d,imageKey)
-        notice.value=String(err)
-        return
-      } finally {
-        d.loading=false
-      }
-      return send(active.value!,fallback)
-    }
     agentPopover.value = false
     permissionPopoverOpen.value = false
     if (s.Status !== '已归档') filter.value = '全部'

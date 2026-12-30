@@ -11377,30 +11377,30 @@ test('导入 CPA 目录可直接填写密钥，保存不提交接口或修改外
   assert.equal(vm.selectedAccount.info,imported.info)
 })
 
-test('未完成附图在文字续聊时恢复，显式新图和已完成轮次优先',async()=>{
- for(const mode of ['resume','replace','done','missing','local']){
+test('未完成附图重载后只发送当前草稿的附件',async()=>{
+ for(const mode of ['resume','replace','done','missing','local','removed']){
   const reads=[]
-  const {vm,window,sandbox,actions}=panel(async path=>{reads.push(path);return {ok:mode!=='missing',blob:async()=>({})}})
+  const {vm,window,actions,sandbox}=panel(async path=>{reads.push(path);return {ok:mode!=='missing',blob:async()=>({})}})
   sandbox.FileReader=class {readAsDataURL(){this.result='data:image/png;base64,old';this.onload()}}
-  const Messages=[{User:true,Label:'你',Body:'优化列表',Unfinished:mode!=='done',ImageIDs:['abc']},{User:false,Label:'已停止',Body:''}]
+  const Messages=[{User:true,Label:'你',Body:'优化列表',Unfinished:mode!=='done',ImageIDs:['abc','def']},{User:false,Label:'已停止',Body:''}]
   if(mode==='local')Messages.push({Role:'local-history',Label:'Orvix',Body:'解除关联'})
   const s={...vm.active,Messages,Status:'已停止',SendID:5}
   window.receiveWorkspace({State:{Projects:[{ID:'p',Name:'项目'}]},Models:[{Model:'m',InputModalities:['image']}],Chats:[s],Selected:s.ID})
-  Object.assign(vm.draft,{model:'m',text:'样式排版优化',image:mode==='replace'?'data:image/png;base64,new':''})
+  Object.assign(vm.draft,{model:'m',text:'继续',image:mode==='replace'||mode==='removed'?'data:image/png;base64,new':''})
+  if(mode==='removed')vm.draft.image=''
   await vm.send(vm.active)
   const cmd=actions.find(a=>a.Action==='send')
-  if(mode==='missing'){assert.ok(!cmd);assert.equal(vm.draft.text,'样式排版优化');continue}
-  assert.equal(cmd.Request.ImageURL,mode==='resume'?'data:image/png;base64,old':mode==='replace'?'data:image/png;base64,new':'')
-  assert.equal(reads.filter(x=>x.includes('chat-image')).length,mode==='resume'?1:0)
+  assert.ok(cmd,mode)
+  assert.equal(cmd.Request.ImageURL,mode==='replace'?'data:image/png;base64,new':'')
+  assert.equal(cmd.Request.ImageURLs.length,0)
+  assert.equal(reads.filter(x=>x.includes('chat-image')).length,0)
  }
 })
-test('未完成附图跨助手先预览，移除后不再回填',async()=>{
- for(const remove of [false,true]){
-  const {vm,window,sandbox,actions}=panel(async()=>({ok:true,blob:async()=>({})}))
-  sandbox.FileReader=class {readAsDataURL(){this.result='data:image/png;base64,old';this.onload()}}
+test('未完成附图跨助手续聊不回填历史图片',async()=>{
+  const {vm,window,actions}=panel()
   const id='d'.repeat(64)
   const s={ID:401,Project:'p',Lead:'Antigravity',AgyProfile:id,AgyModel:'gemini-pro',Status:'已停止',SendID:5,
-   Messages:[{User:true,Label:'你',Body:'优化列表',Unfinished:true,ImageIDs:['abc']},{User:true,Steer:true,Unfinished:true,Label:'你 · 引导',Body:'排版'}]}
+   Messages:[{User:true,Label:'你',Body:'优化列表',Unfinished:true,ImageIDs:['abc','def']},{User:true,Steer:true,Unfinished:true,Label:'你 · 引导',Body:'排版'}]}
   const Models=[{Model:'m',InputModalities:['image']}]
   window.receiveWorkspace({State:{Projects:[{ID:'p',Name:'项目'}]},Models,InstanceReady:true,
    Configs:[{Name:'Codex',Home:'D:/c1',Model:'m'}],Health:{Codex:{Login:'已登录'}},Catalogs:{Codex:{Models}},
@@ -11409,12 +11409,8 @@ test('未完成附图跨助手先预览，移除后不再回填',async()=>{
   vm.selectComposerAccount('Codex','Codex')
   vm.draft.text='样式排版优化'
   await vm.send(vm.active)
-  assert.ok(!actions.some(a=>a.Action==='send'))
-  assert.equal(vm.draft.image,'data:image/png;base64,old')
-  if(remove)vm.draft.image=''
-  await vm.send(vm.active)
   const cmd=actions.find(a=>a.Action==='send')
   assert.equal(cmd.Request.Lead,'Codex')
-  assert.equal(cmd.Request.ImageURL,remove?'':'data:image/png;base64,old')
- }
+  assert.equal(cmd.Request.ImageURL,'')
+  assert.equal(cmd.Request.ImageURLs.length,0)
 })
