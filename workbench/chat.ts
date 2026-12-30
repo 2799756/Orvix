@@ -2006,7 +2006,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (s.ParentID) continue
       const matches = mode === '全部' ? s.Status !== '已归档'
         : mode === '任务' ? busy(s)
-        : mode === '草稿' ? !providers.value.has(s.ID) || hasDraftContent(s)
+        : mode === '草稿' ? hasDraftContent(s)
         : providers.value.has(s.ID) && s.Status === mode
       if (!matches) continue
       if (names && ![s.Title, s.Lead, s.Helper, s.Second, s.Model, s.Actual, s.ClaudeModel,

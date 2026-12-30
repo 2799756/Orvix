@@ -954,6 +954,20 @@ test('Diff 行号、整文件对照和单文件二次确认绑定',async()=>{
  assert.equal(actions.length,n+1)
 })
 
+test('空白新会话不显示草稿，输入和清空后同步更新标记与筛选入口', async () => {
+  const {vm}=panel()
+  vm.newSession('p')
+  vm.filterMenuOpen=true
+  for (const text of ['', '正文', '   ']) {
+    vm.draft.text=text
+    const html=await renderPanel(vm)
+    assert.equal(html.includes('data-status="草稿"'), !!text.trim())
+    assert.equal(html.includes('<span>草稿</span>'), !!text.trim())
+  }
+  vm.draft.files.push('demo.go')
+  assert.match(await renderPanel(vm), /data-status="草稿"/)
+})
+
 test('切换会话标记未发送草稿，保留任务状态并支持草稿筛选', async () => {
   const {vm,push} = panel()
   const a = {...vm.active,ID:31,Status:'进行中',Title:'历史任务'}
@@ -993,6 +1007,8 @@ test('活动任务区分排队、草稿和完成，支持按模型和项目搜�
  vm.filter='已完成'
  assert.equal(vm.visible('p').length,0)
  vm.filter='草稿'
+ assert.equal(vm.visible('p').length,0)
+ vm.draft.text='待发送'
  assert.equal(vm.visible('p').length,1)
 })
 

@@ -178,7 +178,7 @@
               <div class="menuDivider"></div>
               <button class="menuItem" :class="{ checked: filter === '全部' }" @click="filter='全部'; reconcile(); filterMenuOpen=false"><span>全部会话</span></button>
               <button class="menuItem" :class="{ checked: filter === '任务' }" @click="filter='任务'; reconcile(); filterMenuOpen=false"><span>活动任务</span><small>{{ running }}</small></button>
-              <button v-if="empty.length || filter === '草稿' || saved.some(hasDraftContent)" class="menuItem" :class="{ checked: filter === '草稿' }" @click="filter='草稿'; reconcile(); filterMenuOpen=false"><span>草稿</span></button>
+              <button v-if="filter === '草稿' || empty.some(hasDraftContent) || saved.some(hasDraftContent)" class="menuItem" :class="{ checked: filter === '草稿' }" @click="filter='草稿'; reconcile(); filterMenuOpen=false"><span>草稿</span></button>
               <div class="menuDivider"></div>
               <button class="menuItem" :class="{ checked: filter === '已归档' }" @click="toggleArchive()"><span>已归档</span><small>{{ archiveCount }}</small></button>
             </div>

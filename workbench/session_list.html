@@ -15,8 +15,8 @@
     <svg v-if="s.WorktreeDir" class="sessionWorktree" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" role="img" :aria-label="worktreeHint(s)">
       <title>{{ worktreeHint(s) }}</title><circle cx="5" cy="18" r="3"/><circle cx="18" cy="5" r="3"/><path d="M5 15V2m0 13c0-6 13 0 13-7"/>
     </svg>
-    <span v-if="!providers.has(s.ID) || (current !== s.ID && hasDraftContent(s))" class="sessionSubTag" data-status="草稿"
-      :title="hasDraftContent(s) ? '有未发送的内容' : undefined">草稿</span>
+    <span v-if="(!providers.has(s.ID) || current !== s.ID) && hasDraftContent(s)" class="sessionSubTag" data-status="草稿"
+      title="有未发送的内容">草稿</span>
     <template v-if="providers.has(s.ID)">
       <span v-if="s.Finish || s.TreeApplying" class="sessionSubTag">{{ s.TreeApplying ? '应用中' : '收尾中' }}</span>
       <span v-else-if="secretRequests[s.ID]" class="sessionSubTag" data-status="待确认">待授权</span>
