@@ -583,7 +583,9 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if path == "/api/quit" {
+			lifecycle("quit_requested")
 			if !d.requestExit() {
+				lifecycle("close_post_failed")
 				fail(503, "主进程未收到退出请求，请按 Alt+F4 关闭窗口")
 				return
 			}
@@ -601,7 +603,9 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(out).Encode(object{"started": true})
 		_ = http.NewResponseController(out).Flush()
+		lifecycle("update_requested")
 		if !d.requestExit() {
+			lifecycle("close_post_failed")
 			d.updating.Store(false)
 			warnNotice("无法退出旧版", "更新程序已启动，请保存工作并正常退出 Orvix。", "")
 		}

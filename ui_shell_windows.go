@@ -202,6 +202,7 @@ func openShellWindow() error {
 		_ = out.Close()
 		return fmt.Errorf("启动工作台进程失败：%w", err)
 	}
+	lifecycle("shell_start shell_pid=%d", cmd.Process.Pid)
 	job := attachKillOnCloseJob(cmd.Process.Pid)
 	p := &shellProcess{cmd: cmd, in: in, job: job, done: make(chan struct{})}
 	if err := p.send(shellDirective{Op: "init", Parent: wnd, URL: dashboardURL, Dark: desktopDark.Load()}); err != nil {
@@ -225,6 +226,10 @@ func openShellWindow() error {
 	}()
 	go func() {
 		err := cmd.Wait()
+		lifecycle("shell_exit shell_pid=%d exit_code=%d", cmd.Process.Pid, cmd.ProcessState.ExitCode())
+		if err != nil {
+			recordShellExit(cmd.Process.Pid, err)
+		}
 		if p.job != 0 {
 			_ = windows.CloseHandle(p.job)
 		}
@@ -659,7 +664,7 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 	case "painted":
 		w.PostMessage(s.hwnd, shellPaintedMsg, 0, 0)
 	case "close":
-		w.PostMessage(s.hwnd, w.WM_CLOSE, 0, 0)
+		w.PostMessage(s.hwnd, w.WM_CLOSE, 1, 0)
 	case "sync":
 		w.PostMessage(s.hwnd, shellSyncMsg, 0, 0)
 	case "active":
@@ -1176,7 +1181,7 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 	case w.WM_CLOSE:
 		// 用户关闭时通知主进程退出，管道关闭不触发应用退出。
 		if s != nil && s.parent != 0 {
-			w.PostMessage(s.parent, shellUserCloseMsg, 0, 0)
+			w.PostMessage(s.parent, shellUserCloseMsg, a, 0)
 		}
 		fallthrough
 	case shellCloseMsg:
@@ -1407,6 +1412,9 @@ func runUIShell() error {
 		for {
 			line, err := reader.ReadBytes('\n')
 			if err != nil {
+				if initCfg.Parent != 0 {
+					w.PostMessage(initCfg.Parent, shellPipeClosedMsg, uintptr(os.Getpid()), 0)
+				}
 				w.PostMessage(hwnd, shellCloseMsg, 0, 0)
 				return
 			}

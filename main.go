@@ -35,10 +35,11 @@ var (
 )
 
 const (
-	shellUserCloseMsg = 0x8016
-	folderMsg         = 0x8013
-	profileDialogMsg  = 0x8017
-	wakeMsg           = 0x8005
+	shellUserCloseMsg  = 0x8016
+	shellPipeClosedMsg = 0x8018
+	folderMsg          = 0x8013
+	profileDialogMsg   = 0x8017
+	wakeMsg            = 0x8005
 )
 
 type folderRequest struct {
@@ -160,6 +161,13 @@ func stopAllManagedJobs() {
 
 // main 初始化单实例、后台服务及 STA 消息循环。
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == watchMainFlag {
+		watchMain(os.Args[2])
+		return
+	}
+	if err := installCrashLog(os.Args); err != nil {
+		fmt.Fprintln(os.Stderr, "初始化崩溃日志失败：", err)
+	}
 	enableProcessDpiAwareness()
 	if len(os.Args) == 3 && os.Args[1] == localUpdateFlag {
 		if err := applyLocalUpdate(os.Args[2]); err != nil {
@@ -200,6 +208,12 @@ func main() {
 		w.PostMessage(h, wakeMsg, 0, 0)
 		return
 	}
+	startLifecycle()
+	runDesktop(name)
+	lifecycle("main_return")
+}
+
+func runDesktop(name *uint16) {
 	dir, e := os.UserConfigDir()
 	if e != nil {
 		warnNative(e)
@@ -229,6 +243,7 @@ func main() {
 
 	for i := range deck.projects {
 		deck.projects[i].upgradeMavenStart()
+		deck.projects[i].upgradeWebpackStart()
 	}
 	inst := w.GetModuleHandle(nil)
 	appIcon = buildAppIcon(w.GetSystemMetrics(w.SM_CXICON))
@@ -270,6 +285,7 @@ func main() {
 	if loadErr != nil {
 		warnNotice("配置提示", loadErr.Error(), "")
 	}
+	lifecycle("dashboard_ready")
 	ok, _, _ := procRegisterHotKey.Call(uintptr(wnd), 1, 0x4003, 68)
 	openDashboard()
 	syncSnipKeys()
@@ -280,7 +296,11 @@ func main() {
 		defer user32.NewProc("UnregisterHotKey").Call(uintptr(wnd), 1)
 	}
 	var msg w.MSG
-	for w.GetMessage(&msg, 0, 0, 0) > 0 {
+	for {
+		if status := w.GetMessage(&msg, 0, 0, 0); status <= 0 {
+			lifecycle("message_loop_end status=%d", status)
+			break
+		}
 		w.TranslateMessage(&msg)
 		w.DispatchMessage(&msg)
 	}
@@ -312,7 +332,24 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 			q.result <- pickFolders(q.title, q.multi)
 		default:
 		}
-	case shellUserCloseMsg, w.WM_CLOSE:
+	case 0x0218: // WM_POWERBROADCAST
+		switch a {
+		case 4:
+			lifecycle("suspend")
+		case 7, 18:
+			lifecycle("resume type=%d", a)
+		}
+		return w.DefWindowProc(h, m, a, b)
+	case 0x0016: // WM_ENDSESSION
+		lifecycle("end_session confirmed=%t", a != 0)
+		return w.DefWindowProc(h, m, a, b)
+	case shellPipeClosedMsg:
+		lifecycle("shell_pipe_closed shell_pid=%d", a)
+	case shellUserCloseMsg:
+		lifecycle("shell_wm_close web_request=%t", a == 1)
+		w.PostQuitMessage(0)
+	case w.WM_CLOSE:
+		lifecycle("main_wm_close")
 		w.PostQuitMessage(0)
 	default:
 		return w.DefWindowProc(h, m, a, b)
@@ -324,6 +361,7 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 func openDashboard() {
 	go func() {
 		if err := openShellWindow(); err != nil {
+			lifecycle("shell_open_failed")
 			warnNative(err)
 			w.PostMessage(wnd, w.WM_CLOSE, 0, 0)
 		}
