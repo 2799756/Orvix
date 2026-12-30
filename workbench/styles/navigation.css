@@ -1,7 +1,5 @@
 /* ============ 导航交互、全局设置布局与 Agent 管理中心外壳 ============ */
 .topCrumb .crumbTitle { max-width: none; }
-.gitToggle { position: relative; }
-.gitToggle .badgeDot { position: absolute; right: 4px; top: 4px; box-shadow: 0 0 0 1.5px var(--bg); }
 .mainTop .menuItem, .mainTop .menuDivider { flex: none; }
 @media (max-width: 1100px) { .mainTop .actionLabel { display: none; } }
 

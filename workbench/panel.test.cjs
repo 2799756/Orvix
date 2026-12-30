@@ -5249,9 +5249,15 @@ test('五个生产片段完整展开并通过真实 Vue SSR 渲染', async () =>
   const html = await renderPanel(vm)
   assert.doesNotMatch(html.split('class="modalCard reviewModal"')[0], /<button[^>]*topBranchPill/)
   assert.match(html, /class="modalHead reviewHead"[^]*?topBranchPill[^]*?关闭 Git 弹窗/)
-  assert.match(html, /class="topRightActs"[^]*?项目文件[^]*?切换输出面板[^]*?gitToggle[^]*?badgeDot warn[^]*?<\/header>/)
+  assert.match(html, /class="topRightActs"[^]*?项目文件[^]*?切换输出面板[^]*?<\/header>/)
+  assert.doesNotMatch(html,/<button class="topBtn" title="[^"]*未暂存/)
+  assert.match(html,/statusGit warn/)
+  vm.gitQuickStatus = {IsRepo:false}
+  const fallback = await renderPanel(vm)
+  assert.match(fallback,/<button class="topBtn" title="查看(?:会话快照|文件变更)"/)
+  assert.doesNotMatch(fallback,/statusGit/)
   assert.doesNotMatch(html, /terminalToggle/)
-  for (const text of ['消息输入框','Agent 管理','全局设置','fileDrawer','变更与 Git 工作流','badgeDot warn','sessionWorktree','origin/main · 领先 2 · 落后 1']) {
+  for (const text of ['消息输入框','Agent 管理','全局设置','fileDrawer','变更与 Git 工作流','sessionWorktree','origin/main · 领先 2 · 落后 1']) {
     assert.ok(html.includes(text), text)
   }
 })
