@@ -104,7 +104,7 @@
               </Transition>
 
               <Transition name="popUp">
-              <section v-if="agentPopover" ref="pickerRoot" class="agentPopover modelPicker"
+              <section v-if="agentPopover" ref="pickerRoot" class="agentPopover modelPicker" popover="manual"
                        :class="{ permissionView: permissionPopoverOpen && canPickPermission }"
                        :style="pickerStyle"
                        role="dialog"

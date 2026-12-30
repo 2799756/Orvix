@@ -167,7 +167,7 @@
 .subtaskDrawer > .deskGrip { display: block; }
 .childBar {
   flex: none; display: flex; align-items: center; gap: 6px; min-width: 0;
-  padding: 0 12px; border-bottom: 1px solid var(--line); container: childBar / inline-size;
+  align-self: flex-end; max-width: 100%; padding: 6px 12px 0;
 }
 .childJump {
   position: relative; display: flex; align-items: center; flex: none; gap: 3px;
@@ -176,29 +176,36 @@
 .childJump select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .childJump:hover, .childJump:focus-within { background: var(--segment-bg); color: var(--ink); }
 .childList {
-  display: flex; gap: 2px; min-width: 0; flex: 1; overflow-x: auto;
-  scrollbar-width: none; scroll-snap-type: x mandatory; container: childTabs / inline-size;
+  display: flex; gap: 4px; min-width: 0; overflow-x: auto;
+  scrollbar-width: none; scroll-snap-type: x mandatory;
 }
 .childRow {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
-  max-width: min(220px, 100%); height: 34px; padding: 0 10px;
+  max-width: min(220px, 100%); height: 28px; padding: 0 9px;
   color: var(--muted); font-size: var(--fs-xs); cursor: pointer; scroll-snap-align: start;
-  background: transparent; border: 0; border-radius: 0;
+  background: var(--bg-subtle); border: 1px solid var(--line); border-radius: 8px;
 }
 .childRow:hover, .childRow:focus-visible { background: var(--segment-bg); color: var(--ink); outline-offset: -2px; }
-.childRow[aria-pressed=true] { color: var(--ink); box-shadow: inset 0 -2px var(--blue); }
+.childRow[aria-pressed=true] { color: var(--ink); background: var(--blue-soft); border-color: var(--blue); }
 .childTitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .childDone { flex: none; width: 13px; height: 13px; color: var(--green); }
 .childStatus { flex: none; font-size: var(--fs-2xs); }
 .childStatus.waiting { color: var(--amber); }
 .childStatus.failed { color: var(--red); }
-@container childTabs (max-width: 340px) {
-  .childRow:not(:only-child) { width: calc(50% - 1px); }
+/* 正文最大宽度为 46rem，右侧留出轮次导航和滚动条的位置。 */
+@container workspaceStage (min-width: calc(46rem + 280px)) {
+  .childBar:has(+ .chatSplitBody):not(:has(.subtaskHeadActions)) {
+    position: relative; z-index: 2; flex-basis: 0; min-height: 0;
+    width: min(220px, 50% - 23rem - 42px); margin-right: 32px; padding: 0;
+    flex-direction: column; align-items: flex-end; gap: 4px;
+    > :first-child { margin-top: 12px; }
+    .childList {
+      flex: none; flex-direction: column; align-items: flex-end; max-width: 100%;
+      max-height: min(156px, 24vh); overflow: hidden auto; scroll-snap-type: y proximity;
+    }
+  }
 }
-@container childTabs (max-width: 225px) {
-  .childRow:not(:only-child) { width: 100%; }
-}
-@container childBar (max-width: 520px) {
+@container workspaceStage (max-width: 520px) {
   .subtaskSyncBtn span { display: none; }
   .childRow { padding-inline: 6px; }
 }

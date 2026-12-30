@@ -286,7 +286,8 @@
 /* 统一账号与模型单栏纯净浮层：顶部横向胶囊切换 + 列表 + 底部统一操控区 + 卡内权限子视图。 */
 .agentPopover {
   --popover-bg: var(--modal-bg);
-  position: fixed; width: min(404px, calc(100vw - 16px));
+  position: fixed; inset: auto; margin: 0; padding: 0;
+  width: min(404px, calc(100vw - 16px));
   display: flex; flex-direction: column; overflow: hidden; z-index: 60;
   color: var(--ink); font-size: var(--fs-base);
   transform-origin: bottom left;

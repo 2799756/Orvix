@@ -394,7 +394,11 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       main.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));await wait()
       if(!$('.childList'))throw Error('操作主对话不应隐藏子代理列表')
       const rows=document.querySelectorAll('.childRow')
-      if(rect.bottom>$('.chatCanvas .isUser').getBoundingClientRect().top)throw Error('列表挡住首条消息')
+      const canvas=$('.chatCanvas').getBoundingClientRect(),first=rows[0].getBoundingClientRect()
+      const last=rows[rows.length-1].getBoundingClientRect(),body=main.getBoundingClientRect()
+      if(body.right-last.right>42||last.right>body.right)throw Error('子代理入口未靠右')
+      if(last.bottom>$('.chatCanvas .isUser').getBoundingClientRect().top&&first.left<canvas.right)throw Error('列表挡住首条消息')
+      if(body.width>=canvas.width+280&&(first.left<canvas.right||list.firstElementChild.getBoundingClientRect().top>body.top+16))throw Error('宽屏子代理入口未放在正文右上侧')
       if(singleChild){
         const pick=$('[aria-label="添加本轮协作者"]')
         pick.value='Codex';pick.dispatchEvent(new Event('change',{bubbles:true}));await wait()
@@ -416,7 +420,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       if($('.subtaskDrawerHead')||!$('.childBar [aria-label="收起子线程"]'))throw Error('子代理分屏重复标题或缺少操作')
       if(!rows[2].matches('[aria-pressed=true]')||!rows[2].checkVisibility())throw Error('分屏后无法直接切换')
       $('.childRow').click();await wait();await wait()
-      if(!rows[0].matches('[aria-pressed=true]')||rect.height>40)throw Error('未切换到单行任务标签')
+      if(!rows[0].matches('[aria-pressed=true]')||list.offsetHeight>40)throw Error('未切换到单行任务标签')
       if(!$('.subtaskOriginBadge')||!$('.subtaskDrawer .composerInput'))throw Error('缺少委派消息或输入框 '+document.body.innerText.slice(-180))
       if(document.activeElement!==$('.subtaskDrawer .composerInput'))throw Error('子代理输入框未聚焦')
       $('.subtaskDrawer .replyToggle').click();await wait()
@@ -994,8 +998,20 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     }
     if(location.hash.startsWith('#fullAccess')){
       const model=reachable('.modelTrigger')
+      // 模拟祖先建立固定定位包含块，菜单仍应使用视口坐标，聚焦不应滚动对话区。
+      const card=model.closest('.composerCard')
+      card.style.transform='translateZ(0)'
+      const anchor=model.getBoundingClientRect()
       const key=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}))
       model.click();await wait()
+      const picker=reachable('.modelPicker')
+      await Promise.all(picker.getAnimations().map(a=>a.finished))
+      const menu=picker.getBoundingClientRect()
+      const trigger=model.getBoundingClientRect()
+      if(Math.abs(trigger.left-anchor.left)>1||Math.abs(trigger.top-anchor.top)>1||
+         Math.abs(menu.left-Math.min(anchor.left,innerWidth-menu.width-8))>1||
+         Math.abs(menu.bottom-anchor.top+6)>1)throw Error('模型菜单偏离按钮或导致对话区滚动')
+      card.style.transform=''
       reachable('.permissionTrigger').click();await wait()
       if(!document.activeElement.matches('.permissionOptionRow.active'))throw Error('未聚焦当前权限')
       key('Escape');await wait()

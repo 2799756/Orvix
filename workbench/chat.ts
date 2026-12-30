@@ -1569,14 +1569,14 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (drag && drag.rows.every((row,i) => row.id === pickerRows.value[i]?.id && row.agent === pickerRows.value[i]?.agent)
         && drag.rows.length === pickerRows.value.length) moveModel(drag.from, drag.slot)
   }
-  // 统一弹层定位样式，固定朝触发按钮上方展开。
   const pickerStyle = ref<Record<string,string>>({})
-  // 方向锁定向上展开并按实际宽度留出边距，布局更新后聚焦当前项并将高亮项滚入视野。
+  // 使用浏览器顶层保证菜单与按钮测量共用视口坐标，避免聚焦时滚动外层对话区。
   function focusPicker(targetFocus?: 'permissionTrigger') {
     nextTick(async () => {
       if (!agentPopover.value) return
       const rect = pickerTrigger.value?.getBoundingClientRect?.()
       if (rect && pickerRoot.value) {
+        pickerRoot.value.showPopover?.()
         const width = pickerRoot.value.offsetWidth
         const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
         // 分屏主对话的按钮可能靠近顶栏，弹层与窗口三键横向重叠时为其留出高度。
