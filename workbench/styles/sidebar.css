@@ -61,12 +61,6 @@
   padding: 2px 7px; font-size: var(--fs-xs); line-height: 1.25;
 }
 .navItem.active small { background: light-dark(rgb(255 255 255 / 78%), rgb(255 255 255 / 12%)); color: light-dark(var(--blue), #ffffff); }
-.navIssueBadge {
-  flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-pill);
-  display: inline-flex; align-items: center; justify-content: center;
-  background: var(--red-soft); color: var(--red); font-size: var(--fs-2xs); font-weight: var(--fw-semibold);
-  font-variant-numeric: tabular-nums;
-}
 .navBadge {
   font-size: var(--fs-xs); color: var(--muted); padding: 2px 7px; border-radius: var(--radius-pill);
   background: var(--segment-bg); font-variant-numeric: tabular-nums; line-height: 1.25;
@@ -129,10 +123,6 @@ button.sideSectionHead:hover { color: var(--ink); background: var(--surface-hove
 .caretBtn { width: 16px; height: 20px; border-radius: var(--radius-2xs); display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
 .caretBtn svg { width: 11px; height: 11px; transition: transform .13s ease; }
 .caretBtn svg.rotated { transform: rotate(90deg); }
-.projLamps { display: inline-flex; align-items: center; gap: 3px; flex: none; }
-.projLamp { width: 6.5px; height: 6.5px; border-radius: 50%; background: var(--line-strong); flex: none; }
-.projLamp.on { background: var(--green); box-shadow: 0 0 0 2.5px var(--green-soft); }
-.projLamp.err { background: var(--red); box-shadow: 0 0 0 2.5px var(--red-soft); }
 .projName {
   flex: 1; min-width: 0; text-align: left; font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--ink);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px; border-radius: var(--radius-xs);

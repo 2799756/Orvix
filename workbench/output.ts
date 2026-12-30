@@ -86,7 +86,6 @@ export function createOutputPane(id: 1 | 2 | 3) {
   const structured = ref(false)
   const entries = shallowRef<LogEntry[]>([])
   const lastId = ref(0)
-  const hasPrev = ref(false)
 
   const query = ref('')
   const caseSensitive = ref(false)
@@ -549,9 +548,8 @@ export function createOutputPane(id: 1 | 2 | 3) {
   // 接收结构化 SSE 初始快照（log-snapshot）；带游标续传时自动合并为增量追加。
   function receiveSnapshot(snap: LogSnapshotEvent) {
     structured.value = true
-    hasPrev.value = !!snap.hasPrev
     const list = Array.isArray(snap.entries) ? snap.entries : []
-    if (lastId.value > 0 && (entries.value.length > 0 || pendingEntries.length > 0)) {
+    if (lastId.value > 0) {
       if (snap.truncated) truncated.value = true
       if (list.length > 0) {
         receiveAppend({ entries: list, lastId: snap.lastId || list[list.length - 1].id })
@@ -656,6 +654,13 @@ export function createOutputPane(id: 1 | 2 | 3) {
     jsonHtmlCache.clear()
     clearCursor()
     if (paused.value) latest()
+  }
+
+  // 聚合清屏只丢弃本栏缓存，保留续传游标，避免重连时回填旧行。
+  function clearView() {
+    const cursor = lastId.value
+    receiveReset()
+    lastId.value = cursor
   }
 
   // 将虚拟列表或静态列表滚动定位到指定筛选行索引。
@@ -816,7 +821,6 @@ export function createOutputPane(id: 1 | 2 | 3) {
   function reset() {
     seq.value = 0
     lastId.value = 0
-    hasPrev.value = false
     structured.value = false
     entries.value = []
     pendingEntries = []
@@ -868,7 +872,6 @@ export function createOutputPane(id: 1 | 2 | 3) {
     structured,
     entries,
     lastId,
-    hasPrev,
     seq,
     query,
     caseSensitive,
@@ -909,6 +912,7 @@ export function createOutputPane(id: 1 | 2 | 3) {
     receiveSnapshot,
     receiveAppend,
     receiveReset,
+    clearView,
     pause,
     latest,
     onScroll,

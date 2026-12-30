@@ -73,7 +73,7 @@
 .spcTitle strong, .spcTaskName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spcTitle strong { font-size: var(--fs-base); font-weight: var(--fw-medium); flex: 0 1 auto; }
 .spcTitle small { flex: none; font-size: var(--fs-xs); color: var(--muted); }
-.spcTitle .live { color: var(--green); font-weight: var(--fw-medium); }
+.spcTitle .live { font-weight: var(--fw-medium); }
 .spcTools { gap: 2px; flex: none; margin-left: auto; }
 .spcTools .spcBatch { margin-right: 4px; color: var(--brand); font-weight: var(--fw-medium); }
 .spcTools .spcBatch:hover:not(:disabled) { color: var(--brand); background: var(--brand-soft); }
@@ -88,8 +88,8 @@
 .spcRow:hover { background: var(--surface-hover); }
 .spcRow.selected { background: var(--selected); }
 .spcMain { min-height: 30px; gap: 8px; }
-.spcTask { min-width: 0; flex: 1; gap: 6px; }
-.spcTaskName { font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--ink); }
+.spcTask { min-width: 0; flex: 1; gap: 6px; flex-wrap: wrap; }
+.spcTaskName { min-width: min(6em, 100%); max-width: 100%; font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--ink); }
 .spcState { flex: none; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .spcState.running {
   padding: 1px 7px; border-radius: var(--radius-pill); font-weight: var(--fw-medium);
@@ -103,12 +103,6 @@
 .spcState.failed, .spcState.unhealthy { color: var(--red); font-weight: var(--fw-medium); }
 .svcTable .spcState.running { padding: 0; background: none; border: none; box-shadow: none; }
 .spcActions { flex: none; gap: 4px; }
-.spcErrBadge {
-  flex: none; padding: 1px 6px; border-radius: var(--radius-pill);
-  font-size: var(--fs-2xs); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums;
-  color: var(--red); background: var(--red-soft);
-  border: 1px solid color-mix(in srgb, var(--red) 25%, transparent);
-}
 .spcRun.tinyBtn { height: 25px; padding: 0 9px; font-weight: var(--fw-medium); font-size: var(--fs-sm); }
 .spcRun.play { background: var(--green-soft); border: 1px solid color-mix(in srgb, var(--green) 26%, transparent); box-shadow: var(--shadow-rim); }
 .spcRun.play:hover:not(:disabled) { background: var(--green); color: var(--bg); border-color: transparent; }
@@ -195,11 +189,13 @@
   .servicesPage .primaryBtn.sm svg { display: none; }
   .servicesPage .topRightActs > button:not(.iconBtn) { padding-inline: 5px; }
 }
+@container service (max-width: 620px) {
+  .spcInlineMeta, .spcTask .spcCwdTag { display: none; }
+}
 @container service (max-width: 465px) {
   .spcMain { gap: 6px; }
   .spcActions { gap: 2px; }
   .spcHead { padding-inline: 10px 8px; gap: 6px; }
-  .spcInlineMeta { display: none; }
 }
 @container service (max-width: 365px) {
   .spcHead { flex-wrap: wrap; padding-block: 7px; }
@@ -291,8 +287,17 @@
   background: var(--dock-bar); border-bottom: 1px solid var(--line);
 }
 .logPane > .paneTools { flex: none; padding: 4px 12px; border-bottom: 1px solid var(--line); }
-.outputActions { margin-left: auto; }
-.dockTaskCtrl, .logFilterTools { font-size: var(--fs-sm); }
+.paneTools:not(:has(.dockTaskCtrl)) .outputActions { margin-left: auto; }
+.dockRunPill .iconBtn.paneRestart { width: 21px; height: 21px; }
+.dockTaskCtrl { position: relative; font-size: var(--fs-sm); }
+.dockRunPill .dockTaskAddBtn { flex: none; width: 20px; height: 21px; }
+.dockTaskPills .dockTaskAddBtn { anchor-name: --dock-task-picker; }
+.dockTaskCtrl > .dockTaskMenu {
+  position-anchor: --dock-task-picker;
+  left: clamp(0px, anchor(left, 0px), 100% - 240px);
+  width: max-content;
+  max-width: min(240px, 100cqw);
+}
 .dockTaskPills {
   display: flex; align-items: center; gap: 4px; min-width: 0;
   overflow-x: auto; scrollbar-width: none; padding: 1px 0;
@@ -331,32 +336,23 @@
   stroke-linecap: round; stroke-linejoin: round;
 }
 .dockRunPill .tabClose:hover:not(:disabled) { background: var(--red-soft); color: var(--red); }
-.dockTaskPills .dockRunPill:not(.active) {
-  background: transparent; border-color: var(--line); box-shadow: none; color: var(--dock-muted);
+.dockTaskPills .dockRunPill {
+  background: transparent; border-color: transparent; border-radius: 6px;
+  box-shadow: none; color: var(--dock-muted);
 }
-.dockTaskPills .dockRunPill.running:not(.active) {
-  background: color-mix(in srgb, var(--green-soft) 55%, transparent);
-  border-color: color-mix(in srgb, var(--green) 22%, var(--line));
-}
-.dockTaskPills .dockRunPill.failed:not(.active) {
-  color: var(--red); border-color: color-mix(in srgb, var(--red) 28%, var(--line));
-}
-.dockTaskPills .dockRunPill:not(.active):hover { color: var(--ink); border-color: var(--line-strong); }
-.dockTaskPills .dockRunPill.active { font-weight: var(--fw-medium); }
-.dockTaskPills .dockRunPill.active.running {
-  border-color: color-mix(in srgb, var(--green) 58%, var(--line-strong));
-  box-shadow: var(--shadow-rim);
-}
-.dockTaskPills .dockRunPill.active:not(.running) {
-  background: var(--ctrl-grad); border-color: var(--line-bright); box-shadow: var(--shadow-sm); color: var(--ink);
+.dockTaskPills .dockRunPill:hover { background: var(--surface-hover); color: var(--ink); }
+.dockTaskPills .dockRunPill.active { background: var(--surface-2); color: var(--ink); border-color: var(--line); }
+.dockTaskPills .dockRunToggle { border-radius: 5px 0 0 5px; }
+.dockTaskPills .dockRunLabel { padding-right: 3px; }
+.dockTaskPills .dockRunPill.failed:not(.active) .runSplitName { color: var(--red); }
+@media (hover: hover) {
+  .dockTaskPills .dockRunPill:not(:hover, :focus-within) .tabClose { opacity: 0; }
 }
 .dockTaskAddAnchor { position: relative; flex: none; }
 .dockTaskAddAnchor:has(> .menuPopover) { z-index: 45; }
 .dockTaskAddBtn {
-  width: 25px; height: 25px; border-radius: var(--radius-pill);
+  width: 24px; height: 24px; border-radius: 5px; color: var(--muted);
   display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid var(--line-strong); background: var(--ctrl-grad);
-  box-shadow: var(--shadow-sm); color: var(--muted);
 }
 .dockTaskAddBtn svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .dockTaskAddBtn:hover:not(:disabled) { color: var(--ink); background: var(--surface-hover); }
@@ -372,15 +368,15 @@
   left: 0; right: auto; top: calc(100% + 6px); bottom: auto; transform-origin: top left;
   animation: popIn .18s var(--ease-apple);
 }
-.dockTaskAddAnchor .dockTaskMenu {
+.logAllBadge ~ .dockTaskAddAnchor .dockTaskMenu {
   left: auto; right: 0; transform-origin: top right;
 }
 .dockPanel:not(.dockRight):not(.expanded) .dockTaskMenu,
 .dockPanel.dockRight .logPane.secondPane .dockTaskMenu {
   top: auto; bottom: calc(100% + 6px); transform-origin: bottom left;
 }
-.dockPanel:not(.dockRight):not(.expanded) .dockTaskAddAnchor .dockTaskMenu,
-.dockPanel.dockRight .logPane.secondPane .dockTaskAddAnchor .dockTaskMenu {
+.dockPanel:not(.dockRight):not(.expanded) .logAllBadge ~ .dockTaskAddAnchor .dockTaskMenu,
+.dockPanel.dockRight .logPane.secondPane .logAllBadge ~ .dockTaskAddAnchor .dockTaskMenu {
   transform-origin: bottom right;
 }
 .logPane:has(.menuPopover) { z-index: 20; }
@@ -394,30 +390,23 @@
 .dockStatus[data-status=failed] { color: var(--red); font-weight: var(--fw-medium); }
 .termTree { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .logErrorCount {
-  flex: none; color: var(--red); font-size: var(--fs-xs); font-weight: var(--fw-medium); padding: 2px 8px;
-  border-radius: var(--radius-pill); background: var(--red-soft);
-  border: 1px solid color-mix(in srgb, var(--red) 26%, transparent); box-shadow: var(--shadow-rim);
-  font-variant-numeric: tabular-nums;
+  flex: none; color: var(--dock-muted); font-size: var(--fs-xs); font-weight: var(--fw-medium);
+  height: 23px; padding: 0 6px; border-radius: 5px; font-variant-numeric: tabular-nums;
 }
-.logErrorCount:hover {
-  border-color: var(--red); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 45%, transparent);
-}
+.logErrorCount:hover { background: var(--surface-hover); color: var(--ink); }
 .logErrorCount[aria-pressed=true] {
-  background: var(--danger-solid); color: var(--action-fg); border-color: transparent; box-shadow: var(--shadow-sm);
+  color: var(--red);
+  background: var(--red-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 36%, transparent);
 }
 .paneTools .logFixBadge { overflow: hidden; text-overflow: ellipsis; }
 .paneTools .paneAgent { color: var(--blue); font-weight: var(--fw-medium); }
-.paneTools .paneAgent.hasErr {
-  color: var(--red); background: var(--red-soft);
-  border-radius: var(--radius-pill); padding: 2px 8px;
-}
-.paneTools .paneAgent.hasErr:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--red) 16%, var(--red-soft));
-}
 @container outputTools (max-width: 520px) {
   .termTree { display: none; }
   .termTabBar:has(.termTab:nth-child(3)) .termTabLabel { display: none; }
   .paneTools .logFixBadge { max-width: 84px; }
+}
+@container outputTools (max-width: 380px) {
+  .dockTaskPills .dockRunProj { display: none; }
 }
 @container outputTools (max-width: 340px) {
   .paneAgent, .paneTools .logFixBadge { display: none; }
@@ -426,11 +415,10 @@
   .dockRunLabel { max-width: 112px; }
 }
 @container outputTools (max-width: 280px) {
-  .paneRestart, .paneClear { display: none; }
   .outputActions { gap: 1px; }
 }
 @container outputTools (max-width: 230px) {
-  .logErrorCount, .dockTaskCtrl > .tinyBtn { display: none; }
+  .dockTaskCtrl > .tinyBtn { display: none; }
   .dockRunPill .runSplitMain { max-width: 96px; }
   .dockRunLabel { max-width: 82px; }
 }
@@ -439,8 +427,8 @@
 .logGrid.split { grid-template-columns: repeat(2, minmax(0,1fr)); }
 .logPane { container: outputPane / inline-size; position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .logPane.secondPane, .logGrid.split > .logPane.shellPane { border-left: 1px solid var(--line-strong); }
-.logSearchBar, .logSearchField, .logFilterTools { display: flex; align-items: center; gap: 5px; }
-.logSearchBar { padding: 4px 8px; flex: none; background: var(--dock-bar); border-bottom: 1px solid var(--line); }
+.logSearchBar, .logSearchField { display: flex; align-items: center; gap: 5px; }
+.logSearchBar { flex-wrap: wrap; padding: 4px 8px; flex: none; background: var(--dock-bar); border-bottom: 1px solid var(--line); }
 .logSearchField {
   min-width: 0; flex: 1; height: 27px; gap: 3px; padding-left: 7px; white-space: nowrap;
   color: var(--dock-muted); border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--input-bg);
@@ -455,14 +443,11 @@
   flex: 1; min-width: 0; border: none; background: transparent; font-size: var(--fs-sm); color: var(--dock-ink);
 }
 .logMetaNum { font: var(--fs-xs) var(--font-mono); padding-right: 5px; }
-.logFilterTools .softSelect { font-size: var(--fs-xs); height: 26px; min-width: 0; }
-.logFilterTools .textBtn { padding-inline: 5px; }
 .logFindClose { flex: none; }
 @container outputPane (max-width: 340px) {
   .logSearchField > svg { display: none; }
   .logSearchField .iconBtn { width: 18px; }
   .logSearchBar { gap: 3px; padding-inline: 5px; }
-  .logFilterTools .softSelect { max-width: 82px; }
 }
 .logCanvas {
   flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none;
@@ -476,14 +461,11 @@
 }
 .logPlaceholder { height: 100%; align-content: center; }
 .logLimit { margin-bottom: 5px; font-size: var(--fs-xs); }
-.logLine { position: relative; white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 5px 0 6.5ch; border-left: 2px solid transparent; }
-.logLine::before { content: attr(data-line); position: absolute; left: 0; width: 5.3ch; text-align: right; color: var(--dock-muted); opacity: .78; user-select: none; }
-.shellCanvas .logLine { padding-left: 5px; }
-.shellCanvas .logLine::before { content: none; }
+.logLine { position: relative; min-height: 1lh; white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 5px; border-left: 2px solid transparent; }
 .logCanvas.nowrap .logLine { white-space: pre; min-width: 100%; width: max-content; }
 .logLine:hover { background-color: var(--surface-hover); }
-.logLine.log-err { background: var(--red-soft); border-left-color: var(--red); }
-.logLine.log-warn { background: var(--amber-soft); border-left-color: var(--amber); }
+.logLine.log-err { border-left-color: var(--red); }
+.logLine.log-warn { border-left-color: var(--amber); }
 .logHit { color: inherit; background: color-mix(in srgb, var(--amber) 28%, transparent); border-radius: var(--radius-2xs); }
 .resumeOutput {
   position: absolute; bottom: 10px; right: 16px; display: flex; gap: 5px; align-items: center;
@@ -650,7 +632,7 @@
 }
 .spcGitInfo svg { width: 11.5px; height: 11.5px; flex: none; opacity: .75; }
 .gitBranchName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gitDirty { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--amber); }
+.gitDirty { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .svcPhaseDot {
   width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--line-strong);
@@ -677,6 +659,7 @@
 }
 .spcCmdLine code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spcCwdTag {
+  max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   flex: none; padding: 0 5px; border-radius: var(--radius-2xs); background: var(--surface-2); color: var(--ink-2); font-size: var(--fs-2xs);
 }
 .spcErrorLine {
@@ -776,10 +759,7 @@
 .logTabDot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--line-strong); }
 .logTabDot.running { background: var(--green); box-shadow: 0 0 0 2px var(--green-soft); }
 .logTabDot.failed { background: var(--red); box-shadow: 0 0 0 2px var(--red-soft); }
-.logTabErr {
-  flex: none; padding: 0 4px; border-radius: var(--radius-pill); font-size: var(--fs-2xs); font-weight: var(--fw-medium);
-  color: var(--red); background: var(--red-soft); font-variant-numeric: tabular-nums;
-}
+.logTabErr { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--red); }
 .logAllQuick { flex: none; height: 25px; padding: 0 8px; font-size: var(--fs-xs); color: var(--blue); }
 .logAllBadge {
   display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--radius-pill);
@@ -818,7 +798,7 @@
 :is(.logSvcChip, .logSvcTag)[data-tone="6"] { --svc-c: var(--svc-tone-6); }
 :is(.logSvcChip, .logSvcTag)[data-tone="7"] { --svc-c: var(--svc-tone-7); }
 
-/* 高级搜索、正则校验、历史横幅与错误步进 */
+/* 高级搜索、正则校验与错误步进 */
 .logSearchField.invalid { border-color: var(--red); box-shadow: 0 0 0 2px var(--red-soft); }
 .logOptBtn {
   height: 20px; padding: 0 5px; border-radius: var(--radius-2xs); font: var(--fw-semibold) var(--fs-2xs)/1 var(--font-mono);
@@ -830,16 +810,19 @@
   padding: 4px 10px; font-size: var(--fs-xs); color: var(--red);
   background: var(--red-soft); border-bottom: 1px solid color-mix(in srgb, var(--red) 25%, var(--line));
 }
-.logActiveFilterStrip, .logPrevBanner {
+.logActiveFilterStrip {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none;
   padding: 4px 10px; font-size: var(--fs-xs); border-bottom: 1px solid var(--line);
 }
 .logActiveFilterStrip { background: var(--blue-soft); color: var(--blue); }
-.logPrevBanner { background: var(--amber-soft); color: var(--amber); font-weight: var(--fw-medium); }
-.logPrevToggle.on { color: var(--amber); background: var(--amber-soft); font-weight: 600; }
-.logErrorNav { display: inline-flex; align-items: center; gap: 2px; flex: none; }
-.logErrJump { color: var(--red); }
-.logErrJump:hover { background: var(--red-soft); color: var(--red); }
+.logErrorNav { display: inline-flex; align-items: center; flex: none; padding-right: 4px; border-right: 1px solid var(--line); }
+.logErrJump { color: var(--dock-muted); }
+.logErrJump:hover { background: var(--surface-hover); color: var(--ink); }
+@container outputTools (max-width: 365px) {
+  .outputActions:has(.logErrorNav) .paneAgent { display: none; }
+  .logErrorNav { padding-right: 0; border: none; }
+  .logErrorNav .logErrJump { width: 20px; }
+}
 .resumeOutput.hasErr {
   border-color: color-mix(in srgb, var(--red) 45%, var(--line)); color: var(--red);
 }
@@ -850,7 +833,7 @@
 .logBody { white-space: inherit; }
 .logLine.log-stderr { border-left-color: color-mix(in srgb, var(--amber) 58%, transparent); }
 .logLine.log-err.log-stderr { border-left-color: var(--red); }
-.logLine.log-system { color: var(--dock-muted); font-style: italic; background: var(--bg-subtle); }
+.logLine.log-system { color: var(--dock-muted); }
 .logLine.log-cont { opacity: .94; border-left-style: dashed; }
 .logLine[data-current="1"] { outline: 1px solid var(--blue); outline-offset: -1px; background: var(--blue-soft); }
 .logUrlLink { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }

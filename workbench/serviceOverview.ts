@@ -6,6 +6,7 @@ import type {
 } from './types'
 
 const filters = [
+  { key: 'common', label: '常用', title: '启动、编译和正在执行的命令', empty: '暂无常用命令' },
   { key: 'all', label: '全部', title: '所有服务和脚本', empty: '没有匹配的命令' },
   { key: 'running', label: '运行中', title: '正在运行的服务和脚本', empty: '没有正在运行的任务' },
   { key: 'issue', label: '异常', title: '运行失败、端口冲突、健康异常或日志包含错误', empty: '没有发现异常' },
@@ -18,6 +19,24 @@ const ungroupedFilter = ' '
 const progress: Record<string, string> = {
   start: '启动中', stop: '停止中', restart: '重启中', health: '检查中',
   favoriteService: '保存中', unfavoriteService: '保存中',
+}
+
+// 总览只精简展示，不修改批量启动所用的收藏设置。
+function commonTasks(tasks: ServiceTask[]) {
+  const services = tasks.filter(t => t.Service)
+  const starts = services.filter(t => /^启动/.test(t.Name.trim()) ||
+    (t.Favorite && !/^(?:docker compose|preview)$/i.test(t.Name.trim())))
+  const builds = tasks.filter(t => !t.Service && (
+    /编译|构建|^(?:build|compile)(?:$|[: -])/i.test(t.Name.trim()) ||
+    /^(?:(?:npm|pnpm|yarn|bun) (?:run )?build(?::prod)?|(?:go|cargo|dotnet) build|(?:mvnw?(?:\.cmd)?) compile)(?:\s|$)/i.test(t.Command?.trim() || '')
+  ))
+  const primary = builds.filter(t => !/预发布|测试环境|开发环境|[: -](?:stage|staging|test|dev)\b/i.test(t.Name))
+  const selected = new Set([
+    ...(starts.length ? starts : services.slice(0, 1)),
+    ...(primary.length ? primary : builds.slice(0, 1)),
+  ])
+  if (!selected.size && tasks.length) selected.add(tasks[0])
+  return selected
 }
 
 // 标星的构建和测试脚本不参与后端的批量启动。
@@ -47,7 +66,6 @@ export type ServiceRowModel = {
   healthDetail: string
   statusTitle: string
   metaTitle: string
-  errorCount: number
   lastErrorLine: string
   restartSeconds: number
   conflictTaskID: string
@@ -92,8 +110,19 @@ export type ServiceFlatRow = {
   row: ServiceRowModel
 }
 
+// 日志保留退出码。服务停止后，总览只展示有具体原因的失败。
+function quietServiceExit(task: ServiceTask) {
+  const info = task.Info
+  if (!task.Service || info.pid > 0 || waitingRestart(task)) return false
+  if (info.phase === 'stopped' || info.status === 'stopped') return true
+  if (info.portConflict || task.ErrorCount) return false
+  const summary = (info.lastErrorLine || info.error || '').trim()
+  return /^(?:\[Orvix\]\s*运行失败\s*\()?exit status -?\d+(?:\)\s*·\s*耗时 \d+s)?$/.test(summary)
+}
+
 export function hasServiceIssue(task: ServiceTask) {
   const info = task.Info
+  if (quietServiceExit(task)) return false
   return !!task.HasError || (task.ErrorCount || 0) > 0 || info.status === 'failed' ||
     info.phase === 'failed' || !!info.portConflict || !!info.error || (info.pid > 0 && info.healthStatus === 'unhealthy')
 }
@@ -110,7 +139,10 @@ function serviceRow(
   action?: ServiceAction,
   extras?: ServiceOverviewExtras,
 ): ServiceRowModel {
-  const info = task.Info
+  const quiet = quietServiceExit(task)
+  const info = quiet
+    ? { ...task.Info, status: 'stopped', phase: 'stopped', error: '', lastErrorLine: '', portConflict: 0, conflictTaskID: '' }
+    : task.Info
   const running = info.pid > 0
   const phase = info.phase || ''
   const restartSeconds = info.restartAt && info.restartAt > Date.now()
@@ -121,7 +153,6 @@ function serviceRow(
   const hasFailure = info.status === 'failed' || phase === 'failed' || !!info.portConflict || !!info.error
   const failed = !running && !restarting && hasFailure
   const health = normalizeHealth(info.healthStatus)
-  const errorCount = task.ErrorCount || 0
 
   let state = ''
   if (running) state = starting ? '启动中' : '运行中'
@@ -169,7 +200,6 @@ function serviceRow(
     healthDetail,
     statusTitle,
     metaTitle,
-    errorCount,
     lastErrorLine: info.lastErrorLine || (!running && info.error ? info.error : ''),
     restartSeconds,
     conflictTaskID,
@@ -198,7 +228,7 @@ export function createServiceOverview(
       serviceSearch.value?.select()
     })
   }
-  const serviceFilter = ref<ServiceFilter>('all')
+  const serviceFilter = ref<ServiceFilter>('common')
   const serviceGroup = ref('')
   const overviewMode = ref<OverviewMode>('cards')
   try {
@@ -223,10 +253,10 @@ export function createServiceOverview(
   const draggingProjectID = ref('')
   const dragOverProjectID = ref('')
 
-  // 仅在手动排序、未筛选状态且未输入搜索关键词时允许拖拽调整项目顺序。
+  // 常用和全部均保留所有项目，允许手动排序。
   const canDragProjects = computed(() =>
     (extras?.projectSort.value ?? 'manual') === 'manual' &&
-    serviceFilter.value === 'all' &&
+    (serviceFilter.value === 'common' || serviceFilter.value === 'all') &&
     !serviceQuery.value.trim(),
   )
 
@@ -240,7 +270,7 @@ export function createServiceOverview(
 
   const serviceOverview = computed(() => {
     const terms = serviceQuery.value.toLowerCase().trim().split(/\s+/).filter(Boolean)
-    const filter = serviceFilter.value
+    const filter = terms.length && serviceFilter.value === 'common' ? 'all' : serviceFilter.value
     const groupFilter = serviceGroup.value
     const sortMode = extras?.projectSort.value ?? 'manual'
     const metaMap = extras?.projectMeta.value || {}
@@ -274,7 +304,7 @@ export function createServiceOverview(
       groupProjectCount.set(g, (groupProjectCount.get(g) || 0) + 1)
     }
 
-    const counts = { all: 0, running: 0, issue: 0 }
+    const counts = { common: 0, all: 0, running: 0, issue: 0 }
     let serviceCount = 0
     let scriptCount = 0
     let startable = 0
@@ -343,6 +373,7 @@ export function createServiceOverview(
         nameCounts.set(key, (nameCounts.get(key) || 0) + 1)
       }
 
+      const common = commonTasks(tasks)
       const matchedRows: ServiceRowModel[] = []
       for (const row of allRows) {
         const task = row.task
@@ -366,10 +397,12 @@ export function createServiceOverview(
         else scriptCount++
         if (row.running) counts.running++
         if (row.issue) counts.issue++
-        if (filter === 'all' || row[filter]) matchedRows.push(row)
+        const visible = common.has(task) || row.running || row.restarting || row.busy
+        if (visible) counts.common++
+        if (filter === 'all' || (filter === 'common' ? visible : row[filter])) matchedRows.push(row)
       }
 
-      const emptyMatch = !tasks.length && filter === 'all' && terms.every(term => projectSearchBase.join(' ').includes(term))
+      const emptyMatch = !tasks.length && (filter === 'all' || filter === 'common') && terms.every(term => projectSearchBase.join(' ').includes(term))
       if (matchedRows.length || emptyMatch) {
         const serviceRows = matchedRows.filter(r => r.task.Service)
         const scriptRows = matchedRows.filter(r => !r.task.Service)
@@ -460,7 +493,8 @@ export function createServiceOverview(
       restarting,
       firstIssue,
       empty,
-      filters: filters.map(f => ({
+      activeFilter: filter,
+      filters: filters.filter(f => !terms.length || f.key !== 'common').map(f => ({
         ...f,
         count: counts[f.key],
         title: f.key === 'all' && (serviceCount || scriptCount)
@@ -485,7 +519,7 @@ export function createServiceOverview(
   function showCardRunningHeader(card: ServiceCardModel): boolean {
     if (card.running <= 0) return false
     if (card.running > 1) return true
-    return !!collapsedCards.value[card.project.ID] || card.rows.length < card.total
+    return !!collapsedCards.value[card.project.ID] || !card.rows.some(row => row.running)
   }
 
   function toggleCardCollapse(projectID: string) {
@@ -499,7 +533,7 @@ export function createServiceOverview(
   // 清除总览条件，不影响左侧会话搜索。
   function resetServiceFilters() {
     findService(false)
-    serviceFilter.value = 'all'
+    serviceFilter.value = 'common'
     serviceGroup.value = ''
   }
 

@@ -135,7 +135,6 @@
         <button class="navItem" :class="{ active: servicesOpen }" @click="servicesOpen = !servicesOpen" :title="'服务总览 · ' + projects.length + ' 项目 · ' + live.length + ' 运行中' + (totalIssueCount ? ' · ' + totalIssueCount + ' 异常' : '')">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="2.5" y="3" width="15" height="5.5" rx="1.6"/><rect class="duotoneFill" x="2.5" y="11.5" width="15" height="5.5" rx="1.6"/><path d="M6 5.75h.6M6 14.25h.6"/></svg>
           <span class="flex1 textLeft">服务总览</span>
-          <span v-if="totalIssueCount" class="navIssueBadge" :title="totalIssueCount + ' 项异常'">{{ totalIssueCount }}</span>
           <small v-if="live.length">{{ live.length }} 运行中</small>
         </button>
       </div>
@@ -209,10 +208,6 @@
               <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" :class="{ rotated: projectExpanded(p.ID) }"><path d="M4.2 2.5 7.8 6l-3.6 3.5"/></svg>
             </button>
             <span class="projectFolder"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="duotoneFill" d="M1.5 4a1 1 0 0 1 1-1h4l1.5 2h5.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></svg></span>
-            <span v-if="p.ID && (projectRunningCount(p.ID) || projectErrorCount(p.ID))" class="projLamps">
-              <span v-if="projectRunningCount(p.ID)" class="projLamp on" :title="projectRunningCount(p.ID) + ' 个服务运行中'"></span>
-              <span v-if="projectErrorCount(p.ID)" class="projLamp err" :title="projectErrorCount(p.ID) + ' 项错误或异常'"></span>
-            </span>
             <button class="projName" :title="p.Name" :aria-expanded="p.ID ? projectExpanded(p.ID) : undefined">{{ p.Name }}</button>
 
             <button v-if="p.ID && filter !== '已归档'" class="tinyBtn projectNewChat" :aria-label="'新建会话 · ' + p.Name" :title="'新建会话' + (p.ID === project?.ID && globalSettings.shortcuts.enabled ? ' · ' + globalSettings.shortcuts.bindings.newSession : '')" @click.stop="newSession(p.ID)">

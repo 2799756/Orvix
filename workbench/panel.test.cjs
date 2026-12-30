@@ -1995,6 +1995,50 @@ test('对话空白处右键在搜索前提供当前项目操作', () => {
   }
 })
 
+test('侧栏右键启动目标项目常用服务，保留对话并避免重复启动',()=>{
+  const {vm,window,actions}=panel()
+  const q={ID:'q',Name:'乙'}
+  window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p',Name:'甲'},q]}})
+  vm.create('p')
+  const open=()=>{
+    vm.openProjectContextMenu({clientX:10,clientY:20},q)
+    return vm.ctxMenu.items.find(i=>i.label?.startsWith('启动'))
+  }
+  const build={ID:'build',Name:'编译',Info:{}}
+  window.receiveDesktop({Tasks:{q:[build]}})
+  assert.equal(open(),undefined)
+  const snapshot=pid=>window.receiveDesktop({Tasks:{q:[build,{ID:'dev',Name:'开发',Service:true,Info:{}},{ID:'api',Name:'接口',Favorite:true,Service:true,Info:{pid}}]}})
+  snapshot(0)
+  const start=open()
+  assert.equal(start?.label,'启动 · 接口')
+  vm.runContextItem(start)
+  assert.equal(vm.ctxMenu.open,false)
+  assert.equal(vm.project.ID,'p')
+  assert.equal(open(),undefined)
+  start.run()
+  snapshot(123)
+  assert.equal(open(),undefined)
+  start.run()
+  assert.deepEqual(actions.filter(a=>a.Desktop?.Op==='start').map(a=>[a.Desktop.Project,a.Desktop.Task]),[['q','api']])
+  const [stop,restart]=vm.ctxMenu.items
+  assert.equal(stop.label,'停止 · 接口')
+  assert.equal(restart.label,'重启 · 接口')
+  snapshot(456)
+  stop.run()
+  assert.equal(actions.at(-1).Desktop.Op,'start')
+  open()
+  vm.runContextItem(vm.ctxMenu.items[1])
+  assert.equal(actions.at(-1).Desktop.Op,'restart')
+  snapshot(789)
+  open()
+  vm.runContextItem(vm.ctxMenu.items[0])
+  assert.equal(actions.at(-1).Desktop.Op,'stop')
+  assert.equal(actions.at(-1).Desktop.Task,'api')
+  snapshot(0)
+  assert.equal(open()?.icon,'start')
+  assert.equal(vm.project.ID,'p')
+})
+
 test('项目、会话和消息右键菜单分别绑定对应操作',async()=>{
   const {vm,window,sandbox}=panel()
   window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p',Name:'甲'},{ID:'q',Name:'乙'}]}})
@@ -3817,6 +3861,57 @@ test('服务总览分组操作在完成前锁住组内任务，不影响其他�
   assert.equal(vm.isTaskPending('web','p'),false)
 })
 
+test('服务总览常用视图保留启动、生产编译和在途任务，全部及搜索可访问其他命令',async()=>{
+  const {vm,window}=panel()
+  window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p',Name:'Web'},{ID:'q',Name:'工具'}]}})
+  const tasks=['启动前端','Docker Compose','编译（生产环境）','编译（预发布环境）','打包','prebuild','clean','Go 测试'].map((Name,i)=>({
+    ID:String(i),Name,Service:i<2,Favorite:i===0||i===2||i===4||i===7,Info:i===6?{pid:123}:i===1?{phase:'restarting'}:{}
+  }))
+  window.receiveDesktop({Tasks:{p:tasks,q:[{ID:'x',Name:'同步',Service:false,Info:{}}]}})
+  vm.servicesOpen=true
+  const ids=()=>Array.from(vm.serviceOverview.flatRows,x=>x.row.task.ID)
+  assert.deepEqual(ids(),['0','1','2','6','x'])
+  for(const mode of ['cards','table']){
+    vm.overviewMode=mode
+    const html=await renderPanel(vm)
+    assert.match(html,/执行 · 编译（生产环境）/)
+    assert.doesNotMatch(html,/执行 · (打包|编译（预发布环境）|Go 测试|prebuild)/)
+  }
+  vm.serviceQuery='prebuild'
+  assert.deepEqual(ids(),['5'])
+  vm.serviceQuery=''
+  assert.deepEqual(ids(),['0','1','2','6','x'])
+  vm.serviceFilter='all'
+  assert.equal(ids().length,9)
+  vm.resetServiceFilters()
+  window.receiveDesktop({Tasks:{p:tasks.map(t=>({...t,Info:{}}))}})
+  assert.deepEqual(ids().filter(id=>id!=='x'),['0','2'])
+})
+
+test('服务总览收起已停止服务的旧错误和单独退出码',()=>{
+  const {vm,window}=panel()
+  window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p',Name:'subway'}]}})
+  const update=Info=>{
+    window.receiveDesktop({Tasks:{p:[{ID:'api',Name:'启动后端',Service:true,HasError:true,Info}]}})
+    return vm.serviceOverview.flatRows[0].row
+  }
+  for(const info of [
+    {status:'stopped',lastErrorLine:'旧错误',error:'exit status 1',portConflict:8080},
+    {status:'failed',error:'exit status 1'},
+    {status:'failed',error:'exit status 1',lastErrorLine:'[Orvix] 运行失败 (exit status 1) · 耗时 3s'},
+  ]){
+    const row=update(info)
+    assert.equal(row.phase,'stopped')
+    assert.equal(row.lastErrorLine,'')
+    assert.equal(row.issue,false)
+    assert.equal(vm.totalIssueCount,0)
+  }
+  const failed=update({status:'failed',error:'exit status 1',lastErrorLine:'端口已占用',portConflict:8080})
+  assert.equal(failed.failed,true)
+  assert.equal(failed.lastErrorLine,'端口已占用')
+  assert.equal(vm.totalIssueCount,1)
+})
+
 test('服务总览按项目、命令和端口组合搜索，区分进程失败与日志错误',async()=>{
   const {vm,window}=panel()
   window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p',Name:'Web-App'},{ID:'q',Name:'空项目'}]}})
@@ -3827,7 +3922,8 @@ test('服务总览按项目、命令和端口组合搜索，区分进程失败�
   ]}})
   vm.servicesOpen=true
   const ids=()=>Array.from(vm.serviceOverview.cards.flatMap(c=>c.rows),r=>r.task.ID)
-  assert.deepEqual(Array.from(vm.serviceOverview.filters,f=>[f.key,f.count]),[['all',3],['running',1],['issue',2]])
+  assert.deepEqual(Array.from(vm.serviceOverview.filters,f=>[f.key,f.count]),[['common',2],['all',3],['running',1],['issue',2]])
+  vm.serviceFilter='all'
   assert.equal(vm.serviceOverview.cards.length,2)
   const html=await renderPanel(vm)
   assert.doesNotMatch(html,/topUsagePill|serviceSearch|startFavorites|spcStar|spcSubHead|构建与脚本 \(/)
@@ -3841,7 +3937,7 @@ test('服务总览按项目、命令和端口组合搜索，区分进程失败�
   vm.serviceFilter='running'
   assert.deepEqual(ids(),['web'])
   vm.resetServiceFilters()
-  assert.deepEqual(ids(),['web','api','build'])
+  assert.deepEqual(ids(),['web','build'])
 })
 
 test('服务总览极简顶栏、脚本默认折叠、渐进日志按钮、更多菜单与表格脚本汇总',async()=>{
@@ -3871,18 +3967,19 @@ test('服务总览极简顶栏、脚本默认折叠、渐进日志按钮、更�
 
   // 1. 空闲态顶栏与卡片不渲染三个点按钮、重复日志图标按钮、独立第二行元数据；默认停靠底部。
   assert.equal(vm.effectiveDockPlacement, 'bottom')
+  vm.serviceFilter='all'
   const idleHtml=await renderPanel(vm)
   const overviewStart=idleHtml.indexOf('<section class="servicesPage"')
   assert.ok(overviewStart>=0)
   const idleOverview=idleHtml.slice(overviewStart)
   assert.doesNotMatch(idleOverview,/topUsagePill|dockLayoutToggle|serviceIssuePill|spcProjectIcon|runtimeChip|overviewMoreBtn|spcMoreBtn|spcRowMoreBtn|spcLogBtn|spcProjectMeta|serviceSearch|startFavorites|spcStar|spcSubHead|构建与脚本 \(|data-filter="favorite"/)
-  assert.match(idleOverview,/>2 个项目</)
+  assert.doesNotMatch(idleOverview.split('</header>')[0],/serviceMetrics|个项目/)
   assert.doesNotMatch(idleOverview,/0 运行中|CPU 0\.0%|内存 0 MB/)
   assert.doesNotMatch(idleOverview,/startFavorites|stopServices/)
   assert.match(idleOverview,/aria-label="同步所有脚本"/)
   assert.match(idleOverview,/class="iconBtn sm overviewDockBtn"[^>]*aria-label="切换输出面板"/)
   assert.match(idleOverview,/class="iconBtn sm spcHeadTool spcSettingsBtn"[^>]*aria-label="项目设置 · Web-App"/)
-  // 工具栏仅保留 3 档筛选：全部 / 运行中 / 异常（无常用与搜索框）。
+  // 默认常用，全部保留完整任务数。
   assert.match(idleOverview,/data-filter="all"[^>]*title="全部任务（2 个常驻服务，3 条构建与脚本）"[^>]*>全部(?:<!--v-if-->)?<\/button>/)
   assert.match(idleOverview,/data-filter="running"[^>]*>运行中(?:<!--v-if-->)?<\/button>/)
   assert.match(idleOverview,/data-filter="issue"[^>]*>异常<span class="nonzero">1<\/span><\/button>/)
@@ -3891,8 +3988,8 @@ test('服务总览极简顶栏、脚本默认折叠、渐进日志按钮、更�
   assert.doesNotMatch(idleOverview,/class="spcState[^"]*">未启动<\/span>/)
   assert.doesNotMatch(idleOverview,/class="spcState[^"]*failed"/)
   assert.match(idleOverview,/class="spcErrorLine"/)
-  // 异常任务的错误数直接在行内以紧凑红徽章提示，不堆叠重复的 ≡ 日志图标按钮。
-  assert.match(idleOverview,/class="spcErrBadge"[^>]*>3 错误<\/span>/)
+  // 错误数量仅在日志工具栏显示。
+  assert.doesNotMatch(idleOverview,/spcErrBadge/)
   // 默认隐藏命令行。
   assert.doesNotMatch(idleOverview,/class="spcCmdLine"/)
   // 服务与构建脚本直接平铺展示，不渲染分组小标题栏。
@@ -3910,7 +4007,7 @@ test('服务总览极简顶栏、脚本默认折叠、渐进日志按钮、更�
   vm.openServiceCardContextMenu({clientX:80,clientY:120}, vm.projects[0], vm.taskMap.p[0])
   const cardMenuB = Array.from(vm.ctxMenu.items.filter(i=>!i.divider), i=>i.label)
   assert.deepEqual(cardMenuA, cardMenuB)
-  assert.deepEqual(cardMenuA, ['打开项目目录', '用默认编辑器打开', '打开外部终端', '同步项目脚本', '在侧边栏显示', '项目设置…'])
+  assert.deepEqual(cardMenuA, ['打开项目目录', '用默认编辑器打开', '打开外部终端', '同步所有项目脚本', '在侧边栏显示', '项目设置…'])
   vm.closePopovers()
 
   // 3. 运行态顶栏显示运行数与资源，运行行单行展示端口与轻量指标，无重复日志按钮。
@@ -4061,7 +4158,7 @@ test('服务总览退出快捷键只处理当前页面，空项目可直接添�
   vm.query='保留会话筛选'
   vm.serviceFilter='running'
   vm.paletteKey({key:'Escape'})
-  assert.equal(vm.serviceFilter,'all')
+  assert.equal(vm.serviceFilter,'common')
   assert.equal(vm.servicesOpen,true)
   assert.equal(vm.query,'保留会话筛选')
   vm.paletteKey({key:'Escape'})
@@ -4161,15 +4258,15 @@ test('运行态单服务卡片极简收敛、多服务或折叠恢复卡片头�
 })
 
 test('观测区右侧独立工具栏、渐进隐藏空态按钮、单多日志标签收敛与更多菜单完整项',async()=>{
-  const {vm,window}=panel(undefined,{innerWidth:1440})
+  const {vm,window,actions}=panel(undefined,{innerWidth:1440})
   window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p',Name:'RuoYi-Vue3'},{ID:'q',Name:'Orvix'}]}})
   window.receiveDesktop({Tasks:{
     p:[
-      {ID:'web',Name:'前端',Service:true,Info:{pid:10}},
+      {ID:'web',Name:'前端',Service:true,ErrorCount:2,Info:{pid:10}},
       {ID:'api',Name:'后端',Service:true,Info:{}},
     ],
     q:[
-      {ID:'go',Name:'服务',Service:true,Info:{pid:20}},
+      {ID:'go',Name:'服务',Service:true,ErrorCount:1,Info:{pid:20}},
     ],
   }})
   vm.servicesOpen=true
@@ -4237,24 +4334,19 @@ test('观测区右侧独立工具栏、渐进隐藏空态按钮、单多日志�
   assert.match(splitDock,/aria-label="对比任务"/)
   vm.toggleLogSplit()
 
-  // 4. 精简右键菜单：不重复顶栏明显按钮（交给 Agent/清空/外部终端）与快捷键，收纳折叠重复行等低频偏好，空态无禁用占位项。
   vm.mainLog.receiveSnapshot({entries:[],hasPrev:false,truncated:false,lastId:0})
   vm.openOutputMenu({type:'contextmenu',clientX:24,clientY:24},vm.mainLog)
-  const emptyItems=vm.ctxMenu.items.filter(i=>!i.divider)
-  const emptyLabels=emptyItems.map(i=>i.label)
-  for(const label of ['显示时间戳','折叠重复行','全部服务聚合日志','日志+终端并排']){
-    assert.ok(emptyLabels.includes(label),`空态右键菜单应包含：${label}`)
-  }
-  for(const removed of ['查找与筛选','最大化面板','自动换行','暂停跟随','仅看错误','复制全部输出','清空日志','交给 Agent 排查','加入待排查片段','双栏日志对比']){
-    assert.ok(!emptyLabels.includes(removed),`空态右键菜单不应堆叠：${removed}`)
-  }
-  assert.ok(emptyItems.every(i=>!i.disabled),'空态右键菜单不应渲染禁用占位项')
+  assert.deepEqual(Array.from(vm.ctxMenu.items,i=>i.label),['自动换行'])
 
   vm.mainLog.receiveSnapshot({entries:[{id:1,atMs:Date.now(),stream:'stdout',level:'error',raw:'ERROR boom'}],hasPrev:false,truncated:false,lastId:1})
-  // 单处错误不渲染多余的上下跳转箭头；点击错误数仅切换仅看错误，不强行弹出筛选栏且不堆叠重复筛选提示条。
+  // 单处错误也能直接定位；点击错误数仅切换仅看错误，不强行弹出筛选栏且不堆叠重复筛选提示条。
   const singleErrDock=(await renderPanel(vm)).match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
   assert.match(singleErrDock,/class="logErrorCount"[^>]*>1 错误<\/button>/)
-  assert.doesNotMatch(singleErrDock,/class="iconBtn xs logErrJump"/)
+  assert.equal((singleErrDock.match(/class="logTabErr"/g) || []).length,1)
+  assert.match(singleErrDock,/class="logTabErr" title="2 处日志错误"/)
+  assert.match(singleErrDock,/class="outputActions"[^>]*>[^]*?class="logErrorNav"/)
+  assert.match(singleErrDock,/aria-label="定位错误"/)
+  assert.doesNotMatch(singleErrDock,/aria-label="上一处错误"/)
   vm.mainLog.errorsOnly=true
   assert.equal(vm.mainLog.searchOpen,false)
   assert.equal(vm.mainLog.hasHiddenFilter,false)
@@ -4262,30 +4354,42 @@ test('观测区右侧独立工具栏、渐进隐藏空态按钮、单多日志�
   assert.doesNotMatch(soloErrDock,/class="logActiveFilterStrip"/)
   vm.mainLog.errorsOnly=false
 
-  // 打开查找条后仅渲染单行搜索框（Aa/.*）与 3 档等级下拉，无独立排除词框、stdout/stderr、时间下拉与第三层红色错误聚合条。
-  vm.mainLog.find(true)
+  assert.doesNotMatch(singleErrDock,/title="查找与筛选|logSearchBar/)
+  vm.outputKeydown({key:'f',ctrlKey:true,preventDefault(){},stopPropagation(){}})
   const searchDock=(await renderPanel(vm)).match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
   assert.match(searchDock,/class="logSearchBar"/)
-  assert.doesNotMatch(searchDock,/logExcludeField|logErrBanner|logSnippetBar|compactFilters|全部输出|全部时间|仅警告|普通日志/)
+  assert.doesNotMatch(searchDock,/logFilterTools|全部等级|显示时间戳|折叠重复行|logExcludeField|logErrBanner|logSnippetBar|compactFilters|全部输出|全部时间|仅警告|普通日志/)
   vm.mainLog.find(false)
 
   vm.openOutputMenu({type:'contextmenu',clientX:24,clientY:24},vm.mainLog)
   const liveLabels=vm.ctxMenu.items.filter(i=>!i.divider).map(i=>i.label)
-  for(const label of ['复制全部输出','显示时间戳','折叠重复行','全部服务聚合日志','日志+终端并排']){
-    assert.ok(liveLabels.includes(label),`有输出时右键菜单应包含：${label}`)
+  assert.deepEqual(Array.from(liveLabels),['复制全部输出','清空日志','自动换行','显示时间戳','折叠重复行','仅看警告及错误'])
+  const warn=vm.ctxMenu.items.find(i=>i.label==='仅看警告及错误')
+  warn.run()
+  assert.equal(vm.mainLog.level,'warn')
+  warn.run()
+  assert.equal(vm.mainLog.level,'all')
+  assert.match(singleErrDock,/清空日志/)
+  const box={closest:()=>null,querySelector:()=>null}
+  vm.mainLog.bindBox(box)
+  const enter={target:box,key:'Enter',stopPropagation(){},preventDefault(){}}
+  vm.outputKeydown(enter)
+  assert.equal(actions.at(-1).Desktop.Op,'appendLog')
+  assert.equal(actions.at(-1).Desktop.Text,'\n')
+  const count=actions.length
+  vm.outputKeydown({...enter,isComposing:true})
+  vm.outputKeydown({...enter,target:{closest:()=>null}})
+  assert.equal(actions.length,count)
+  vm.mainLog.bindBox(null)
+  for (const [label,key] of [['显示时间戳','showTime'],['折叠重复行','fold']]) {
+    const item=vm.ctxMenu.items.find(i=>i.label===label)
+    item.run()
+    assert.equal(vm.mainLog[key],true)
+    item.run()
+    assert.equal(vm.mainLog[key],false)
   }
-  for(const removed of ['交给 Agent 排查','加入待排查片段','清空日志','双栏日志对比','查找与筛选','最大化面板','自动换行','暂停跟随','仅看错误']){
-    assert.ok(!liveLabels.includes(removed),`右键菜单不应重复顶栏按钮或混入冗余项：${removed}`)
-  }
-  const timeItem=vm.ctxMenu.items.find(i=>i.label==='显示时间戳')
-  assert.equal(timeItem.checked,false)
-  vm.runContextItem(timeItem)
-  assert.equal(vm.mainLog.showTime,true)
-  const foldItem=vm.ctxMenu.items.find(i=>i.label==='折叠重复行')
-  assert.equal(foldItem.checked,false)
-  vm.runContextItem(foldItem)
-  assert.equal(vm.mainLog.fold,true)
-  assert.equal(vm.mainLog.filtered,false)
+  vm.runContextItem(vm.ctxMenu.items.find(i=>i.label==='自动换行'))
+  assert.equal(vm.mainLog.wrap,false)
 })
 
 test('日志按等级与排除词筛选，交给 Agent 仅使用脱敏结果并关联只读会话',async()=>{
@@ -8171,7 +8275,7 @@ test('Codex 账号按认证模式差异化展示、独立额度行、行内测�
   assert.doesNotMatch(customHtml, /重新登录|退出登录|configProviderSection/)
 })
 
-test('侧栏在服务总览模式下就地聚焦项目不跳回对话，双状态灯与顶栏全项目错误角标同时可见', async () => {
+test('侧栏在服务总览模式下就地聚焦项目不跳回对话，项目标题不再显示状态灯', async () => {
   const { vm, window } = panel()
   window.receiveWorkspace({ Chats: [], State: { Projects: [{ ID: 'p', Name: '前端' }, { ID: 'q', Name: '后端' }] } })
   window.receiveDesktop({
@@ -8183,14 +8287,12 @@ test('侧栏在服务总览模式下就地聚焦项目不跳回对话，双状�
       q: [{ ID: 'api', Name: '接口', Service: true, Info: {} }],
     },
   })
-  assert.equal(vm.projectRunningCount('p'), 1)
   assert.equal(vm.projectErrorCount('p'), 3)
   assert.equal(vm.totalIssueCount, 1)
-  // 对话顶栏与侧栏项目行同时呈现运行绿灯、错误红灯与全项目错误提示。
   const chatHtml = await renderPanel(vm)
-  assert.match(chatHtml, /class="projLamp on"[\s\S]*class="projLamp err"/)
+  assert.doesNotMatch(chatHtml, /projLamp/)
   assert.match(chatHtml, /class="errDot"/)
-  assert.match(chatHtml, /class="navIssueBadge"[^>]*>1</)
+  assert.doesNotMatch(chatHtml, /navIssueBadge/)
   // 切入服务总览后点击侧栏项目只聚焦高亮，不再强行踢回对话页。
   vm.servicesOpen = true
   vm.toggleProjectRow('q')
@@ -8198,7 +8300,7 @@ test('侧栏在服务总览模式下就地聚焦项目不跳回对话，双状�
   assert.equal(vm.focusedProjectID, 'q')
 })
 
-test('统一观测区支持跨项目多标签日志、聚合全部流、历史运行切换、左日志右终端并排与停靠位置切换', async () => {
+test('统一观测区支持跨项目多标签日志、聚合全部流、左日志右终端并排与停靠位置切换', async () => {
   const { vm, window, actions } = panel()
   window.receiveWorkspace({ Chats: [], State: { Projects: [{ ID: 'p', Name: '前端' }, { ID: 'q', Name: '后端' }] } })
   window.receiveDesktop({
@@ -8221,8 +8323,7 @@ test('统一观测区支持跨项目多标签日志、聚合全部流、历史�
   vm.selectLogTab('dev')
   assert.equal(vm.activeLogTabId, 'dev')
   assert.equal(vm.dockProject.ID, 'p')
-  vm.togglePrevLog(1)
-  assert.equal(vm.logPrevMode[1], true)
+  assert.doesNotMatch(await renderPanel(vm), /logPrevToggle|logPrevBanner|上次日志|上次运行日志/)
   vm.closeLogTab('dev')
   assert.notEqual(vm.activeLogTabId, 'dev')
   // 开启左日志 + 右终端并排模式，两栏同时挂载且日志切回自动退出并排。
@@ -8457,10 +8558,10 @@ test('项目设置实时跟踪运行中任务、支持复制命令、环依赖�
   assert.equal(savedProject.tasks[0].readyTimeoutSec, 45)
 })
 
-test('项目设置兼容后端 runningTasks 对象映射，聚合流与并排终端源码跳转及历史态重启切回当前流', async () => {
+test('项目设置兼容后端 runningTasks 对象映射，聚合流与并排终端源码跳转及重启保留筛选词', async () => {
   const fileCalls = []
   const { vm, window } = panel(async url => {
-    fileCalls.push(url)
+    if (url.startsWith('/api/files/read?')) fileCalls.push(url)
     return waveResponse({ Path: 'src/app.ts', Content: 'export const ok = 1\n', Lines: 1, Size: 20 })
   })
   window.receiveWorkspace({ Chats: [], State: { Projects: [{ ID: 'p', Name: '前端' }, { ID: 'q', Name: '后端' }] } })
@@ -8510,17 +8611,14 @@ test('项目设置兼容后端 runningTasks 对象映射，聚合流与并排终
   await vm.onLogClick(makeLink('src/app.ts', 3, '', true), false)
   assert.match(fileCalls.at(-1), /project=p&path=src%2Fapp\.ts&worktreeDir=D%3A%2Ftrees%2Fwt-1/)
 
-  // 处于历史运行日志（prev）时点击重启，自动切回当前流并在结构化模式下保留筛选词。
+  // 重启时保留结构化日志的筛选词。
   vm.toggleTermSplit()
-  vm.togglePrevLog(1)
-  assert.equal(vm.logPrevMode[1], true)
   vm.mainLog.receiveSnapshot({
     entries: [{ id: 1, atMs: Date.now(), stream: 'stdout', level: 'error', raw: 'ERROR boom', taskId: 'web', projectId: 'p', taskName: '前端' }],
     hasPrev: true, truncated: false, lastId: 1,
   })
   vm.mainLog.query = 'boom'
   vm.paneAction(vm.mainLog, 'restart')
-  assert.equal(vm.logPrevMode[1], false)
   assert.equal(vm.mainLog.query, 'boom')
 })
 
@@ -8621,6 +8719,7 @@ test('SSE 日志流在窗口隐藏与快速恢复后按 since 增量续传并保
   const doc = {
     ...mockDialog(() => true),
     hidden: false,
+    querySelector() { return null },
     addEventListener(type, fn) { (docListeners[type] ||= []).push(fn) },
     removeEventListener() {},
   }
@@ -8735,6 +8834,7 @@ test('全部日志聚合流隔离单任务回退，右键菜单不暴露无关�
   for (const forbidden of ['重启任务', '清空日志', '查看上次运行日志', '插入分隔行', '导出日志 (.log)', '加入待排查片段', '交给 Agent 排查']) {
     assert.ok(!labels.includes(forbidden), `聚合流不应暴露单任务或重复菜单项：${forbidden}`)
   }
+  const clearView = vm.ctxMenu.items.find(i => i.label === '清空当前视图')
   const appendItem = vm.ctxMenu.items.find(i => i.label === '附加到当前对话')
   assert.ok(appendItem && !appendItem.disabled)
   appendItem.run()
@@ -8742,6 +8842,13 @@ test('全部日志聚合流隔离单任务回退，右键菜单不暴露无关�
   assert.equal(vm.current, qSessionID)
   assert.equal(redacted[0][1].Op, 'redact')
   assert.match(vm.draft.text, /先看看后端报错[\s\S]*---[\s\S]*\[聚合脱敏\]/)
+  clearView.run()
+  assert.equal(vm.mainLog.hasContent, false)
+  vm.mainLog.receiveSnapshot({entries:[
+    {id:1,raw:'old',stream:'stdout',atMs:1},
+    {id:2,raw:'new',stream:'stdout',atMs:2},
+  ],lastId:2})
+  assert.equal(vm.mainLog.plain,'new')
 })
 
 test('Agent 管理支持左栏空组引导、editingProfileDirty 切号确认、relay.formDirty Esc 分层还原与状态绿灯同步', async () => {
@@ -9550,7 +9657,7 @@ test('统一分裂运行胶囊：观测区与顶栏下拉均支持切换日志�
   assert.doesNotMatch(dockHtml, /aria-label="仅查看 编译（生产环境） 日志"/)
   assert.match(dockHtml, /class="tinyBtn taskMenuAct taskMenuLog"[^>]*aria-label="仅查看 preview 日志"/)
 
-  // 2. 菜单行内启动一步完成切日志与启动并关闭菜单；重启会退出历史快照并重置日志缓冲。
+  // 2. 菜单行内启动一步完成切日志与启动并关闭菜单；重启会重置日志缓冲。
   vm.triggerTaskFromMenu('p', 'build', 'start')
   assert.equal(vm.dockPickerPane, 0)
   assert.equal(vm.currentTask?.ID, 'build')
@@ -9558,13 +9665,11 @@ test('统一分裂运行胶囊：观测区与顶栏下拉均支持切换日志�
   assert.equal(actions.at(-1).Desktop.Task, 'build')
 
   vm.inspectProject('p', 'web')
-  vm.logPrevMode = { ...vm.logPrevMode, 1: true }
   vm.mainLog.receiveSnapshot({
     entries: [{ id: 1, atMs: Date.now(), stream: 'stdout', level: '', raw: 'old log' }],
     hasPrev: true, truncated: false, lastId: 1,
   })
   vm.triggerTaskFromMenu('p', 'web', 'restart')
-  assert.equal(vm.logPrevMode[1], false)
   assert.equal(vm.mainLog.text, '')
   assert.equal(actions.at(-1).Desktop.Op, 'restart')
   assert.equal(actions.at(-1).Desktop.Task, 'web')
@@ -9610,6 +9715,28 @@ test('统一分裂运行胶囊：观测区与顶栏下拉均支持切换日志�
   assert.equal(vm.dockPickerPane, 0)
 })
 
+test('日志项目命令跟随当前标签，切换项目收起旧菜单', async () => {
+  const { vm, window } = panel()
+  window.receiveWorkspace({ Chats: [], State: { Projects: [{ ID: 'p', Name: '前端' }, { ID: 'q', Name: '后端' }] } })
+  window.receiveDesktop({ Tasks: {
+    p: [{ ID: 'web', Name: '开发', Info: { pid: 1 } }, { ID: 'build', Name: '编译', Info: {} }],
+    q: [{ ID: 'api', Name: '服务', Info: { pid: 2 } }, { ID: 'pack', Name: '打包', Info: {} }],
+  } })
+  vm.inspectProject('p', 'web')
+  vm.inspectProject('q', 'api')
+  await renderPanel(vm)
+  for (const [id, name, command, other] of [['api', '后端', '打包', '编译'], ['web', '前端', '编译', '打包']]) {
+    vm.selectLogTab(id)
+    await Promise.resolve()
+    assert.equal(vm.dockPickerPane, 0)
+    vm.toggleDockTaskPicker(1)
+    const dock = (await renderPanel(vm)).match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
+    assert.ok(dock.includes(name + ' · 切换或启动任务'))
+    assert.ok(dock.includes(command))
+    assert.ok(!dock.includes(other))
+  }
+})
+
 test('多任务统一胶囊：空占位启动真实任务不残留，多任务并排显示同款胶囊并支持各自切输出与启停', async () => {
   const { vm, window, actions } = panel(undefined, { innerWidth: 1440 })
   window.receiveWorkspace({ Chats: [], State: { Projects: [{ ID: 'p', Name: '前端' }] } })
@@ -9641,13 +9768,21 @@ test('多任务统一胶囊：空占位启动真实任务不残留，多任务�
   const dockHtml = html.match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
   assert.doesNotMatch(dockHtml, /class="logTabStrip"/)
   assert.match(dockHtml, /class="dockTaskPills"/)
+  assert.equal((dockHtml.match(/class="dockTaskAddBtn"/g) || []).length, 1)
+  assert.match(dockHtml, /aria-label="重启 启动前端2"[^]*?<\/button>\s*<button class="dockTaskAddBtn"/)
   assert.equal((dockHtml.match(/class="runSplitPill dockRunPill/g) || []).length, 2)
   assert.match(dockHtml, /aria-label="停止 启动前端1"/)
   assert.match(dockHtml, /aria-label="停止 启动前端2"/)
+  assert.equal((dockHtml.match(/class="iconBtn xs paneRestart"/g) || []).length, 2)
+  for (const name of ['启动前端1', '启动前端2']) {
+    assert.match(dockHtml, new RegExp('aria-label="停止 ' + name + '"[^]*?</button>\\s*<button[^>]*aria-label="重启 ' + name + '"'))
+  }
 
   // 点击各自名称切换到各自输出。
   vm.selectLogTab('web')
   assert.equal(vm.activeLogTabId, 'web')
+  const switched = await renderPanel(vm)
+  assert.match(switched, /aria-label="重启 启动前端1"[^]*?<\/button>\s*<button class="dockTaskAddBtn"/)
   vm.selectLogTab('preview')
   assert.equal(vm.activeLogTabId, 'preview')
   flush(10, 20)
@@ -9753,11 +9888,10 @@ test('服务总览启动或重启脚本默认打开日志框，停止保持原�
   assert.equal(actions.at(-1).Desktop.Op, 'start')
   assert.equal(actions.at(-1).Desktop.Task, 'api')
 
-  // 4. 在终端模式或历史日志模式下重启任务，自动切回当前日志流并清空旧输出。
+  // 4. 在终端模式下重启任务，自动切回当前日志流并清空旧输出。
   for (let i = 0; i < 4; i++) window.receiveDesktop(makeTasks(10, 0, 20))
   vm.inspectProject('q', '', 'console')
   assert.equal(vm.dockMode, 'terminal')
-  vm.logPrevMode = { ...vm.logPrevMode, 1: true }
   vm.mainLog.receiveSnapshot({
     entries: [{ id: 1, atMs: Date.now(), stream: 'stdout', level: '', raw: 'stale log' }],
     hasPrev: true, truncated: false, lastId: 1,
@@ -9766,7 +9900,6 @@ test('服务总览启动或重启脚本默认打开日志框，停止保持原�
   assert.equal(vm.dockVisible, true)
   assert.equal(vm.dockMode, 'log')
   assert.equal(vm.activeLogTabId, 'api')
-  assert.equal(vm.logPrevMode[1], false)
   assert.equal(vm.mainLog.text, '')
   assert.equal(actions.at(-1).Desktop.Op, 'restart')
   assert.equal(actions.at(-1).Desktop.Task, 'api')
@@ -9821,7 +9954,7 @@ test('侧栏项目行移除重复启动和三个点按钮，保留顶栏与服�
 
   vm.openProjectContextMenu({ clientX: 60, clientY: 80 }, { ID: 'p', Name: 'RuoYi-Vue3' })
   const menuLabels = vm.ctxMenu.items.filter(i => !i.divider).map(i => i.label)
-  assert.deepEqual(Array.from(menuLabels), ['打开项目目录', '复制绝对路径', '用默认编辑器打开', '从侧边栏隐藏', '项目设置…'])
+  assert.deepEqual(Array.from(menuLabels), ['启动', '打开项目目录', '复制绝对路径', '用默认编辑器打开', '从侧边栏隐藏', '项目设置…'])
 
   vm.servicesOpen = true
   const overviewHtml = await renderPanel(vm)

@@ -9,12 +9,9 @@
         <button role="tab" :aria-selected="!servicesOpen" title="切换到对话工作台 (Esc)" @click="servicesOpen = false">对话工作台</button>
         <button role="tab" :aria-selected="servicesOpen" class="active" @click="servicesOpen = true">服务总览</button>
       </div>
-      <div class="serviceMetrics" :title="live.length ? (projects.length+' 个项目 · '+live.length+' 运行中 · CPU '+totalCPU.toFixed(1)+'% · 托管内存 '+totalMemory.toFixed(0)+' MB') : (projects.length+' 个项目')">
-        <span v-if="!live.length" class="serviceProjectCount">{{ projects.length }} 个项目</span>
-        <template v-else>
-          <span class="serviceLiveCount active">{{ live.length }} 运行中</span>
-          <span class="serviceResource">CPU <b>{{ totalCPU.toFixed(1) }}%</b> · <b>{{ totalMemory.toFixed(0) }} MB</b></span>
-        </template>
+      <div v-if="live.length" class="serviceMetrics" :title="live.length+' 运行中 · CPU '+totalCPU.toFixed(1)+'% · 托管内存 '+totalMemory.toFixed(0)+' MB'">
+        <span class="serviceLiveCount active">{{ live.length }} 运行中</span>
+        <span class="serviceResource">CPU <b>{{ totalCPU.toFixed(1) }}%</b> · <b>{{ totalMemory.toFixed(0) }} MB</b></span>
       </div>
     </div>
     <div class="topRightActs">
@@ -53,12 +50,12 @@
 
   <div v-if="projects.length" class="serviceToolbar">
     <div class="serviceToolbarLeft">
-      <div class="serviceFilters" role="group" aria-label="按任务状态筛选">
+      <div class="serviceFilters" role="group" aria-label="筛选任务">
         <template v-for="item in serviceOverview.filters" :key="item.key">
           <button v-if="item.key !== 'issue' || item.count > 0 || serviceFilter === 'issue'"
                   :data-filter="item.key"
-                  :aria-pressed="serviceFilter === item.key" :title="item.title" @click="serviceFilter = item.key">
-            {{ item.label }}<span v-if="item.key !== 'all' && item.count > 0" class="nonzero">{{ item.count }}</span>
+                  :aria-pressed="serviceOverview.activeFilter === item.key" :title="item.title" @click="serviceFilter = item.key">
+            {{ item.label }}<span v-if="(item.key === 'running' || item.key === 'issue') && item.count > 0" class="nonzero">{{ item.count }}</span>
           </button>
         </template>
       </div>
@@ -105,7 +102,7 @@
     <div v-else-if="!serviceOverview.cards.length" class="serviceNoResults" role="status">
       <strong>{{ serviceOverview.empty }}</strong>
       <div class="rowGapSm">
-        <button class="textBtn brand" @click="resetServiceFilters">查看全部</button>
+        <button class="textBtn brand" @click="resetServiceFilters(); serviceFilter = 'all'">查看全部</button>
       </div>
     </div>
 
@@ -155,7 +152,7 @@
                   <span class="gitBranchName">{{ card.git.Branch }}</span>
                   <b v-if="card.git.Dirty" class="gitDirty">+{{ card.git.Dirty }}</b>
                 </span>
-                <small v-if="card.rows.length < card.total" :title="'项目共 '+card.total+' 条命令，'+card.running+' 运行中'+(card.running ? ' · CPU '+card.cpu.toFixed(1)+'% · '+card.memory.toFixed(0)+' MB' : '')">显示 {{ card.rows.length }}/{{ card.total }}</small>
+                <small v-if="serviceOverview.activeFilter !== 'common' && card.rows.length < card.total" :title="'项目共 '+card.total+' 条命令，'+card.running+' 运行中'+(card.running ? ' · CPU '+card.cpu.toFixed(1)+'% · '+card.memory.toFixed(0)+' MB' : '')">显示 {{ card.rows.length }}/{{ card.total }}</small>
                 <small v-else-if="showCardRunningHeader(card)" class="live" :title="'CPU '+card.cpu.toFixed(1)+'% · '+card.memory.toFixed(0)+' MB'">{{ card.running }} 运行中</small>
               </div>
               <div class="spcTools">
@@ -198,7 +195,6 @@
                                 :title="row.healthDetail ? '打开 http://localhost:'+port+' · '+row.healthDetail : '打开 http://localhost:'+port"
                                 @click.stop="openLocalPort(port)">:{{ port }} ↗</button>
                       </template>
-                      <span v-if="row.errorCount" class="spcErrBadge" :title="row.errorCount + ' 处日志错误，点击查看日志'">{{ row.errorCount > 99 ? '99+' : row.errorCount }} 错误</span>
                     </div>
                     <span v-if="row.busy || row.starting || row.restarting || (row.failed && !row.lastErrorLine)"
                           class="spcState" :class="{ busy: row.busy, starting: !row.busy && row.starting, restarting: !row.busy && row.restarting, failed: !row.busy && row.failed }"
@@ -246,7 +242,6 @@
                       <template v-if="row.running && row.task.Info.ports?.length">
                         <button v-for="port in row.task.Info.ports.slice(0, 2)" :key="port" class="portTag" :title="'打开 http://localhost:'+port" @click.stop="openLocalPort(port)">:{{ port }} ↗</button>
                       </template>
-                      <span v-if="row.errorCount" class="spcErrBadge" :title="row.errorCount + ' 处日志错误，点击查看日志'">{{ row.errorCount > 99 ? '99+' : row.errorCount }} 错误</span>
                     </div>
                     <span v-if="row.busy || (row.failed && !row.lastErrorLine)"
                           class="spcState" :class="{ busy: row.busy, failed: !row.busy && row.failed }"
@@ -316,7 +311,6 @@
                 <span class="svcTblProj">{{ item.project.Name }}</span>
                 <span class="svcTblSlash">/</span>
                 <strong>{{ item.row.task.Name }}</strong>
-                <span v-if="item.row.errorCount" class="spcErrBadge" :title="item.row.errorCount + ' 处日志错误，点击查看日志'">{{ item.row.errorCount > 99 ? '99+' : item.row.errorCount }} 错误</span>
                 <span v-if="item.group" class="softTag">{{ item.group }}</span>
               </div>
               <div v-if="(!item.row.running && item.row.lastErrorLine) || (item.row.task.Command && item.row.showCommand)" class="svcTblSub">
@@ -375,7 +369,6 @@
                 <span class="svcTblProj">{{ item.project.Name }}</span>
                 <span class="svcTblSlash">/</span>
                 <strong>{{ item.row.task.Name }}</strong>
-                <span v-if="item.row.errorCount" class="spcErrBadge" :title="item.row.errorCount + ' 处日志错误，点击查看日志'">{{ item.row.errorCount > 99 ? '99+' : item.row.errorCount }} 错误</span>
                 <span v-if="item.group" class="softTag">{{ item.group }}</span>
               </div>
               <div v-if="(!item.row.running && item.row.lastErrorLine) || (item.row.task.Command && item.row.showCommand)" class="svcTblSub">

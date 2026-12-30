@@ -31,7 +31,7 @@
       box-shadow: var(--shadow-card);
     }
     :is(.subtleBtn, .ghostBtn, .softSelect, .selectCtrl, .topBranchPill:not(.dirty, .conflict)),
-    .runSplitPill:not(.running):not(.chatMain .topRightActs .runSplitPill) {
+    .runSplitPill:not(.running):not(.chatMain .topRightActs .runSplitPill, .dockTaskPills .dockRunPill) {
       background-image: var(--sheen), var(--ctrl-grad);
       box-shadow: var(--shadow-sm), inset 0 1px 0 var(--glass-rim);
     }

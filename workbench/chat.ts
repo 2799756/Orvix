@@ -4592,7 +4592,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         }
         else if (servicesOpen.value && services.serviceFindOpen.value) { e.preventDefault(); services.findService(false) }
         else if (servicesOpen.value && services.dockVisible.value) toggleDock()
-        else if (servicesOpen.value && (services.serviceFilter.value !== 'all' || services.serviceGroup.value)) services.resetServiceFilters()
+        else if (servicesOpen.value && (services.serviceFilter.value !== 'common' || services.serviceGroup.value)) services.resetServiceFilters()
         else if (settings.fileDrawerOpen.value) services.toggleFileDrawer(false)
         else if (childID.value) closeSubtaskDrawer()
         else if (openSubtaskId.value) closeSubtaskDrawer()

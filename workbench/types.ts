@@ -27,7 +27,6 @@ export type ServiceTask = {
   Dir?: string
   Command?: string
   ReadyTimeoutSec?: number
-  HasPrevLog?: boolean
   ErrorCount?: number
   ID: string
   Name: string
@@ -91,7 +90,6 @@ export type LogEntry = {
 }
 export type LogSnapshotEvent = {
   entries: LogEntry[]
-  hasPrev?: boolean
   truncated?: boolean
   lastId: number
 }
@@ -108,7 +106,6 @@ export type LogTab = {
   id: string
   projectId?: string
   label: string
-  prev?: boolean
 }
 export type LogTabItem = LogTab & {
   projectName: string
@@ -116,7 +113,6 @@ export type LogTabItem = LogTab & {
   failed: boolean
   phase: string
   errorCount: number
-  hasPrevLog: boolean
   ports: number[]
 }
 export type ServiceAction = { op: string; project: string; task: string; group?: string }
@@ -147,7 +143,7 @@ export type ServiceOverviewExtras = {
   isGlobalPending: Ref<boolean>
   focusedProjectID: Ref<string>
   reorderProjects: (ids: string[]) => Promise<boolean>
-  openServiceLog: (projectID: string, taskID: string, opts?: { focus?: boolean; prev?: boolean; split?: boolean }) => void
+  openServiceLog: (projectID: string, taskID: string, opts?: { focus?: boolean; split?: boolean }) => void
   openAllLogs: () => void
   refreshBranches: (force?: boolean) => Promise<void>
 }

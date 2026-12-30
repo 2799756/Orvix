@@ -22,7 +22,7 @@
     title="拖动调整高度，双击最大化或还原"
   ></div>
 
-  <div class="dockBar" @contextmenu.prevent.stop="outputPanes[0] && openOutputMenu($event, outputPanes[0])">
+  <div class="dockBar" @contextmenu.prevent.stop="outputPanes[0] && openOutputMenu($event, outputPanes[0], true)">
     <div class="dockModeSwitch" role="tablist" aria-label="输出模式">
       <button role="tab" :class="{ active: dockMode === 'log' }" :aria-selected="dockMode === 'log'" @click="dockMode = 'log'; syncLogStreams(); desktop()">日志</button>
       <button v-if="dockProject" role="tab" :class="{ active: dockMode === 'terminal' }" :aria-selected="dockMode === 'terminal'" @click="inspectProject(dockProject.ID, '', 'console')">终端</button>
@@ -91,16 +91,7 @@
         <button v-if="pane.soloTask || pane.mutedTasks.size" class="textBtn" @click="pane.soloTask = ''; pane.mutedTasks = new Set()">全部显示</button>
       </div>
 
-      <!-- 历史运行日志横幅 -->
-      <div v-if="!pane.terminal && logPrevMode[pane.id === 2 ? 2 : 1]" class="logPrevBanner" role="status">
-        <span>上次运行日志</span>
-        <div class="rowGapSm">
-          <button class="textBtn brand" @click="togglePrevLog(pane.id === 2 ? 2 : 1)">回到当前</button>
-          <button class="textBtn" @click="exportLog(pane.id === 2 ? 2 : 1)">导出 .log</button>
-        </div>
-      </div>
-
-      <!-- 查找与筛选条（支持大小写、正则、-排除词与 3 档等级过滤） -->
+      <!-- 查找与筛选条（支持大小写、正则、-排除词） -->
       <div v-if="pane.searchOpen" class="logSearchBar">
         <div class="logSearchField" :class="{ invalid: !!pane.regexError }">
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.7"/><path d="m10.5 10.5 3.3 3.3"/></svg>
@@ -114,14 +105,7 @@
             <button class="iconBtn xs" :disabled="!pane.matchCount" title="下一匹配行 (Enter)" aria-label="下一匹配行" @click="pane.jump(1)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
           </template>
         </div>
-        <div v-if="!pane.terminal" class="logFilterTools">
-          <select class="softSelect xs" v-model="pane.level" :aria-label="pane.label + '等级'">
-            <option value="all">全部等级</option>
-            <option value="warn">警告及错误</option>
-            <option value="err">仅错误</option>
-          </select>
-          <button v-if="pane.filtered" class="textBtn" @click="pane.resetFilters">重置</button>
-        </div>
+        <button v-if="pane.level !== 'all'" class="textBtn on" title="恢复全部等级" @click="pane.level = 'all'">{{ pane.errorsOnly ? '仅错误' : '警告及错误' }} ×</button>
         <button class="iconBtn xs logFindClose" title="关闭查找条 (Esc)" aria-label="关闭查找" @click="pane.find(false)">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
         </button>
@@ -130,9 +114,9 @@
 
       <!-- 关闭查找条后若仍有非顶栏按钮可见的筛选条件，保留轻量提示以免误以为无输出 -->
       <div v-if="!pane.searchOpen && pane.hasHiddenFilter" class="logActiveFilterStrip">
-        <span>已筛选：{{ pane.rendered.matched }}/{{ pane.rendered.total }} 行</span>
+        <span>{{ pane.level === 'warn' ? '警告及错误' : '已筛选' }}：{{ pane.rendered.matched }}/{{ pane.rendered.total }} 行</span>
         <div class="rowGapSm">
-          <button class="textBtn" @click="pane.find(true)">调整条件</button>
+          <button class="textBtn" @click="pane.find(true)">查找</button>
           <button class="textBtn brand" @click="pane.resetFilters">重置筛选</button>
         </div>
       </div>
@@ -173,8 +157,8 @@
               :data-project-id="row.projectId || undefined"
               :data-current="pane.activeRowId === row.id ? '1' : undefined"
             >
-              <span v-if="pane.showTime && row.timeStr" class="logTs">{{ row.timeStr }}<small v-if="row.deltaStr" class="logDelta">{{ row.deltaStr }}</small></span>
-              <span v-if="pane.id === 1 && isAllLogs && row.taskName" class="logSvcTag" :data-tone="row.serviceTone">{{ row.taskName }}</span>
+              <span v-if="pane.showTime && row.timeStr && row.raw" class="logTs">{{ row.timeStr }}<small v-if="row.deltaStr" class="logDelta">{{ row.deltaStr }}</small></span>
+              <span v-if="pane.id === 1 && isAllLogs && row.taskName && row.raw" class="logSvcTag" :data-tone="row.serviceTone">{{ row.taskName }}</span>
               <button v-if="row.json" type="button" class="logJsonToggle" :aria-expanded="pane.expandedJson.has(row.id)" title="展开或折叠 JSON 结构" @click.stop="pane.toggleJsonRow(row.id)">{{ pane.expandedJson.has(row.id) ? 'JSON ▾' : 'JSON ▸' }}</button>
               <span class="logBody" v-html="row.html"></span>
               <span v-if="row.repeat > 1" class="logRepeatTag">×{{ row.repeat }}</span>
