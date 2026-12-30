@@ -365,6 +365,7 @@ export function createOutputPane(id: 1 | 2 | 3) {
       }
     }
     return renderAnsiLogs(rawText.value, query.value, false, limit.value, {
+      terminal,
       levelFilter: level.value,
       foldDuplicates: fold.value,
       linkFiles: true,

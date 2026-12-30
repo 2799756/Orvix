@@ -131,6 +131,7 @@
           tabindex="0"
           @scroll.passive="pane.onScroll"
           @contextmenu.prevent.stop="openOutputMenu($event, pane)"
+          @mouseup="pane.terminal && $event.button === 0 && focusShellCanvas($event)"
           @click="pane.handleCanvasClick($event, ev => onLogClick(ev, pane.id === 2), openLocalPort)"
         >
           <div v-if="pane.truncated || pane.more" class="logLimit">
@@ -170,12 +171,11 @@
           <!-- 兼容终端与非结构化回退渲染 -->
           <div v-else-if="!pane.structured && pane.rendered.html" v-html="pane.rendered.html"></div>
 
-          <div v-else class="logPlaceholder">
+          <div v-else-if="!pane.terminal || (pane.filtered && !pane.rendered.promptHtml)" class="logPlaceholder">
             <template v-if="pane.filtered && pane.rendered.total">
               <span>没有匹配的{{ pane.terminal ? '输出' : '日志' }}</span>
               <button class="textBtn brand" @click="pane.resetFilters">重置筛选</button>
             </template>
-            <span v-else-if="pane.terminal">{{ shellRunning ? '终端运行中，等待输出…' : '输入命令后按 Enter 执行，↑ ↓ 可翻阅历史' }}</span>
             <span v-else-if="pane.id === 1 && isAllLogs">{{ live.length ? '聚合流已连接，等待服务输出…' : '当前没有运行中的服务' }}</span>
             <span v-else-if="pane.id === 2 && !secondTask">选择一个任务进行对比</span>
             <template v-else-if="!paneTask(pane)">
@@ -183,6 +183,13 @@
               <button v-if="dockProject" class="textBtn brand" @click="openProjectSettings(dockProject.ID)">配置命令</button>
             </template>
             <span v-else>{{ paneTask(pane).Info.error || (paneTask(pane).Info.pid ? '运行中，等待输出…' : '启动任务后在这里查看日志') }}</span>
+          </div>
+
+          <div v-if="pane.terminal && dockProject" class="shellCommand" :class="{ logLine: !!pane.rendered.promptHtml }">
+            <span v-if="pane.rendered.promptHtml" class="shellOutputPrompt" v-html="pane.rendered.promptHtml"></span>
+            <span v-else class="shellPrompt" aria-hidden="true">{{ shellPrompt }}</span>
+            <input :ref="bindShellField" class="shellInputField" v-model="shellInput[shellKey]" autocomplete="off" spellcheck="false"
+                   aria-label="终端命令" @beforeinput="shellPane.paused && shellPane.latest()" @keydown="commandKeydown" @paste="pasteShell" @input="editCommand">
           </div>
         </div>
 
@@ -210,22 +217,19 @@
     </div>
   </div>
 
-  <form v-if="(consoleOpen || termSplit) && dockProject" class="shellBar" @submit.prevent="submitLine">
+  <div v-if="(consoleOpen || termSplit) && dockProject" class="shellBar">
     <div class="shellKind" :class="{ running: shellRunning }" :title="shellRunning ? '终端运行中，结束后可切换 Shell' : '选择 Shell，首次执行时启动'">
       <select class="softSelect xs" v-model="shellKind" :disabled="shellRunning || isShellPending()" aria-label="Shell 类型">
         <option v-for="s in shellOptions" :key="s.Key" :value="s.Key" :disabled="!s.Available">{{ s.Label }}{{ s.Available ? '' : '（未安装）' }}</option>
       </select>
     </div>
-    <span class="shellPrompt" aria-hidden="true">›</span>
-    <input ref="shellField" class="shellInputField" v-model="shellInput[shellKey]" autocomplete="off" spellcheck="false"
-           :placeholder="terminalTree ? '在当前工作树执行命令…' : '在项目目录执行命令…'" aria-label="终端命令" @keydown="shellKeydown" @paste="pasteShell" @input="editCommand">
     <button type="button" class="iconBtn xs" title="命令历史 (Ctrl+R)" aria-label="命令历史" :aria-expanded="historyOpen" :class="{ on: historyOpen }" @click.stop="toggleHistory()">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3v4h4M2.3 7A5.8 5.8 0 1 1 3 11M8 5v3l2 1.3"/></svg>
     </button>
     <button type="button" class="iconBtn xs" :disabled="!shellInput[shellKey]?.trim()" title="收藏当前命令" aria-label="收藏当前命令" @click="favoriteInput()">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z"/></svg>
     </button>
-    <button type="submit" class="subtleBtn xs" :disabled="isShellPending() || (!shellRunning && !shellInput[shellKey]?.trim())" title="执行命令 (Enter)">执行</button>
+    <button type="button" @click="submitLine" class="subtleBtn xs" :disabled="isShellPending() || (!shellRunning && !shellInput[shellKey]?.trim())" title="执行命令 (Enter)">执行</button>
     <button v-if="shellRunning" type="button" class="textBtn danger" :disabled="isShellPending()" title="结束此终端及其子进程，保留输出" @click="desktop('stopShell', dockProject.ID)">结束</button>
     <Transition name="popUp">
     <div v-if="historyOpen" class="shellHistory" @click.stop>
@@ -239,5 +243,5 @@
       </div>
     </div>
     </Transition>
-  </form>
+  </div>
 </section>

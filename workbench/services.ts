@@ -14,6 +14,15 @@ import type { PanelState } from './panel'
 import type { createApi } from './api'
 import type { createUsage } from './usage'
 
+// 终端协议只接收单行。保留脚本换行和引号，让 PowerShell 一次解析完整脚本。
+function powerShellScript(code: string, admin: boolean) {
+  const literal = "'" + code.replace(/'/g, "''").replace(/[\n\u2018-\u201b]/g, c => "' + [char]" + c.charCodeAt(0) + " + '") + "'"
+  if (!admin) return `& ([scriptblock]::Create((${literal})))`
+  // 用当前 PowerShell 的绝对路径，参数在运行时按 UTF-16LE 编码，避免跨进程引号转义。
+  const script = `(${literal} + [char]10 + 'Read-Host "按 Enter 关闭窗口"')`
+  return `Start-Process -FilePath ([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName) -Verb RunAs -ErrorAction Stop -ArgumentList ('-NoProfile -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(${script})))`
+}
+
 // 管理桌面服务、终端、日志和项目设置。
 export function createServices(state: PanelState, api: ReturnType<typeof createApi>, usage: ReturnType<typeof createUsage>, actions: ChatActions, settings: ReturnType<typeof createSettings>) {
   const {
@@ -608,6 +617,27 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     shellRunning.value = false
     history.historyOpen.value = false
   }, {flush:'sync'})
+  const shellPrompt = computed(() => {
+    if (shellRunning.value) return '›'
+    if (shellKind.value === 'gitbash') return '$'
+    const dir = terminalTree.value || shellPane.projectDir
+    return (shellKind.value === 'powershell' ? 'PS ' : '') + dir + '>'
+  })
+  // 输入框位于输出栏循环内，函数引用始终指向唯一的活动输入框。
+  function bindShellField(el: HTMLInputElement | null) {
+    shellField.value = el || undefined
+  }
+  function focusShellCanvas(e: MouseEvent) {
+    if (e.detail > 1 || (e.target as Element).closest('input,button,a') || window.getSelection()?.toString()) return
+    shellField.value?.focus({preventScroll:true})
+  }
+  function commandKeydown(e: KeyboardEvent) {
+    if (e.isComposing || e.keyCode === 229) return
+    if (shellPane.paused && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) shellPane.latest()
+    if (e.key !== 'Enter') return history.shellKeydown(e)
+    e.preventDefault()
+    if (!e.repeat) submitLine()
+  }
   // 聚焦当前标签输入框，避免切换后仍向原会话输入。
   function focusShell() {
     nextTick(() => {
@@ -661,31 +691,39 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     focusShell()
   }
   // 逐行提交并保留失败输入，避免迟到的错误覆盖用户已编辑的新命令。
-  function sendShellLine(line:string, favorite = false) {
+  function sendShellLine(line:string, favorite = false, remember = true) {
     const key = shellKey.value, projectID = dockProject.value?.ID
     if (!projectID || !key || !dockVisible.value || (!consoleOpen.value && !termSplit.value) || isShellPending(key)) return
     if (!line.trim() && !shellRunning.value) return
     if (/[\0\r\n]/.test(line)) return showToast('一次只能执行一行命令')
     if (line.length > 8191 || encodeURIComponent(line).replace(/%[\da-f]{2}/gi,'.').length > 8191)
       return showToast('命令过长，请控制在 8191 字节以内')
-    history.rememberCommand(key,line)
+    if (remember) history.rememberCommand(key,line)
     if (!favorite) shellInput.value[key] = ''
     shellPane.find(false)
+    shellPane.latest()
     focusShell()
     return desktop('input',projectID,'',line)?.then(ok => {
       if (!ok && !favorite && shellInput.value[key] === '') shellInput.value[key] = line
     })
   }
-  // 表单只发送当前标签里明确提交的内容。
+  // 回车和执行按钮只发送当前标签里明确提交的内容。
   function submitLine() { return sendShellLine(shellInput.value[shellKey.value] || '') }
   // 执行收藏命令时保留未提交的输入。
   function runFavorite(line:string) { return sendShellLine(line, true) }
   // 将回复中的命令送到当前对话所属的终端，保留输入草稿和正在运行的其他 Shell。
-  function runChatCommand(line: string, shell: string) {
+  async function runChatCommand(line: string, shell: string, admin = false) {
     const id = project.value?.ID
     if (!id || active.value?.Project !== id || active.value.Detached || servicesOpen.value) return
     if (shell !== 'default' && shells.value.length && !shells.value.some(s => s.Key === shell && s.Available))
       return showToast('当前系统未安装对应的终端，请复制命令后手动执行')
+    const script = shell === 'powershell' && (admin || line.includes('\n'))
+    if (admin) {
+      const session = current.value, tree = active.value.WorktreeDir
+      if (!script || !await confirmAction('管理员运行', '请核对以下脚本。授权后将在独立的 PowerShell 窗口执行，可修改系统设置。\n\n' + line, true)) return
+      if (current.value !== session || project.value?.ID !== id || active.value?.Project !== id ||
+          active.value.Detached || active.value.WorktreeDir !== tree || servicesOpen.value) return
+    }
     dockProjectID.value = id
     if (!termSplit.value) dockMode.value = 'terminal'
     dock.value = true
@@ -699,7 +737,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       }
       shellKind.value = shell
     }
-    return sendShellLine(line, true)
+    return script ? sendShellLine(powerShellScript(line, admin), true, false) : sendShellLine(line, true)
   }
   // 避免浏览器把多行粘贴悄悄拼接成另一条命令。
   function pasteShell(e:ClipboardEvent) {
@@ -3224,6 +3262,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     termTabs, addTermTab, closeTermTab, termQuery, shellKind, shellOptions, clearShell,
     favoriteCommands, favoriteInput, runFavorite, runChatCommand, explainShell, openOutputMenu, outputKeydown,
     ...history, slot, shellKey, switchSlot, submitLine, shellField, pasteShell, terminalTree,
+    shellPrompt, bindShellField, focusShellCanvas, commandKeydown,
     toggleLogSplit, selectSecondTask, desktop, focusProject, toggleProjectRow, closePopovers,
     editingSession, sessionName, startRename, finishRename, showContextMenu, runContextItem, openProjectContextMenu, openServiceCardContextMenu, openTaskContextMenu, openSessionContextMenu, openMessageContextMenu, showChatFilePath, chatFileActions,
     paneTask, paneAction, taskStatus, copyOutput, openGlobalContextMenu, inspectProject, toggleDock, togglePanel, resizeDock, resizeDockRight,

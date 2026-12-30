@@ -5229,7 +5229,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (run) {
       if (!canRunCode.value || run.dataset.session !== String(current.value) || e.detail > 1) return
       const code = run.closest('.codeBarActs')?.querySelector<HTMLElement>('.codeCopyBtn')?.dataset.copyCode
-      if (code && run.dataset.shell) return services.runChatCommand(code, run.dataset.shell)
+      if (code && run.dataset.shell) return services.runChatCommand(code, run.dataset.shell, run.dataset.admin === '1')
       return
     }
     const imagePath = target?.closest?.<HTMLElement>('[data-image-link]')?.dataset.imageLink

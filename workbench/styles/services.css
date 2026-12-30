@@ -514,24 +514,28 @@
 .ansi-bg-bright-white { background: color-mix(in srgb, var(--ansi-bright-white) 18%, transparent); }
 
 .shellBar {
-  position: relative; min-height: 39px; flex: none; display: flex; align-items: center; gap: 6px;
-  padding: 4px 10px; background: var(--dock-bar); border-top: 1px solid var(--line);
+  position: relative; min-height: 32px; flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  padding: 3px 10px; background: var(--dock-bar); border-top: 1px solid var(--line);
 }
-.shellBar:focus-within {
-  border-color: var(--line-bright);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--blue) 42%, transparent);
-}
-.shellKind { display: flex; align-items: center; gap: 3px; }
+.shellKind { margin-right: auto; display: flex; align-items: center; gap: 3px; }
 .shellKind::before { content: ''; border-radius: 50%; width: 6px; height: 6px; background: var(--dock-muted); }
 .shellKind.running::before { background: var(--green); }
 .shellKind .softSelect { max-width: 120px; background: transparent; border: none; box-shadow: none; }
 .shellKind .softSelect:hover:not(:disabled) { background: var(--surface-hover); }
-.shellPrompt { color: var(--green); font: 700 var(--fs-title) var(--font-mono); }
-.shellInputField { height: 28px; font: var(--fs-term, var(--fs-code)) var(--font-mono); }
+.shellCanvas { cursor: text; }
+.shellCanvas .shellCommand:not(.logLine) { padding: 0 5px 0 7px; }
+.logCanvas.shellCanvas .shellCommand {
+  display: flex; align-items: baseline; flex-wrap: wrap; white-space: pre-wrap; width: auto; background: transparent;
+}
+.shellPrompt, .shellOutputPrompt { max-width: 100%; overflow-wrap: anywhere; }
+.shellPrompt { color: var(--green); padding-right: 1ch; }
+.shellCommand .shellInputField {
+  flex: 1 0 8ch; height: 1lh; font: inherit; padding: 0; outline: none; box-shadow: none; caret-color: currentColor;
+}
 .logCanvas, .shellInputField { font-variant-ligatures: none; }
 .shellBar .iconBtn { flex: none; }
 .shellHistory {
-  position: absolute; left: 10px; bottom: calc(100% + 4px); z-index: 3;
+  position: absolute; right: 10px; bottom: calc(100% + 4px); z-index: 3;
   width: min(480px,100% - 20px); padding: 6px;
 }
 .historyHeader { display: flex; align-items: center; padding: 0 3px 4px 6px; border-bottom: 1px solid var(--line); }

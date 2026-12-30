@@ -8344,7 +8344,29 @@ test('统一观测区支持跨项目多标签日志、聚合全部流、左日�
   assert.equal(vm.expanded, false)
 })
 
-test('对话命令只在项目回复中提供单行执行，按工作树打开终端并保留草稿', () => {
+test('管理员运行先核对脚本，取消或切换会话不提交，确认后只请求一次提权', async () => {
+  const {vm,push,actions,window} = panel()
+  const s = {...vm.active, ID:22, Project:'p', Status:'已完成'}
+  const other = {...s,ID:23}
+  push([s,other])
+  vm.select(s)
+  const code = "Write-Output 'hello'\nGet-Date"
+  const execute = () => vm.runChatCommand(code,'powershell',true)
+  const inputs = () => actions.filter(a=>a.Desktop?.Op==='input')
+  window.confirm = message => {assert.ok(message.includes(code)); return false}
+  await execute()
+  assert.equal(inputs().length,0)
+  window.confirm = () => true
+  const pending = execute()
+  vm.select(other)
+  await pending
+  assert.equal(inputs().length,0)
+  await execute()
+  assert.equal(inputs().length,1)
+  assert.match(inputs()[0].Desktop.Line,/Start-Process .* -Verb RunAs .*Write-Output ''hello''.*Get-Date/)
+})
+
+test('对话命令整段提交 PowerShell，按工作树打开终端并保留草稿', () => {
   const {vm,push,actions,window} = panel()
   const s = {...vm.active, ID:22, Project:'p', WorktreeDir:'D:\\tree', Status:'已完成'}
   push([s])
@@ -8352,11 +8374,16 @@ test('对话命令只在项目回复中提供单行执行，按工作树打开�
   const line = 'tailscale ping 100.102.171.69'
   const body = '```powershell\n' + line + '\n```'
   assert.match(vm.historyHTML({Body:body}), /codeRunBtn" data-shell="powershell"/)
-  for (const Body of [body.slice(0,-3), body.replace(line,'echo a\necho b'), body.replace('powershell','js'),
+  const multi = "Write-Output '中文'\nWrite-Output 2"
+  const html = vm.historyHTML({Body:body.replace(line,multi)})
+  assert.match(html,/管理员运行/)
+  assert.match(html,/▶ 执行/)
+  for (const Body of [body.slice(0,-3), body.replace(line,multi).replace('powershell','cmd'), body.replace('powershell','js'),
+    body.replace(line,'echo a\nPS C:\\> echo b'), body.replace(line,'echo a\n'.repeat(19)),
     body.replace(line,'# 注释'), body.replace(line,'echo a\u202eb')]) {
     assert.doesNotMatch(vm.historyHTML({Body}), /codeRunBtn/)
   }
-  const run = {dataset:{session:'22',shell:'powershell'}, closest:() => ({querySelector:() => ({dataset:{copyCode:line}})})}
+  const run = {dataset:{session:'22',shell:'powershell'}, closest:() => ({querySelector:() => ({dataset:{copyCode:multi}})})}
   const click = () => vm.onHistoryClick({target:{closest:sel => sel === '.codeRunBtn' ? run : null}})
   vm.shellInput[vm.shellKey] = '未提交'
   click()
@@ -8364,7 +8391,9 @@ test('对话命令只在项目回复中提供单行执行，按工作树打开�
   const inputs = actions.filter(a => a.Desktop?.Op === 'input')
   assert.equal(inputs.length,1)
   const d = inputs[0].Desktop
-  assert.deepEqual([d.Project,d.Console,d.WorktreeDir,d.Shell,d.Line],['p','p',s.WorktreeDir,'powershell',line])
+  assert.deepEqual([d.Project,d.Console,d.WorktreeDir,d.Shell],['p','p',s.WorktreeDir,'powershell'])
+  assert.doesNotMatch(d.Line,/[\r\n]|RunAs/)
+  assert.match(d.Line,/Write-Output ''中文''.*Write-Output 2/)
   assert.equal(vm.shellInput[vm.shellKey],'未提交')
   assert.ok(vm.consoleOpen && vm.dockVisible)
   window.receiveDesktop({Console:'p',WorktreeDir:s.WorktreeDir,ShellRunning:true,ShellKind:'powershell'})

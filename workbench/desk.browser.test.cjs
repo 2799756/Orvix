@@ -966,7 +966,19 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       input(box,'第一行\\n第二行\\n第三行\\n第四行');await wait()
       await Promise.all(box.getAnimations().map(a=>a.finished))
       if($('.composerCard').getBoundingClientRect().bottom>$('.dockPanel').getBoundingClientRect().top)throw Error('终端遮挡输入栏')
-      for(const selector of ['.sendBtn','.modelTrigger','[aria-label="添加附件"]','.shellBar input'])reachable(selector)
+      for(const selector of ['.sendBtn','.modelTrigger','[aria-label="添加附件"]','.shellCanvas .shellInputField'])reachable(selector)
+      const field=$('.shellInputField')
+      if(document.activeElement!==field)throw Error('打开终端后没有聚焦提示符')
+      window.receiveDesktop({Console:'p',ShellRunning:true,ShellKind:'powershell',Output:'hello\\nPS D:/DevDeck> '})
+      await wait()
+      const prompt=reachable('.shellOutputPrompt').getBoundingClientRect()
+      const rect=field.getBoundingClientRect()
+      if(Math.abs(prompt.top-rect.top)>2||Math.abs(prompt.right-rect.left)>2)throw Error('光标没有紧跟终端提示符')
+      input(field,'echo draft')
+      await click('新建终端')
+      if($('.shellInputField').value)throw Error('终端草稿串到新标签')
+      await click('终端 1')
+      if($('.shellInputField').value!=='echo draft'||document.activeElement!==$('.shellInputField'))throw Error('切回终端未恢复草稿和焦点')
       return
     }
     if(location.hash.startsWith('#fileDrawer')){

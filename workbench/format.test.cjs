@@ -525,3 +525,16 @@ test('图片链接保留文件入口，整条回复和流式更新按路径去�
   assert.match(renderMarkdown('[图](file:///C:/Temp/test.svg)', 7), /path=C%3A%2FTemp%2Ftest.svg/)
   assert.doesNotMatch(renderMarkdown('drawing.svg `drawing.svg` [源码](drawing.svg:2) [外部](https://example.com/a.svg)', 7), /<img/)
 })
+
+test('终端仅将未换行的末行作为行内提示符，保留转义和搜索结果', () => {
+  const {renderAnsiLogs}=loadFormat()
+  const render=(text,q='')=>renderAnsiLogs(text,q,false,100,{terminal:true})
+  const out=render('done\r\nPS D:\\DevDeck> ')
+  assert.match(out.html,/done/)
+  assert.doesNotMatch(out.html,/DevDeck/)
+  assert.match(out.promptHtml,/DevDeck&gt;/)
+  assert.equal(out.plain,'done\nPS D:\\DevDeck> ')
+  assert.ok(!render('done\n').promptHtml)
+  assert.ok(!render('done\nPS > ','done').promptHtml)
+  assert.doesNotMatch(render('<img onerror=x>').promptHtml,/<img/)
+})

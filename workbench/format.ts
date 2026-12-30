@@ -453,18 +453,21 @@ export function renderMarkdown(source: string, session = 0, allowRun = false): s
   return renderChatImages(linkCommits(markdownBlocks(source, session, undefined, allowRun), source), session).join('')
 }
 
-// 只允许明确标注终端语言的单行命令，排除提示符、注释和隐藏控制字符。
+// PowerShell 可整段解析，其他终端仍限单行。折叠内容不提供执行入口。
 function commandButton(lang: string, code: string, session: number): string {
-  const line = code.trim()
-  if (!line || /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(code) ||
-      /^(?:#|::|rem(?:\s|$)|\$\s|PS [^>]*>|[a-z]:\\[^>]*>)/i.test(line)) return ''
+  if (/[\x00-\x09\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(code)) return ''
   const kind = lang.toLowerCase()
   const shell = /^(powershell|pwsh|ps1)$/.test(kind) ? 'powershell'
     : /^(cmd|bat|batch)$/.test(kind) ? 'cmd'
     : /^(bash|sh|gitbash|git-bash)$/.test(kind) ? 'gitbash'
     : kind === 'shell' ? 'default' : ''
-  if (!shell) return ''
-  return `<button type="button" class="codeRunBtn" data-shell="${shell}" data-session="${session}" title="在当前项目终端执行">▶ 执行</button>`
+  if (!shell || (shell !== 'powershell' && code.includes('\n'))) return ''
+  const lines = code.split('\n')
+  if (lines.length > previewLines || !lines.some(line => line.trim() && !line.trimStart().startsWith('#')) ||
+      lines.some(line => /^(?:::|rem(?:\s|$)|\$\s|PS [^>]*>|[a-z]:\\[^>]*>)/i.test(line.trim()))) return ''
+  const attrs = `type="button" class="codeRunBtn" data-shell="${shell}" data-session="${session}"`
+  const admin = shell === 'powershell' ? `<button ${attrs} data-admin="1" title="在独立的管理员 PowerShell 窗口运行">管理员运行</button>` : ''
+  return `<button ${attrs} title="在当前项目终端执行">▶ 执行</button>` + admin
 }
 
 export type StreamCode = { raw: string; lang: string; lines: number; preview: string }
@@ -1249,6 +1252,7 @@ export type ErrorGroup = {
 }
 
 export type LogRenderOptions = {
+  terminal?: boolean
   levelFilter?: 'all' | 'err' | 'warn' | 'warnOnly' | 'info'
   foldDuplicates?: boolean
   linkFiles?: boolean
@@ -1285,6 +1289,7 @@ export function parseLogTimestamp(line: string, nowMs: number): number | null {
 }
 
 export type RenderedLogs = {
+  promptHtml?: string
   html: string
   plain: string
   total: number
@@ -1387,6 +1392,7 @@ export function renderAnsiLogs(
   const start = plain.length > capacity ? plain.length % capacity : 0
   const sliced = start ? kept.slice(start).concat(kept.slice(0, start)) : kept
   const ansiState = createAnsiState()
+  let promptHtml: string | undefined
   const html = sliced
     .map(item => {
       const cls = [
@@ -1395,12 +1401,19 @@ export function renderAnsiLogs(
         item.continuation ? 'log-cont' : '',
       ].filter(Boolean).join(' ')
       const badge = item.repeat > 1 ? `<span class="logRepeatTag">×${item.repeat}</span>` : ''
-      return `<div class="${cls}" data-line="${item.no}">${renderAnsiLineHtml(item.raw, item.clean, matcher, linkFiles, opts.projectDir, ansiState)}${badge}</div>`
+      const content = renderAnsiLineHtml(item.raw, item.clean, matcher, linkFiles, opts.projectDir, ansiState) + badge
+      // Shell 的提示符通常没有换行。保留 ANSI 状态，让输入紧跟最后一段输出。
+      if (opts.terminal && item.no === allLines.length && !raw.endsWith('\n')) {
+        promptHtml = content
+        return ''
+      }
+      return `<div class="${cls}" data-line="${item.no}">${content}</div>`
     })
     .join('')
   const errorGroups = [...groupMap.values()].sort((a, b) => b.count - a.count).slice(0, 8)
   return {
     html,
+    promptHtml,
     plain: plain.join('\n'),
     total: allLines.length,
     matched: plain.length,
