@@ -56,6 +56,8 @@ func TestCodexVerification(t *testing.T) {
 func TestCodexVerificationBroaderRetry(t *testing.T) {
 	dir, ok, fail := t.TempDir(), 0, 1
 	for _, tc := range []struct{ failed, retry, unrelated string }{
+		{`.\.tools\go\bin\go.exe test -run 'Test(CompletionCheck|Relay)'`, `.\.tools\go\bin\gofmt.exe -w agents.go relay_test.go; .\.tools\go\bin\go.exe test -run 'Test(CompletionCheck|Relay)'`, `.\.tools\go\bin\go.exe test -run 'TestRelay'`},
+		{`.\.tools\go\bin\go.exe test -run '^TestRelayProjectPermissions$'`, `.\.tools\go\bin\go.exe test -run 'Test(CompletionCheck|Relay)'`, `.\.tools\go\bin\go.exe test -run 'Test(CompletionCheck|RelayOther)'`},
 		{`D:\Orvix\.tools\go\bin\go.exe test -v -run "TestShellWndProcFrameless" D:\Orvix`, `D:\Orvix\.tools\go\bin\go.exe test -v -run "TestShell|TestDashboardWallpaper" D:\Orvix`, `D:\Orvix\.tools\go\bin\go.exe test -v -run "TestDashboardWallpaper" D:\Orvix`},
 		{`node --test --test-name-pattern "窗口聚焦" panel.test.cjs`, `node --test --test-name-pattern "回调|窗口聚焦|无边框" panel.test.cjs`, `node --test --test-name-pattern "窗口聚焦" other.test.cjs`},
 		{`go test -run 'TestA|TestB' .`, "go test .", "go test -run TestA ."},
@@ -69,6 +71,29 @@ func TestCodexVerificationBroaderRetry(t *testing.T) {
 		if v := tests.record(dir, dir, tc.retry, "completed", "", &ok); v == nil || v.Status != "passed" {
 			t.Errorf("扩大范围复测后仍失败 %s: %+v", tc.retry, v)
 		}
+	}
+}
+
+func TestCodexVerificationFormattedRetry(t *testing.T) {
+	dir, ok, fail := t.TempDir(), 0, 1
+	var tests codexTests
+	const suite = `.\.tools\go\bin\go.exe test -run 'Test(CompletionCheck|Relay)'`
+	const single = `.\.tools\go\bin\go.exe test -run '^TestRelayProjectPermissions$'`
+	const format = `.\.tools\go\bin\gofmt.exe -w agents.go relay_test.go; `
+	for _, cmd := range []string{suite, single} {
+		if v := tests.record(dir, dir, cmd, "failed", "", &fail); v == nil || v.Status != "failed" {
+			t.Fatal(v)
+		}
+	}
+	for _, cmd := range []string{format + suite + "; echo ok", format + suite + " | echo", "echo ok; " + suite} {
+		if v := tests.record(dir, dir, cmd, "completed", "", &ok); v != nil {
+			t.Fatal(cmd, v)
+		}
+	}
+	var e agentEvent
+	tests.verify(&e, dir, dir, format+suite, "completed", "", &ok)
+	if e.verification == nil || e.verification.Status != "passed" || e.testPassed || len(tests.failures) != 0 {
+		t.Fatal("应清除两次失败，但组合命令不能授权工作树自动应用", e.verification, e.testPassed)
 	}
 }
 

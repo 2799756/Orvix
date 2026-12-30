@@ -32,7 +32,10 @@ type failedTest struct {
 	names  []string
 }
 
-var testSelector = regexp.MustCompile(`^([^\s'"]+ (?:test|--test)(?: -v)?) (-run|--test-name-pattern)[ =](?:"([\pL\pN_ |]+)"|'([\pL\pN_ |]+)'|([\pL\pN_]+))((?: [^\s'"]+)*)$`)
+var testSelector = regexp.MustCompile(`^([^\s'"]+ (?:test|--test)(?: -v)?) (-run|--test-name-pattern)[ =](?:"([^"]+)"|'([^']+)'|([\pL\pN_]+))((?: [^\s'"]+)*)$`)
+var simpleSelector = regexp.MustCompile(`^[\pL\pN_ ]+(?:\|[\pL\pN_ ]+)*$`)
+var goGroup = regexp.MustCompile(`^([\pL\pN_]*)\(([\pL\pN_]+(?:\|[\pL\pN_]+)+)\)$`)
+var goExact = regexp.MustCompile(`^\^[\pL\pN_]+\$$`)
 
 // 只推断纯文本名称和简单分支的包含关系，复杂正则仍要求原命令复测。
 func testScope(root, name, cmd string) ([32]byte, []string) {
@@ -41,8 +44,22 @@ func testScope(root, name, cmd string) ([32]byte, []string) {
 		m := testSelector.FindStringSubmatch(cmd)
 		if m != nil && (name == "go" && m[2] == "-run" || name == "node" && m[2] == "--test-name-pattern") &&
 			!strings.Contains(m[6], " -") {
-			names = strings.Split(m[3]+m[4]+m[5], "|")
-			cmd = m[1] + m[6]
+			filter := m[3] + m[4] + m[5]
+			switch {
+			case simpleSelector.MatchString(filter):
+				names = strings.Split(filter, "|")
+			case name == "go" && goExact.MatchString(filter):
+				names = []string{filter}
+			case name == "go":
+				if group := goGroup.FindStringSubmatch(filter); group != nil {
+					for _, suffix := range strings.Split(group[2], "|") {
+						names = append(names, group[1]+suffix)
+					}
+				}
+			}
+			if len(names) > 0 {
+				cmd = m[1] + m[6]
+			}
 		}
 	}
 	return sha256.Sum256([]byte(root + "\x00" + cmd)), names
@@ -83,18 +100,20 @@ func sandboxProblem(raw string) bool {
 }
 
 var (
-	checkPrefix = regexp.MustCompile(`(?i)^git\s+diff\s+--check\s*;\s*`)
-	tailFilter  = regexp.MustCompile(`(?i)\s*(?:2>&1\s*)?\|\s*Select-Object\s+-Last\s+[1-9][0-9]*$`)
-	plainTest   = regexp.MustCompile(`^(?:[^'"\x60$;&|<>(){}#\r\n]+|'[^'\r\n]*'|"[^"$\x60\r\n]*")+$`)
-	nodeSummary = regexp.MustCompile(`(?m)^[#ℹ] pass (\d+)\r?\n[#ℹ] fail (\d+)\r?\n[#ℹ] cancelled (\d+)\r?$`)
+	checkPrefix  = regexp.MustCompile(`(?i)^git\s+diff\s+--check\s*;\s*`)
+	formatPrefix = regexp.MustCompile(`(?i)^(?:[.\w/\\-]+[/\\])?gofmt(?:\.exe)?\s+-w(?:\s+[.\w/\\-]+\.go)+\s*;\s*`)
+	tailFilter   = regexp.MustCompile(`(?i)\s*(?:2>&1\s*)?\|\s*Select-Object\s+-Last\s+[1-9][0-9]*$`)
+	plainTest    = regexp.MustCompile(`^(?:[^'"\x60$;&|<>(){}#\r\n]+|'[^'\r\n]*'|"[^"$\x60\r\n]*")+$`)
+	nodeSummary  = regexp.MustCompile(`(?m)^[#ℹ] pass (\d+)\r?\n[#ℹ] fail (\d+)\r?\n[#ℹ] cancelled (\d+)\r?$`)
 )
 
-// verificationCommand 只拆除已知检查前缀和末尾过滤器，保留引号内的测试正则。
+// verificationCommand 只拆除已知检查、格式化前缀和末尾过滤器，保留引号内的测试正则。
 func verificationCommand(command string) (string, bool) {
 	if cmd := directCommand(command); cmd != "" {
 		return cmd, false
 	}
 	body := checkPrefix.ReplaceAllString(commandBody(command), "")
+	body = formatPrefix.ReplaceAllString(body, "")
 	cmd := tailFilter.ReplaceAllString(body, "")
 	if !plainTest.MatchString(cmd) {
 		return "", false
