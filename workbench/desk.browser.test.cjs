@@ -282,6 +282,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         return new Response(JSON.stringify({Answer:'**结论** '+requests.length}))
       }
       const field=()=>$('.sideChat textarea')
+      if($('.topBtn[aria-label="侧聊"]'))throw Error('顶部工具栏出现侧聊入口')
       input($('.composerInput'),'已有草稿')
       const selectWord=async menu=>{
         const body=$('.msgItem.isAgent .mdBody'),node=body.querySelector('p')?.firstChild||body.firstChild
@@ -297,19 +298,23 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         const b=button.getBoundingClientRect()
         if(!button.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)))throw Error('提问被遮挡')
         button.click();await wait()
-        if($('.sideQuote span')?.textContent!=='登录页'||requests.length)throw Error('选词引用异常')
+        if($('.sideQuote span')?.textContent!=='登录页')throw Error('选词引用异常')
       }
       await selectWord(false)
+      const panel=$('.sideChat')
+      if(!panel.querySelector('.sideChatEmpty')||panel.scrollWidth>panel.clientWidth+1||panel.scrollHeight>panel.clientHeight+1)throw Error('侧聊空态或布局异常')
       input(field(),'保留问题')
       await click('移除引用')
       await click('收起侧聊')
       await selectWord(true)
+      if(requests.length)throw Error('选词意外发送')
       if(field().value!=='保留问题')throw Error('选词覆盖草稿')
       if(document.activeElement!==field())throw Error('侧聊焦点')
       const send=async text=>{input(field(),text);await wait();$('.sideChat footer > button').click();await wait()}
       await send('为什么？')
       if(!requests[0].Question.includes('登录页')||!requests[0].Question.includes('为什么？')||$('.sideQuote'))throw Error('侧聊未携带选词')
       await send('再解释一下')
+      if($('.sideQuestion blockquote')?.textContent!=='登录页'||$('.sideChatEmpty')||Object.keys(requests[1].History[0]).length!==2)throw Error('侧聊引用排版或历史字段错误')
       if(requests[1].ID!==1||requests[1].History[0].Answer!=='**结论** 1'||sends.length)throw Error('上下文隔离')
       await send('失败')
       if(field().value!=='失败'||!$('.sideChat [role=alert]'))throw Error('拒发恢复')
@@ -317,7 +322,8 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       $('.sideChat footer > button').click();await wait()
       if(field().value!=='等待')throw Error('取消恢复')
       await click('收起侧聊')
-      await click('侧聊')
+      if(document.activeElement!==$('.composerInput'))throw Error('收起侧聊未恢复焦点')
+      await selectWord(false)
       if(field().value!=='等待'||$('.composerInput').value!=='已有草稿')throw Error('草稿串话')
       await click('带回主输入框')
       if(!$('.composerInput').value.startsWith('已有草稿')||!$('.composerInput').value.includes('**结论** 1')||sends.length||document.activeElement!==$('.composerInput'))throw Error('带回失败')

@@ -2,14 +2,13 @@
 import type {PanelState} from './panel'
 import type {createApi} from './api'
 
-type Turn = {Question:string; Answer:string}
+type Turn = {Question:string; Answer:string; quote:string; prompt:string; lead:string}
 type Side = {open:boolean; text:string; quote:string; turns:Turn[]; pending:string; error:string; request?:AbortController}
 
 export function createSideChat(state:PanelState, api:ReturnType<typeof createApi>, closeChild:()=>void){
   const chats=reactive(new Map<number,Side>())
   const sideInput=ref<HTMLTextAreaElement>()
   const sideHistory=ref<HTMLElement>()
-  const sideToggle=ref<HTMLButtonElement>()
   const sideAsk=ref<HTMLButtonElement>()
   const canSide=computed(()=>!state.paneID && !state.active.value?.Detached &&
     state.saved.value.some(s=>s.ID===state.current.value && !s.ParentID && s.Status!=='已归档'))
@@ -58,25 +57,27 @@ export function createSideChat(state:PanelState, api:ReturnType<typeof createApi
     item.open=!!quote || !item.open
     if(quote)item.quote=quote
     if(item.open)scrollSide(item)
-    nextTick(()=> (item.open?sideInput:sideToggle).value?.focus())
+    nextTick(()=> (item.open?sideInput:state.editor).value?.focus())
   }
   async function sendSide(){
     const item=side.value, session=state.active.value
     const text=item?.text.trim()
-    const Question=item?.quote ? '> '+item.quote.replaceAll('\n','\n> ')+'\n\n'+(text||'请结合主对话解释这段内容。') : text
-    if(!item || !session || !Question || item.request)return
+    const prompt=text||(item?.quote?'请结合主对话解释这段内容。':'')
+    if(!item || !session || !prompt || item.request)return
+    const quote=item.quote, lead=session.Lead
+    const Question=quote ? '> '+quote.replaceAll('\n','\n> ')+'\n\n'+prompt : prompt
     const request=new AbortController()
     item.request=request
-    item.pending=Question
+    item.pending=prompt
     item.error=''
     scrollSide(item)
     try{
       const {Answer}=await api.apiRequest<{Answer:string}>('/api/chat/side','POST',{
-        ID:session.ID,Project:session.Project,Question,History:item.turns.slice(-12)
+        ID:session.ID,Project:session.Project,Question,History:item.turns.slice(-12).map(({Question,Answer})=>({Question,Answer}))
       },request.signal)
       if(!Answer?.trim())throw Error('侧聊未返回内容')
       if(!request.signal.aborted){
-        item.turns.push({Question,Answer})
+        item.turns.push({Question,Answer,quote,prompt,lead})
         item.quote=item.text=''
       }
     }catch(err){
@@ -101,5 +102,5 @@ export function createSideChat(state:PanelState, api:ReturnType<typeof createApi
     if(panel && getComputedStyle(panel).position==='absolute')side.value.open=false
     nextTick(()=>state.editor.value?.focus())
   }
-  return {sideChat:side,sideInput,sideHistory,sideToggle,sideAsk,sideSelection,showSideAsk,canSide,toggleSide,sendSide,sideKey,bringSide}
+  return {sideChat:side,sideInput,sideHistory,sideAsk,sideSelection,showSideAsk,canSide,toggleSide,sendSide,sideKey,bringSide}
 }

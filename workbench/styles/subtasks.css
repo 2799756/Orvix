@@ -230,19 +230,34 @@
   min-width:0; border-left:1px solid var(--line); background:var(--surface);
   font-size:var(--fs-sm); color:var(--ink);
 }
-.sideChat header { display:flex; align-items:center; gap:10px; padding:8px 12px 8px 16px; border-bottom:1px solid var(--line); }
-.sideChat header span, .sideHint { color:var(--muted); font-size:var(--fs-xs); line-height:1.65; }
-.sideChat header button { margin-left:auto; font-size:20px; }
+.sideChat header { display:flex; align-items:center; gap:8px; padding:8px 12px 8px 16px; border-bottom:1px solid var(--line); }
+.sideChat header strong { font-size:var(--fs-base); flex:none; }
+.sideChat header span, .sideHint, .sideChatEmpty { color:var(--muted); font-size:var(--fs-xs); line-height:1.65; }
+.sideChat header button { margin-left:auto; flex:none; }
+.sideModel { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sideReadOnly { padding:1px 7px; background:var(--surface-2); border-radius:6px; flex:none; }
+.sideChat svg:not(.mdBody svg) { fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+.sideChatEmpty { display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; min-height:100%; padding:12px 0; }
+.sideChatEmpty svg { width:42px; height:42px; padding:9px; border-radius:14px; background:var(--blue-soft); color:var(--blue); }
+.sideChatEmpty strong { margin:12px 0 5px; font-size:var(--fs-base); color:var(--ink); }
 .sideHistory { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:16px; overflow-wrap:anywhere; }
 .sideHistory article { margin-bottom:22px; }
-.sideHistory .textBtn { margin-top:8px; font-size:var(--fs-xs); }
-.sideQuestion { white-space:pre-wrap; margin:0 0 12px auto; width:fit-content; max-width:92%; padding:8px 12px; border-radius:14px 14px 4px 14px; background:var(--blue-soft); line-height:1.6; }
-.sideChat footer { display:flex; flex-direction:column; align-items:end; padding:9px; margin:10px; border:1px solid var(--line); background:var(--surface); border-radius:14px; }
-.sideChat footer:focus-within { border-color:var(--blue); }
+.sideHistory .textBtn { margin:8px 0 0 -6px; color:var(--muted); font-size:var(--fs-xs); }
+.sideQuestion { white-space:pre-wrap; margin:0 0 14px auto; width:fit-content; max-width:92%; padding:8px 12px; border-radius:12px; background:var(--bubble-bg); line-height:1.6; }
+.sideQuestion blockquote { margin:0 0 6px; border-left:2px solid var(--blue); padding-left:8px; color:var(--ink-2); font-size:var(--fs-xs); }
+.sideAuthor { font-weight:600; font-size:var(--fs-xs); color:var(--blue); margin-bottom:5px; }
+.sideHistory .mdBody { padding:0; line-height:1.7; user-select:text; }
+.sideHistory .mdBody > :first-child { margin-top:0; }
+.sideHistory .mdBody > :last-child { margin-bottom:0; }
+.sideChat footer { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:9px; margin:0 12px 12px; border:1px solid var(--line); background:var(--surface); border-radius:14px; box-shadow:var(--shadow-rim); }
+.sideChat footer > button { margin-left:auto; border-radius:9px; }
+.sideChat footer .sideHint { margin-left:4px; }
+.sideChat footer:focus-within { border-color:color-mix(in srgb,var(--blue) 62%,var(--line)); box-shadow:0 0 0 3px var(--blue-soft); }
 .sideAsk { position:fixed; inset:auto; margin:0; padding:6px 11px; background:var(--surface); color:var(--blue); border:1px solid var(--line); border-radius:9px; box-shadow:var(--shadow-card); font-size:var(--fs-sm); }
-.sideQuote { display:flex; align-items:center; gap:6px; width:100%; margin-bottom:6px; padding:4px 6px; background:var(--blue-soft); border-left:3px solid var(--blue); border-radius:4px; }
-.sideQuote span { flex:1; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }
-.sideChat textarea { width:100%; resize:none; font:inherit; line-height:1.6; color:inherit; background:none; border:none; outline:none; padding:3px; }
+.sideQuote { display:flex; align-items:center; gap:7px; width:100%; min-width:0; padding:6px 5px 6px 9px; background:var(--blue-soft); border-radius:8px; }
+.sideQuote svg { width:16px; height:16px; color:var(--blue); }
+.sideQuote span { flex:1; min-width:0; line-height:1.55; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }
+.sideChat textarea { width:100%; min-width:0; resize:none; field-sizing:content; min-height:3.6em; max-height:min(20vh,10em); font:inherit; line-height:1.6; color:inherit; background:none; border:none; outline:none; padding:3px; }
 @container chatSplit (max-width: 750px) {
   .sideChat { position:absolute; inset:0; z-index:5; background:var(--surface-solid,Canvas); }
   .chatMainColumn:has(~ .sideChat) { visibility:hidden; }
