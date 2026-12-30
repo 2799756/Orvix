@@ -4,6 +4,7 @@ import { confirmAction } from './confirm'
 import { useHistoryWindow } from './history'
 import { useHistoryPages } from './historyPages'
 import {uploadAttachment,previewAttachment} from './attachments'
+import {createPasteEditor,needsUpload,pastedFile,savePastes} from './pasteDraft'
 import { isSteer, maxAttachments, standaloneChat } from './types'
 import { formatModelName } from './modelNames'
 import { createRelays } from './relays'
@@ -3309,6 +3310,25 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   // 统一处理选择、粘贴和内置浏览器截图，整批检查通过后再写入草稿。
   const uploadErrors=new WeakMap<Draft,string>()
+  const pasteEditor=createPasteEditor(draft,showToast)
+  const pasteLocked=computed(()=>draft.value?.loading||pending.value.has(current.value)||state.channel.submitting.has(current.value))
+
+  async function preparePastes(d:Draft){
+    const text=d.text,files=[...d.files],images=[...d.images]
+    try{
+      await savePastes(d)
+      if(notice.value===uploadErrors.get(d))notice.value=''
+      uploadErrors.delete(d)
+      return draft.value===d && d.text===text && files.length===d.files.length && files.every((f,i)=>f===d.files[i])
+        && images.length===d.images.length && images.every((img,i)=>img===d.images[i])
+    }catch(e){
+      const error=e instanceof Error?e.message:String(e)
+      const message=/Failed to fetch/i.test(error)?'附件上传失败，请检查连接后重试':error
+      if(draft.value===d){notice.value=message;uploadErrors.set(d,message)}
+      else showToast('原会话附件添加失败，'+message)
+      return false
+    }
+  }
   async function attachFiles(files?:FileList | Blob[] | null) {
     const d = draft.value
     if (!files?.length || !d || d.loading || !active.value || active.value.Detached) return false
@@ -3413,7 +3433,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const raw=e.clipboardData?.getData?.('text/plain')||''
     if(!e.clipboardData?.files?.length&&draft.value&&(raw.length+draft.value.text.length-((editor.value?.selectionEnd??0)-(editor.value?.selectionStart??0))>4000||/[A-Za-z0-9+/=_-]{2048}/.test(raw))){
       e.preventDefault()
-      void attachFiles([new File([raw],'粘贴文本.txt',{type:'text/plain'})])
+      const d=draft.value
+      if(!active.value||active.value.Detached||d.loading)return showToast('当前无法添加附件')
+      if(d.files.length+d.images.length>=maxAttachments)return showToast('每条消息最多附加 '+maxAttachments+' 个文件（含图片）')
+      d.files.push(pastedFile(raw))
       return
     }
     const file = e.clipboardData?.files
@@ -3851,7 +3874,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       instances.refreshSecondaryQuota(name)
     }
   })
-  const controls={relay,switchAccount,findOpen,findField,toggleFind,promptOptions,folderInput,readSelection,dismissComposerMenus,directories,filePicker,pickFiles,attachFile,attachFiles,lightbox,customPrompts,promptHistory,addPrompt,deletePrompt,usePrompt,onlyMatches,highlightJump,visibleMessages,showLiveHead,matchIndex,jumpMessage,trackScroll,scrollBottom,scrollLocked,atBottom,agentUsage,canRefreshQuota,quotaRefreshing,quotaRefreshTitle,refreshActiveQuota}
+  const controls={...pasteEditor,pasteLocked,relay,switchAccount,findOpen,findField,toggleFind,promptOptions,folderInput,readSelection,dismissComposerMenus,directories,filePicker,pickFiles,attachFile,attachFiles,lightbox,customPrompts,promptHistory,addPrompt,deletePrompt,usePrompt,onlyMatches,highlightJump,visibleMessages,showLiveHead,matchIndex,jumpMessage,trackScroll,scrollBottom,scrollLocked,atBottom,agentUsage,canRefreshQuota,quotaRefreshing,quotaRefreshTitle,refreshActiveQuota}
   const paths = ref<string[] | null>(null)
   const cursor = ref(0)
   const projectCommands = new Set(['/diff', '/review', '/log', '/test'])
@@ -4171,6 +4194,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if(accountIssue.value){notice.value=accountIssue.value.message;return}
     const rawPrompt = draftPrompt(d)
     if (s.Detached || rawPrompt === undefined || busy(s)) return
+    if(needsUpload(d)){
+      if(await preparePastes(d)&&active.value?.ID===s.ID)return send(active.value,fallback)
+      return
+    }
     const prompt=rawPrompt
     if(prompt === undefined)return
     agentPopover.value = false
@@ -5121,11 +5148,16 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   // 等待后台确认入队后再清空对应草稿，切换会话不改变执行状态。
-  async function enqueueFollow(s: Session, steer = false, promptOverride?: string) {
+  async function enqueueFollow(s: Session, steer = false, promptOverride?: string):Promise<void> {
     const d = draft.value
     const rawPrompt = draftPrompt(d, promptOverride)
     if (s.ID !== current.value || s.Detached || !busy(s) || submitting.has(s.ID) ||
         s.Progress === '正在停止' || rawPrompt === undefined || (steer ? !canSteer.value || steerBlock.value : followBlock.value)) return
+    if(needsUpload(d)){
+      const turn=s.SendID
+      if(await preparePastes(d)&&active.value?.ID===s.ID&&active.value.SendID===turn)return enqueueFollow(active.value,steer,promptOverride)
+      return
+    }
     const prompt=rawPrompt
     if(prompt === undefined)return
     const FollowID = ++serial

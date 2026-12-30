@@ -155,6 +155,19 @@
 }
 .attachFileChip button svg { width: 10px; height: 10px; }
 .attachFileChip button:hover { background: var(--red-soft); color: var(--red); }
+.pasteEditor {
+  display: block; width: 100%; min-width: 0; max-height: min(20vh, 160px); resize: none;
+  margin: 0 0 8px; padding: 7px 9px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  color: var(--ink); background: var(--surface-2); font: var(--fs-sm)/1.5 var(--font-mono);
+}
+.pasteEditor:focus { border-color: var(--blue); outline: none; }
+.deskSides:has(>section:nth-of-type(2)) .composerCard:not(.fullscreen) .pasteEditor {
+  max-height: min(6vh, 54px); padding-block: 4px;
+}
+.deskSides:has(>section:nth-of-type(2)) .composerCard:not(.fullscreen):has(.pasteEditor) .composerInput { max-height: 30px; }
+.deskSides:has(>section:nth-of-type(2)) .composerCard:not(.fullscreen):has(.pasteEditor) .attachStrip {
+  margin-bottom: 4px; padding-bottom: 4px; max-height: 36px;
+}
 
 /* 软件全局底部状态栏（苹果静谧底栏）：承接侧栏视觉收口，以柔和微胶囊收纳分支、上下文、用量与多窗口额度。 */
 .appStatusBar {

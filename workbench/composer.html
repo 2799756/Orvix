@@ -282,8 +282,16 @@
                       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
                     </button>
                   </div>
-                  <span v-for="(path,i) in draft.files" :key="i" class="attachFileChip"><button v-if="desk.quoteTitle(path)" class="quoteLink" :title="'查看引用快照 · '+desk.quoteTitle(path)" @click="path.ID?viewResource(path,false,()=>desk.viewQuote(path)):desk.viewQuote(path)">@{{desk.quoteTitle(path)}}</button><button v-else-if="typeof path!=='string'" class="quoteLink" :title="path.Name" @click="viewResource(path)">{{ path.Name }}</button><span v-else class="attachFileName">{{ typeof path==='string' ? path : path.Name }}</span><button :title="desk.quoteTitle(path)?'移除引用':'移除文件'" :aria-label="desk.quoteTitle(path)?'移除引用':'移除文件'" @click="draft.files.splice(i,1)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button></span>
+                  <span v-for="(path,i) in draft.files" :key="'file-'+i" class="attachFileChip">
+                    <button v-if="isPaste(path)" type="button" class="quoteLink pasteToggle" :aria-expanded="editingPaste===path"
+                      :title="editingPaste===path?'收起粘贴文本':'展开编辑粘贴文本'" :disabled="draft.loading && editingPaste!==path"
+                      @click="togglePaste(path,$event.currentTarget)">{{ path.Name }} {{ editingPaste===path?'收起':'编辑' }}</button>
+                    <button v-else-if="desk.quoteTitle(path)" class="quoteLink" :title="'查看引用快照 · '+desk.quoteTitle(path)" @click="path.ID?viewResource(path,false,()=>desk.viewQuote(path)):desk.viewQuote(path)">@{{desk.quoteTitle(path)}}</button><button v-else-if="typeof path!=='string'" class="quoteLink" :title="path.Name" @click="viewResource(path)">{{ path.Name }}</button><span v-else class="attachFileName">{{ typeof path==='string' ? path : path.Name }}</span><button :title="desk.quoteTitle(path)?'移除引用':'移除文件'" :aria-label="desk.quoteTitle(path)?'移除引用':'移除文件'" @click="draft.files.splice(i,1)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button>
+                  </span>
                 </div>
+                <textarea v-if="editingPaste" class="pasteEditor" v-model="pasteText" rows="5" :readonly="pasteLocked||desk.saving"
+                  aria-label="编辑粘贴文本" placeholder="输入粘贴文本" @keydown.esc.stop.prevent="!$event.isComposing && closePaste()"
+                  @keydown.ctrl.s.prevent.stop="!$event.isComposing && desk.stash()" @keydown.stop></textarea>
                 <textarea style="transition:height .12s ease"
                   ref="editor"
                   class="composerInput" :class="{compact:active.Messages?.length}"

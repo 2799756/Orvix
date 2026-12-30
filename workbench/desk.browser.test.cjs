@@ -1355,6 +1355,34 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       box.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
       await wait()
       if(box.value!=='保留这段需求'||!$('.attachStrip').textContent.includes('粘贴文本.txt'))throw Error('长文本未转为附件')
+      const chipEdit=$('.pasteToggle')
+      if(!chipEdit||chipEdit.getAttribute('aria-expanded')!=='false')throw Error('长粘贴应默认折叠')
+      chipEdit.click();await wait()
+      const edit=$('.pasteEditor')
+      if(edit!==document.activeElement||edit.value!=='超长粘贴'.repeat(3000))throw Error('未聚焦完整粘贴正文')
+      edit.value='编辑后的附件内容'.repeat(1000)
+      edit.dispatchEvent(new Event('input',{bubbles:true}))
+      edit.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))
+      await wait()
+      if($('.pasteEditor')||document.activeElement!==chipEdit||box.value!=='保留这段需求')throw Error('收起粘贴文本焦点或草稿错误')
+      chipEdit.click();await wait()
+      if($('.pasteEditor').value!==edit.value)throw Error('重新展开丢失修改')
+      $('.pasteEditor').dispatchEvent(new KeyboardEvent('keydown',{key:'s',ctrlKey:true,bubbles:true,cancelable:true}));await wait()
+      if(box.value||$('.pasteEditor')||stashes.get('p')[0].Files[1].Text||!stashes.get('p')[0].Files[1].ID)throw Error('暂存粘贴文本错误')
+      await click('暂存草稿')
+      $('.deskList .deskRow').click();await wait()
+      $('.pasteToggle').click();await wait()
+      if($('.pasteEditor')?.value!==edit.value)throw Error('暂存恢复丢失粘贴文本')
+      const finalText=edit.value+'最终修改'
+      input($('.pasteEditor'),finalText);await wait()
+      const uploadFetch=window.fetch
+      window.fetch=(url,opt)=>String(url).startsWith('/api/chat/attachment?')?Promise.reject(Error('Failed to fetch')):uploadFetch(url,opt)
+      $('.sendBtn').click();await wait()
+      if(sends.length||$('.pasteEditor')?.value!==finalText||box.value!=='保留这段需求')throw Error('上传失败未保留草稿')
+      window.fetch=uploadFetch
+      $('.sendBtn').click();await wait()
+      const request=JSON.parse(sends.at(-1)).Request
+      if(request.Prompt!=='保留这段需求'||request.UploadedFiles.length!==2||request.UploadedFiles[1].Text||!request.UploadedFiles[1].ID||await window.uploads.at(-1).text()!==finalText)throw Error('未发送最新粘贴内容或污染正文')
       return
     }
     if(location.hash==='#reference')return
@@ -1520,10 +1548,19 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       window.workbenchCommand=async cmd=>{sent.push(cmd)}
       const fields=document.querySelectorAll('.deskSides .composerInput')
       input(fields[0],'只发往第四个对话');await wait()
+      const data=new DataTransfer()
+      data.setData('text/plain','副屏附件'.repeat(1500))
+      fields[1].dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+      await wait()
+      $('.deskSides .pasteToggle').click();await wait()
+      input($('.deskSides .pasteEditor'),'排队编辑');await wait()
       for(const field of [fields[0],fields[0],fields[1]])field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))
       await wait()
       window.workbenchCommand=original
       if(sent.length!==2||sent[0].ID!==4||!sent[0].KeepSelection||sent[0].Request.Prompt!=='只发往第四个对话'||sent[1].ID!==2||sent[1].Action!=='enqueueFollow'||box.value!=='保留这段需求')throw Error('分屏发送路由错误 '+JSON.stringify(sent))
+      if(!sent[1].Request.UploadedFiles[0]?.ID||await window.uploads.at(-1).text()!=='排队编辑')throw Error('分屏排队未提交已编辑的粘贴附件')
+      const sidePaste=$('.deskSides .pasteEditor').closest('.deskBody')
+      if(sidePaste.querySelector('.sendBtn').getBoundingClientRect().bottom>sidePaste.getBoundingClientRect().bottom)throw Error('长粘贴遮挡分屏操作')
       return
     }
     await click('移出分屏')

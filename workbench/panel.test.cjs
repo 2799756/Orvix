@@ -2968,6 +2968,29 @@ test('运行中附件引导失败后可排队并恢复编辑',async()=>{
   assert.equal(vm.draft.files[1].ID,'test-id')
 })
 
+test('长粘贴附件发送中切换会话不会误发，再次发送复用原草稿附件',async()=>{
+  const uploads=[]
+  const {vm,push,actions,sandbox}=panel((url,opt)=>{
+    if(String(url).startsWith('/api/chat/attachment?'))uploads.push(opt.body)
+    return mockUpload(url,opt)
+  })
+  Object.assign(sandbox,{Blob})
+  const a={...vm.active,ID:31,Status:'已完成'},b={...a,ID:32}
+  push([a,b]);vm.select(a)
+  const text='保留全部粘贴内容'.repeat(600)
+  vm.pasteImage({clipboardData:{getData:()=>text},preventDefault(){}})
+  const pending=vm.send(vm.active)
+  vm.select(b)
+  await pending
+  assert.equal(vm.draft.files.length,0)
+  assert.ok(!actions.some(x=>x.Action==='send'))
+  vm.select(a)
+  await vm.send(vm.active)
+  assert.equal(uploads.length,1)
+  assert.equal(await uploads[0].text(),text)
+  assert.equal(actions.at(-1).Request.UploadedFiles[0].ID,'test-id')
+})
+
 test('上传切换会话保留原草稿，重试清除上传错误，编辑重发恢复附件',async()=>{
   const {vm,push}=panel(mockUpload)
   const a={...vm.active,ID:31,Status:'已完成'},b={...a,ID:32}

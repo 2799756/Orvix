@@ -5,6 +5,7 @@ import type {createChat} from './chat'
 import type {createServices} from './services'
 import type {Draft,Session,Message,ContextMenuItem} from './types'
 import {uploadAttachment} from './attachments'
+import {needsUpload,savePastes} from './pasteDraft'
 import {standaloneChat,maxAttachments,quoteID} from './types'
 import {createMarkup} from './markup'
 
@@ -337,6 +338,10 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
        d.text=row.Text;d.images=row.Images||[];d.files=row.Files||[]
        mode.value='';await nextTick();editor.value?.focus()
      }else{
+       if(op==='save'&&needsUpload(d)){
+         await savePastes(d)
+         if(d!==draft.value||needsUpload(d))return
+       }
        const snap={Text:d.text,Images:[...d.images],Files:[...d.files]}
        const rows=await apiRequest<Stash[]>(url,op==='list'?'GET':'POST',op==='save'?snap:undefined)
        setStashRows(project,rows)
