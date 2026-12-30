@@ -5442,6 +5442,33 @@ test('交互问题支持多题选项与自由输入，切换编号清空旧答�
  assert.equal(vm.replies.length,0)
 })
 
+test('空闲超时只在末条消息提供重试，保留草稿并防止重复发送', async()=>{
+ const {vm,push,actions}=panel()
+ const s={...vm.active,ID:33,SendID:41,Status:'超时',Diagnosis:'任务因空闲超时停止。',Messages:[
+  {User:true,Body:'检查构建',Label:'你'},{Label:'Codex · 超时',Body:'连续 3 分钟无活动，任务已停止'}]}
+ push([s])
+ vm.select(s)
+ const html=await renderPanel(vm)
+ assert.doesNotMatch(html,/class="diagnosisBar"/)
+ assert.match(html,/连续 3 分钟无活动，任务已停止[\s\S]*?重试/)
+ vm.draft.text='未发送'
+ await vm.retryTimeout()
+ assert.equal(vm.draft.text,'未发送')
+ assert.equal(actions.some(a=>a.Action==='send'),false)
+ vm.draft.text=''
+ const prompt=vm.active.Messages[0]
+ prompt.Label='你 · 附图 1 张（图片已清理）'
+ await vm.retryTimeout()
+ assert.equal(vm.draft.text,'检查构建')
+ assert.equal(actions.some(a=>a.Action==='send'),false)
+ vm.draft.text=''
+ prompt.Label='你'
+ prompt.AttachedFiles=['src/a.ts']
+ await Promise.all([vm.retryTimeout(),vm.retryTimeout()])
+ assert.equal(actions.find(a=>a.Action==='send')?.Request.AttachedFiles[0],'src/a.ts')
+ assert.deepEqual(actions.filter(a=>a.Action==='send').map(a=>a.Request.Prompt),['检查构建'])
+})
+
 test('切换本地历史从报错条直达、二次确认绑定当前轮次，保留草稿且不自动发送', async()=>{
  const {vm,push,actions,window}=panel()
  let allowConfirm=false

@@ -39,8 +39,8 @@ func loadProfiles(file string) (agentProfiles, error) {
 		return nil, fmt.Errorf("%s 需包含实例名称 Name 和绝对目录 Home 的数组", filepath.Base(file))
 	}
 	for i := range profiles {
-		// 旧界面会把默认的 30 分钟写入配置，保留其他自定义值。
-		if !profiles[i].IdleTimeoutMode && profiles[i].Timeout == 30 {
+		// 旧版本写入过 3 分钟空闲默认值和 30 分钟总时限。
+		if profiles[i].Timeout == 3 || (!profiles[i].IdleTimeoutMode && profiles[i].Timeout == 30) {
 			profiles[i].Timeout = defaultIdleMinutes
 		}
 		profiles[i].IdleTimeoutMode = false

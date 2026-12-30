@@ -71,12 +71,12 @@ func TestAgentIdleHelpers(t *testing.T) {
 // TestAgentIdleMigration 验证旧默认值迁移和新版自定义设置。
 func TestAgentIdleMigration(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "profiles.json")
-	profiles := agentProfiles{{Name: "a", Home: t.TempDir(), Timeout: 30}, {Name: "b", Home: t.TempDir(), Timeout: 30, IdleTimeoutMode: true}, {Name: "c", Home: t.TempDir(), Timeout: 10}}
+	profiles := agentProfiles{{Name: "a", Home: t.TempDir(), Timeout: 30}, {Name: "b", Home: t.TempDir(), Timeout: 30, IdleTimeoutMode: true}, {Name: "c", Home: t.TempDir(), Timeout: 10}, {Name: "d", Home: t.TempDir(), Timeout: 3, IdleTimeoutMode: true}}
 	if err := writeProfileJSON(file, profiles); err != nil {
 		t.Fatal(err)
 	}
 	got, err := loadProfiles(file)
-	if err != nil || got[0].Timeout != 3 || got[1].Timeout != 30 || got[2].Timeout != 10 {
+	if err != nil || got[0].Timeout != 15 || got[3].Timeout != 15 || got[1].Timeout != 30 || got[2].Timeout != 10 {
 		t.Fatal(got, err)
 	}
 }

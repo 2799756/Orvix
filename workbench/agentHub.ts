@@ -2067,7 +2067,7 @@ export function createAgentHub(
       Effort: '',
       Disabled: false,
       Limit: 3,
-      Timeout: 3,
+      Timeout: 0,
       Claude: claude,
     }
     pendingCloseMount = true

@@ -572,7 +572,11 @@
                   <template v-for="list in card ? [card] : []" :key="'tasks'">
                     <!-- include:task_list.html -->
                   </template>
-                  <div v-if="!(showHead && m.Label?.endsWith(' · 已停止') && m.Body?.trim()==='已停止')" class="mdBody" v-html="historyHTML(m)"></div>
+                  <div v-if="m===timeoutMessage" class="idleTimeout" role="status">
+                    <span>{{ m.Body }}</span>
+                    <button v-if="timeoutPrompt" type="button" class="textBtn" :disabled="busy(active)||draft.loading" @click="retryTimeout" title="重新发送本轮请求">重试</button>
+                  </div>
+                  <div v-else-if="!(showHead && m.Label?.endsWith(' · 已停止') && m.Body?.trim()==='已停止')" class="mdBody" v-html="historyHTML(m)"></div>
                 </template>
                 <div :class="m.User ? 'userTools' : 'replyTools'">
                   <div class="msgHoverBar">

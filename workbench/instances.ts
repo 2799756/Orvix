@@ -153,7 +153,7 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
   async function addAccount() {
     if (addingBlocked.value) return
     const id=nextAccountId(claudeTab.value)
-    const p:Profile={Name:id,Home:'',Label:'',Role:'',Model:'',Effort:'',Disabled:false,Limit:3,Timeout:3,
+    const p:Profile={Name:id,Home:'',Label:'',Role:'',Model:'',Effort:'',Disabled:false,Limit:3,Timeout:0,
       Color:claudeTab.value?'#bf6342':'#365bce',Claude:claudeTab.value}
     await changeProfile('addLoginProfile',p)
     if(!feedback.value)return p.Name

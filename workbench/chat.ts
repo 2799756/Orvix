@@ -2277,6 +2277,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     d.text=next
     nextTick(()=>editor.value?.focus())
+    return true
   }
 
   // 只记录执行中和完成后尚未打开的会话，首次加载不提醒旧历史。
@@ -2685,6 +2686,34 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       closePopovers()
     }
     reconcile({ preferredProject: projectId, preferredIndex: prevIndex, preserveView: services.workspaceView.value!=='chat' })
+  }
+
+  const timeoutMessage = computed(() => {
+    const s = active.value
+    if (s?.Status !== '超时') return
+    const last = s.Messages?.at(-1)
+    if (last && !last.User && /^连续 \d+ 分钟无活动，任务已停止$/.test(last.Body)) return last
+  })
+  const timeoutPrompt = computed(() => {
+    const s = active.value
+    if (!timeoutMessage.value || !s || s.Detached) return
+    const msg = s.Messages?.slice().reverse().find(m => m.User && !isSteer(m))
+    if (msg && !msg.Maintenance) return msg
+  })
+  async function retryTimeout() {
+    const s = active.value, msg = timeoutPrompt.value, d = draft.value
+    if (!s || !msg || busy(s) || d.loading) return
+    if (d.text || d.image || d.files.length) return showToast('请先处理输入框中的草稿')
+    const turn = s.SendID
+    const body = msg.Body.startsWith('/') ? '/' + msg.Body : msg.Body
+    if (!await reuseMessage(body, false, msg)) return
+    if (active.value?.ID !== s.ID || active.value.SendID !== turn || draft.value !== d ||
+        !timeoutPrompt.value || busy(active.value) || d.text !== body) return
+    if (/已清理/.test(msg.Label) || (/附图|附件/.test(msg.Label) && !d.image && !d.files.length)) {
+      notice.value = '请重新添加附件后发送'
+      return
+    }
+    await send(active.value)
   }
 
   // 只恢复本轮已绑定的附件，旧消息仅靠文件名无法还原。
@@ -4292,7 +4321,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 统一计算对话底部的失败诊断条，避免与实时账号异常横幅重复或误给认证失败展示「切换到本地历史」。
   const diagnosisNotice = computed<DiagnosisNotice | null>(() => {
     const s = active.value
-    if (!s || !s.Diagnosis || !['失败', '超时'].includes(s.Status) || s.Detached) return null
+    if (timeoutMessage.value || !s || !s.Diagnosis || !['失败', '超时'].includes(s.Status) || s.Detached) return null
     if (unavailable.value.length || accountIssue.value) return null
     let lastErrorBody = ''
     const msgs = s.Messages || []
@@ -5444,7 +5473,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     messageOffset, historyError, fetchingHistory, prefetchHistory:paged.prefetch, cancelHistoryHover:paged.cancelHover, selectedSnapshot,
     matchingMessages, reuseMessage, select, markSessionViewed, reconcile, create, newSession, resetSession,
     quickPrompt, changeModel, canCompact, canSwitchLocalHistory, contextChipTitle, liveTPS,
-    localHistory, compact, confirmCompact, closeDraft, retryPrompt, resetAgent, selectLead,
+    localHistory, compact, confirmCompact, closeDraft, retryPrompt, timeoutMessage, timeoutPrompt, retryTimeout, resetAgent, selectLead,
     activeEffort, fastTier, canImage, attachment, attach, pasteImage, viewResource,
     paths, cursor, commandHints, quoteOption, suffix, options, suggest,
     // 先持久化需求与会话的关联，再发送，避免重复点击造成重复计费。

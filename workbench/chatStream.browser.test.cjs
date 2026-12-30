@@ -6,6 +6,8 @@ const runBrowser = require('node:util').promisify(require('node:child_process').
 const {pathToFileURL} = require('node:url')
 
 const scenarios = {
+  clear: '窄窗清空上下文保留历史、输入焦点和分隔线，重复操作不发请求',
+  runPS: '窄窗多行 PowerShell 可执行，管理员操作可取消并恢复焦点',
   steer: '引导确认后立即显示新回复，运行和完成时各段独立折叠',
   steerOnlyBefore: '窄窗引导后只有正文时，只有引导前的时长可展开',
   fold: '长代码折叠复用预览，展开后追加内容不丢焦点，历史消息可完整展开',
@@ -13,6 +15,7 @@ const scenarios = {
   table: '聊天浏览器：完成前逐帧核对表格、链接和末句',
   draft: '聊天浏览器：启动恢复上次会话，跨项目往返和刷新后草稿互不覆盖',
   narrow: '聊天浏览器：深色窄窗编辑长草稿，流式更新和回复完成不抢焦点、不改变选区与滚动位置',
+  timeout: '聊天浏览器：空闲超时就地重试，不重复显示诊断或发送请求',
   recall: '聊天浏览器：向上键只回填文字，保留 Fast 和输入焦点',
   anchors: '聊天浏览器：滚动前后锚点预览与首尾圆点对齐',
   probe: '界面巡检：自动发现未登记控件被持续遮挡，忽略短暂遮挡',
@@ -112,7 +115,7 @@ async function checkDraft(){
 }
 
 async function checkStream(scenario) {
-  const narrow=scenario==='narrow'||scenario==='steerOnlyBefore'
+  const narrow=scenario==='clear'||scenario==='timeout'||scenario==='narrow'||scenario==='steerOnlyBefore'||scenario==='runPS'
   const exe = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)']].filter(Boolean)
     .flatMap(root => ['Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe'].map(p => path.join(root,p)))
     .find(p => fs.existsSync(p))
@@ -141,6 +144,70 @@ async function checkStream(scenario) {
     await wait()
   }
   async function check(){
+    if (${scenario==='clear'}) {
+      session.Status='已完成'
+      session.Messages[0].Context=true
+      session.Messages.push({Label:'Codex · 回答',Body:'历史消息会保留在这里。',Context:true})
+      await push()
+      const editor=reachable(q('.composerInput'),'输入框')
+      editor.focus()
+      async function clearContext(){
+        editor.value='/clear'
+        editor.dispatchEvent(new Event('input',{bubbles:true}))
+        await wait()
+        editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))
+        await wait()
+      }
+      await clearContext()
+      if(!commands.some(c=>c.Action==='clearContext'&&c.ID===21&&c.SendID===10))throw Error('清空命令未送达')
+      session.Messages.forEach(m=>m.Context=false)
+      session.Messages.push({Role:'clear',Label:'上下文已清空',Body:'',Done:true})
+      await push()
+      reachable(q('[role=separator][aria-label="上下文已清空"]'),'分隔线')
+      if(!document.body.innerText.includes('历史消息会保留在这里。')||document.activeElement!==editor||editor.value)throw Error('历史或焦点异常')
+      await clearContext()
+      if(commands.filter(c=>c.Action==='clearContext').length!==1||commands.some(c=>c.Action==='send'))throw Error('重复发送')
+      document.title='OK'
+      return
+    }
+    if (${scenario==='runPS'}) {
+      session.Status='已完成'
+      const code="Write-Output '你好'\\nGet-Date"
+      session.Messages.push({Label:'Codex · 回答',Body:'~~~powershell\\n'+code+'\\n~~~'})
+      await push()
+      const admin=reachable(q('.codeRunBtn[data-admin]'),'管理员运行')
+      reachable(q('.codeCopyBtn'),'复制代码')
+      admin.focus()
+      admin.click()
+      await wait()
+      q('#confirmDialog').getAnimations({subtree:true}).forEach(a=>a.finish())
+      if(!q('#confirmMessage').textContent.includes(code))throw Error('确认框缺少原文')
+      reachable(q('#confirmCancel'),'取消').click()
+      await wait()
+      const inputs=()=>commands.filter(c=>c.Desktop?.Op==='input')
+      if(inputs().length||document.activeElement!==admin)throw Error('取消后执行了命令或焦点丢失')
+      reachable(q('.codeRunBtn:not([data-admin])'),'执行').click()
+      await wait()
+      if(inputs().length!==1||!inputs()[0].Desktop.Line.includes('Get-Date'))throw Error('没有提交完整脚本')
+      document.title='OK'
+      return
+    }
+    if (${scenario==='timeout'}) {
+      session.Status='超时'
+      session.Diagnosis='任务因空闲超时停止。'
+      session.Messages.push({Label:'Codex · 超时',Body:'连续 15 分钟无活动，任务已停止'})
+      await push()
+      if(q('.diagnosisBar'))throw Error('重复显示超时诊断')
+      const retry=reachable(q('.idleTimeout button'),'重试')
+      retry.click()
+      retry.click()
+      await wait()
+      const sends=commands.filter(c=>c.Action==='send')
+      if(sends.length!==1||sends[0].Request.Prompt!=='测试消息')throw Error('重试请求异常')
+      if(document.activeElement!==q('.composerInput'))throw Error('重试后焦点未恢复')
+      document.title='OK'
+      return
+    }
     if (${scenario.startsWith('steer')}) {
       const onlyBefore=${scenario==='steerOnlyBefore'}
       const start=session.Started-182000

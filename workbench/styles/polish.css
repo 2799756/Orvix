@@ -34,6 +34,8 @@
 .directoryPick:focus-within { outline: 2px solid var(--focus-outline); outline-offset: 1px; }
 
 /* 诊断条。 */
+.idleTimeout { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; color: var(--muted); font-size: var(--fs-control); }
+.idleTimeout .textBtn { color: var(--brand); font-weight: var(--fw-medium); }
 .diagnosisBar {
   flex: none;
   margin: 0 auto 8px;

@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const defaultIdleMinutes = 3
+const defaultIdleMinutes = 15
 
 // agentIdle 为整轮任务计时，命令与审批可以交叠。
 type agentIdle struct {
