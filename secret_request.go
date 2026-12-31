@@ -25,11 +25,11 @@ type secretGrant struct {
 	response bool
 }
 type secretScope struct {
+	peers         *peerTools
 	resources     *attachmentSet
 	browserChatID int
 	history       *handoffHistory
 	historyOnly   bool
-	api           bool
 	readOnly      bool
 	ctx           context.Context
 	ask           func(*secretRequest)
@@ -111,9 +111,6 @@ func (s *secretScope) request(parent context.Context, raw json.RawMessage) (stri
 		}
 	} else if r.Mode != "file" || r.URL != "" || r.Method != "" || r.Body != "" || r.Auth != "" {
 		return "", errors.New("文件模式仅接受 mode 和 reason")
-	}
-	if s.api && r.Mode != "https" {
-		return "", errors.New("API 会话只允许 HTTPS 代调")
 	}
 	if s.readOnly && (r.Mode != "https" || r.Method != "GET" && r.Method != "HEAD") {
 		return "", errors.New("只读会话仅支持 GET 和 HEAD 代调")

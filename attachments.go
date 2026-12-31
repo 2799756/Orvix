@@ -285,13 +285,11 @@ func (store *chatStore) fileBlock(q *agentRequest, dir string) (string, error) {
 			fmt.Fprintf(&b, "（共 %d 份相同附件）", counts[f])
 			counts[f] = -1
 		}
-		if q.Lead != "API" {
-			if first := firstID[f.ID]; first != 0 {
-				fmt.Fprintf(&b, "（内容同附件 %d）", first)
-			} else {
-				firstID[f.ID] = i + 1 + q.attachmentOffset
-				fmt.Fprintf(&b, "：%s", filepath.Join(root, f.ID))
-			}
+		if first := firstID[f.ID]; first != 0 {
+			fmt.Fprintf(&b, "（内容同附件 %d）", first)
+		} else {
+			firstID[f.ID] = i + 1 + q.attachmentOffset
+			fmt.Fprintf(&b, "：%s", filepath.Join(root, f.ID))
 		}
 		b.WriteByte('\n')
 	}

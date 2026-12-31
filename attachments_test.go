@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -277,81 +276,6 @@ func TestAttachmentArchive(t *testing.T) {
 	data, err := archiveText(t.Context(), bytes.NewReader(b.Bytes()), int64(b.Len()), ".docx")
 	if err != nil || !bytes.Contains(data, []byte("可见文字")) {
 		t.Fatal(err)
-	}
-}
-
-func TestAttachmentRelay(t *testing.T) {
-	root := t.TempDir()
-	f, err := saveResource(root, "note.txt", strings.NewReader("attachment-result"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range []string{"responses", "messages", "chat"} {
-		t.Run(p, func(t *testing.T) {
-			calls := 0
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls++
-				raw, _ := io.ReadAll(r.Body)
-				if !bytes.Contains(raw, []byte("attachment_read")) || bytes.Contains(raw, []byte(f.ID)) {
-					t.Error("工具或引用异常")
-				}
-				if calls == 1 {
-					if bytes.Contains(raw, []byte("attachment-result")) {
-						t.Error("首轮泄露")
-					}
-					switch p {
-					case "responses":
-						io.WriteString(w, `{"output":[{"type":"function_call","call_id":"a","name":"attachment_read","arguments":"{\"item\":1}"}]}`)
-					case "messages":
-						io.WriteString(w, `{"content":[{"type":"tool_use","id":"a","name":"attachment_read","input":{"item":1}}]}`)
-					default:
-						io.WriteString(w, `{"choices":[{"message":{"tool_calls":[{"id":"a","function":{"name":"attachment_read","arguments":"{\"item\":1}"}},{"id":"b","function":{"name":"attachment_read","arguments":"{}"}}]}}]}`)
-					}
-					return
-				}
-				if p == "chat" && !bytes.Contains(raw, []byte("note.txt")) {
-					t.Error("同轮第二项附件工具结果缺失")
-				}
-				if !bytes.Contains(raw, []byte("attachment-result")) {
-					t.Error("缺少读取结果")
-				}
-				io.WriteString(w, `{"output":[{"content":[{"type":"output_text","text":"ok"}]}],"content":[{"type":"text","text":"ok"}],"choices":[{"message":{"content":"ok"}}]}`)
-			}))
-			defer srv.Close()
-			a := relayAccount{relayInfo: relayInfo{ID: "a", Base: srv.URL, Name: "a", Protocol: p, Model: "a"}, Key: "test", resources: &attachmentSet{root: root, files: []uploadedFile{f}}}
-			result, e := a.turn(t.Context(), "test", &callStat{Stage: "回答"})
-			if e != nil || result != "ok" || calls != 2 {
-				t.Fatal(e, calls, result)
-			}
-		})
-	}
-}
-
-func TestAttachmentFallback(t *testing.T) {
-	root := t.TempDir()
-	f, err := saveResource(root, "a.txt", strings.NewReader("首段"+strings.Repeat("正文", 5000)+"绝不带出"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		data, _ := io.ReadAll(r.Body)
-		if bytes.Contains(data, []byte(`"tools":`)) {
-			http.Error(w, "tools are not supported", 400)
-			return
-		}
-		if !bytes.Contains(data, []byte("有限摘录")) || !bytes.Contains(data, []byte("首段")) || bytes.Contains(data, []byte("绝不带出")) {
-			t.Error("降级范围错误")
-		}
-		io.WriteString(w, `{"choices":[{"message":{"content":"ok"}}]}`)
-	}))
-	defer srv.Close()
-	a := relayAccount{relayInfo: relayInfo{ID: "a", Base: srv.URL, Name: "a", Protocol: "chat", Model: "a"}, Key: "test", resources: &attachmentSet{root: root, files: []uploadedFile{f}, current: 1}}
-	if res, err := a.turn(t.Context(), "问题", &callStat{Stage: "回答"}); err != nil || res != "ok" {
-		t.Fatal(res, err)
-	}
-	t.Setenv("PATH", t.TempDir())
-	if _, e := extractResource(t.Context(), strings.NewReader(""), "pdftotext"); e == nil || !strings.Contains(e.Error(), "未安装") {
-		t.Fatal(e)
 	}
 }
 

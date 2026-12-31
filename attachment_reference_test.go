@@ -3,9 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -116,46 +113,5 @@ func TestAttachmentThreadReference(t *testing.T) {
 	loaded.items = []*chatSession{dst}
 	if loaded.bindReference(&draft) == nil {
 		t.Fatal("deleted source")
-	}
-}
-
-func TestAttachmentReferenceRelayImage(t *testing.T) {
-	for _, protocol := range []string{"responses", "messages", "chat"} {
-		t.Run(protocol, func(t *testing.T) {
-			m := chatMessage{User: true}
-			m.setImages([]string{referencePNG})
-			ref := &threadReference{source: 2, end: 1, rows: map[int]chatMessage{1: m}}
-			calls := 0
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls++
-				raw, _ := io.ReadAll(r.Body)
-				contains := strings.Contains(string(raw), strings.Split(referencePNG, ",")[1])
-				if calls == 1 {
-					if contains {
-						t.Error("提前发送了图片")
-					}
-					args := `{"item":1,"message":1,"image":1}`
-					switch protocol {
-					case "responses":
-						json.NewEncoder(w).Encode(object{"output": []object{{"type": "function_call", "call_id": "a", "name": "attachment_read", "arguments": args}}})
-					case "messages":
-						json.NewEncoder(w).Encode(object{"content": []object{{"type": "tool_use", "id": "a", "name": "attachment_read", "input": json.RawMessage(args)}}})
-					default:
-						json.NewEncoder(w).Encode(object{"choices": []object{{"message": object{"tool_calls": []object{{"id": "a", "function": object{"name": "attachment_read", "arguments": args}}}}}}})
-					}
-					return
-				}
-				if !contains {
-					t.Error("工具调用后未附图")
-				}
-				io.WriteString(w, `{"output":[{"content":[{"type":"output_text","text":"ok"}]}],"content":[{"type":"text","text":"ok"}],"choices":[{"message":{"content":"ok"}}]}`)
-			}))
-			defer srv.Close()
-			a := relayAccount{relayInfo: relayInfo{ID: "a", Base: srv.URL, Name: "a", Protocol: protocol, Model: "a"}, Key: "test", resources: &attachmentSet{files: []uploadedFile{{reference: ref}}}}
-			result, e := a.turn(t.Context(), "test", &callStat{Stage: "回答"})
-			if e != nil || result != "ok" || calls != 2 {
-				t.Fatal(e, calls, result)
-			}
-		})
 	}
 }

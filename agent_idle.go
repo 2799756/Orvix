@@ -67,14 +67,6 @@ func (a *agentIdle) resetLocked() {
 	a.timer.Reset(a.limit)
 }
 
-// Write 在 API 响应体持续到达时续期，不保存响应内容。
-func (a *agentIdle) Write(p []byte) (int, error) {
-	if len(p) > 0 {
-		a.activity("", false)
-	}
-	return len(p), nil
-}
-
 // observe 只根据实际工作进度续期，忽略额度推送和连接重试。
 func (a *agentIdle) observe(e agentEvent) {
 	if e.Stat != nil {

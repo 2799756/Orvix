@@ -173,9 +173,6 @@ func (c *remoteCommand) execute(store *chatStore, p *workspacePacket, writable b
 			return "", err
 		}
 		if len(q.Images) > 0 {
-			if req.Lead != "Codex" && req.Lead != "Antigravity" {
-				return "", errors.New("图片仅支持 Codex 和 Antigravity")
-			}
 			req.ImageURLs = q.Images
 		}
 		cmd.Request = req

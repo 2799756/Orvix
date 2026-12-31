@@ -15,48 +15,6 @@ import (
 	"time"
 )
 
-// TestSecretRelay 三种协议仅向原账号提交一次代调结果。
-func TestSecretRelay(t *testing.T) {
-	for _, protocol := range []string{"chat", "responses", "messages"} {
-		t.Run(protocol, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				body, _ := io.ReadAll(r.Body)
-				if strings.Contains(string(body), "HTTP 200") {
-					if strings.Contains(string(body), "\"tools\"") {
-						t.Error("重复声明工具")
-					}
-					io.WriteString(w, `{"choices":[{"message":{"content":"ok"}}],"content":[{"type":"text","text":"ok"}],"output":[{"content":[{"type":"output_text","text":"ok"}]}],"usage":{"total_tokens":4}}`)
-					return
-				}
-				if !strings.Contains(string(body), "request_secret") {
-					t.Error("缺少授权工具")
-				}
-				switch protocol {
-				case "messages":
-					io.WriteString(w, `{"content":[{"type":"tool_use","id":"a","name":"request_secret","input":{"mode":"https"}}],"usage":{"total_tokens":3}}`)
-				case "responses":
-					io.WriteString(w, `{"output":[{"type":"function_call","call_id":"a","name":"request_secret","arguments":"{\"mode\":\"https\"}"}],"usage":{"total_tokens":3}}`)
-				default:
-					io.WriteString(w, `{"choices":[{"message":{"tool_calls":[{"id":"a","function":{"name":"request_secret","arguments":"{\"mode\":\"https\"}"}}]}}],"usage":{"total_tokens":3}}`)
-				}
-			}))
-			defer srv.Close()
-			a := relayAccount{relayInfo: relayInfo{Name: "test", Base: srv.URL, Model: "model", Protocol: protocol}, Key: "demo-key"}
-			a.grant = func(_ context.Context, raw json.RawMessage) (string, error) {
-				if !strings.Contains(string(raw), "https") {
-					t.Fatal("参数缺失")
-				}
-				return "HTTP 200", nil
-			}
-			var stat callStat
-			ans, err := a.turn(t.Context(), "test", &stat)
-			if err != nil || ans != "ok" || stat.Tokens == nil || stat.Tokens.Total != 7 {
-				t.Fatal("代调结果异常", err)
-			}
-		})
-	}
-}
-
 // TestSecretDomain 验证保存后精确绑定域名并阻止文件授权降级。
 func TestSecretDomain(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "keys.dpapi")
