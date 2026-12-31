@@ -3,6 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -50,11 +53,47 @@ func (s *uiShell) answerProbe(id uint32, nativeOnly bool) {
 }
 
 type shellHealthReport struct {
+	StackFile                   string `json:",omitempty"`
 	PID                         uint32
 	State                       string
 	Manual, Enabled, Foreground bool
 	NativeMisses, PageMisses    int
 	LastPage                    *pageProbe
+}
+
+// 仅记录函数和源码位置，不输出调用参数、环境或完整路径。
+func writeShellTimeoutStack() string {
+	dir, err := crashLogDir()
+	if err != nil {
+		return ""
+	}
+	f, err := newCrashLog(dir, "shell-timeout", os.Getpid())
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	n, _ := runtime.GoroutineProfile(nil)
+	records := make([]runtime.StackRecord, n+16)
+	n, ok := runtime.GoroutineProfile(records)
+	if !ok {
+		records = make([]runtime.StackRecord, n+64)
+		n, ok = runtime.GoroutineProfile(records)
+		if !ok {
+			return ""
+		}
+	}
+	for i, rec := range records[:n] {
+		fmt.Fprintf(f, "goroutine #%d\n", i+1)
+		frames := runtime.CallersFrames(rec.Stack())
+		for {
+			frame, more := frames.Next()
+			fmt.Fprintf(f, "%s %s:%d\n", frame.Function, filepath.Base(frame.File), frame.Line)
+			if !more {
+				break
+			}
+		}
+	}
+	return filepath.Base(f.Name())
 }
 
 type probeHistory struct {
@@ -121,6 +160,9 @@ func (h *shellHealth) watch(hwnd w.HWND, stop <-chan struct{}) {
 					PID: pid, State: history.state, Manual: manual,
 					Enabled: w.IsWindowEnabled(hwnd), Foreground: w.GetForegroundWindow() == hwnd,
 					NativeMisses: history.nativeMisses, PageMisses: history.pageMisses, LastPage: page,
+				}
+				if changed && history.state == "window_timeout" {
+					report.StackFile = writeShellTimeoutStack()
 				}
 				data, _ := json.Marshal(report)
 				writeShellOutbound(shellOutbound{Kind: "shell-health", Result: data})

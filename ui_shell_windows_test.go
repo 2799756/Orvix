@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -307,10 +308,87 @@ func TestShellWndProcFrameless(t *testing.T) {
 	}
 }
 
+func TestShellResizeBurst(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	h := w.CreateWindowEx(0, u("STATIC"), u(""), w.WS_POPUP, -30000, -30000, 320, 200, 0, 0, w.GetModuleHandle(nil), nil)
+	if h == 0 {
+		t.Fatal("create test window")
+	}
+	defer w.DestroyWindow(h)
+	w.ShowWindow(h, w.SW_SHOWNOACTIVATE)
+	prev := currentShell
+	defer func() { currentShell = prev }()
+	var bounds, scripts, visibility int
+	table := &[128]uintptr{}
+	table[4] = syscall.NewCallback(func(_, _ uintptr) uintptr { visibility++; return 0 })
+	table[6] = syscall.NewCallback(func(_, _ uintptr) uintptr { bounds++; return 0 })
+	table[29] = syscall.NewCallback(func(_, _, _ uintptr) uintptr { scripts++; return 0 })
+	obj := &shellComObj{vtbl: table}
+	currentShell = &uiShell{hwnd: h, controller: obj, webview: obj}
+	for range 100 {
+		shellWndProc(h, w.WM_SIZE, 0, nil)
+	}
+	if bounds != 0 || scripts != 0 {
+		t.Fatalf("synchronous resize calls: bounds=%d scripts=%d", bounds, scripts)
+	}
+	drain := func() {
+		t.Helper()
+		var msg w.MSG
+		if !w.PeekMessage(&msg, h, shellLayoutMsg, shellLayoutMsg, w.PM_REMOVE) ||
+			w.PeekMessage(&msg, h, shellLayoutMsg, shellLayoutMsg, w.PM_REMOVE) {
+			t.Fatal("expected one pending layout")
+		}
+		shellWndProc(h, shellLayoutMsg, 0, nil)
+	}
+	drain()
+	if bounds != 1 || scripts != 0 {
+		t.Fatalf("resize burst: bounds=%d scripts=%d", bounds, scripts)
+	}
+	currentShell.notifyMaximized(true)
+	w.ShowWindow(h, w.SW_HIDE)
+	shellWndProc(h, w.WM_SHOWWINDOW, 0, nil)
+	drain()
+	if !currentShell.viewHidden || bounds != 1 || visibility != 1 {
+		t.Fatal("hidden window still rendering")
+	}
+	w.ShowWindow(h, w.SW_SHOWNOACTIVATE)
+	shellWndProc(h, w.WM_SHOWWINDOW, 1, nil)
+	shellWndProc(h, w.WM_SIZE, 0, nil)
+	drain()
+	if currentShell.viewHidden || bounds != 2 || visibility != 2 || scripts != 1 {
+		t.Fatalf("restore: bounds=%d visibility=%d scripts=%d", bounds, visibility, scripts)
+	}
+}
+
+func TestShellDeferredActivationAndReload(t *testing.T) {
+	prev := currentShell
+	defer func() { currentShell = prev }()
+	var focus, script, reload int
+	table := &[128]uintptr{}
+	table[12] = syscall.NewCallback(func(_, _ uintptr) uintptr { focus++; return 0 })
+	table[29] = syscall.NewCallback(func(_, _, _ uintptr) uintptr { script++; return 0 })
+	table[31] = syscall.NewCallback(func(_ uintptr) uintptr { reload++; return 0 })
+	obj := &shellComObj{vtbl: table}
+	currentShell = &uiShell{controller: obj, webview: obj, focusPending: true}
+	shellWndProc(0, w.WM_ACTIVATE, 0, nil)
+	shellWndProc(0, w.WM_ACTIVATE, 1, nil)
+	if focus != 0 || script != 0 {
+		t.Fatal("WM_ACTIVATE 同步进入 WebView2")
+	}
+	for range 2 {
+		shellWndProc(0, shellFocusMsg, 0, nil)
+		shellWndProc(0, shellReloadMsg, 0, nil)
+	}
+	if focus != 1 || script != 1 || reload != 1 {
+		t.Fatalf("focus=%d script=%d reload=%d", focus, script, reload)
+	}
+}
+
 // TestInitShellVtbls 验证所有 COM 回调与宿主 WndProc 均满足 Windows 回调签名要求。
 func TestInitShellVtbls(t *testing.T) {
 	initShellVtbls()
-	if shellEnvVtbl[3] == 0 || shellCtrlVtbl[3] == 0 || shellScriptVtbl[3] == 0 || shellMsgVtbl[3] == 0 || shellPermVtbl[3] == 0 || shellNewWVtbl[3] == 0 {
+	if shellEnvVtbl[3] == 0 || shellCtrlVtbl[3] == 0 || shellScriptVtbl[3] == 0 || shellMsgVtbl[3] == 0 || shellPermVtbl[3] == 0 || shellNewWVtbl[3] == 0 || shellFailedVtbl[3] == 0 {
 		t.Fatal("COM callback vtable entry missing")
 	}
 	if cb := syscall.NewCallback(shellWndProc); cb == 0 {

@@ -39,6 +39,9 @@ const (
 	shellAllowFGMsg    = 0x802f
 	shellDialogMsg     = 0x8030
 	shellProbeMsg      = 0x8031
+	shellFocusMsg      = 0x8032
+	shellReloadMsg     = 0x8033
+	shellLayoutMsg     = 0x8034
 
 	flashwTray      uint32 = 0x00000002
 	flashwTimerNoFG uint32 = 0x0000000C
@@ -354,6 +357,10 @@ type uiShell struct {
 	hwnd          w.HWND
 	dark          bool
 	inactive      bool
+	focusPending  bool
+	layoutPending bool
+	maximized     bool
+	lastReload    time.Time
 	url           string
 	origin        string
 	dpi           int32
@@ -375,6 +382,7 @@ type uiShell struct {
 	msgHandler    *shellHandler
 	permHandler   *shellHandler
 	newWinHandl   *shellHandler
+	failedHandler *shellHandler
 }
 
 var currentShell *uiShell
@@ -386,6 +394,7 @@ var (
 	shellMsgVtbl    [4]uintptr
 	shellPermVtbl   [4]uintptr
 	shellNewWVtbl   [4]uintptr
+	shellFailedVtbl [4]uintptr
 	shellVtblOnce   sync.Once
 )
 
@@ -404,6 +413,7 @@ func initShellVtbls() {
 		shellMsgVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onWebMessageReceived)}
 		shellPermVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onPermissionRequested)}
 		shellNewWVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onNewWindowRequested)}
+		shellFailedVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onShellProcessFailed)}
 	})
 }
 
@@ -480,9 +490,10 @@ func onControllerCompleted(this *shellHandler, hr uintptr, ctrl *shellComObj) ui
 	setWebViewLowMemory(wv, true)
 
 	var token uint64
-	syscall.SyscallN(wv.vtbl[23], wvPtr, uintptr(unsafe.Pointer(s.permHandler)), uintptr(unsafe.Pointer(&token))) // add_PermissionRequested
-	syscall.SyscallN(wv.vtbl[34], wvPtr, uintptr(unsafe.Pointer(s.msgHandler)), uintptr(unsafe.Pointer(&token)))  // add_WebMessageReceived
-	syscall.SyscallN(wv.vtbl[44], wvPtr, uintptr(unsafe.Pointer(s.newWinHandl)), uintptr(unsafe.Pointer(&token))) // add_NewWindowRequested
+	syscall.SyscallN(wv.vtbl[23], wvPtr, uintptr(unsafe.Pointer(s.permHandler)), uintptr(unsafe.Pointer(&token)))   // add_PermissionRequested
+	syscall.SyscallN(wv.vtbl[34], wvPtr, uintptr(unsafe.Pointer(s.msgHandler)), uintptr(unsafe.Pointer(&token)))    // add_WebMessageReceived
+	syscall.SyscallN(wv.vtbl[44], wvPtr, uintptr(unsafe.Pointer(s.newWinHandl)), uintptr(unsafe.Pointer(&token)))   // add_NewWindowRequested
+	syscall.SyscallN(wv.vtbl[25], wvPtr, uintptr(unsafe.Pointer(s.failedHandler)), uintptr(unsafe.Pointer(&token))) // add_ProcessFailed
 
 	s.resizeWebView()
 	s.setViewHidden(w.IsIconic(s.hwnd))
@@ -573,6 +584,19 @@ func onPermissionRequested(this *shellHandler, sender uintptr, args *shellComObj
 	// 仅允许同源页面读取剪贴板，支持自定义右键菜单的粘贴功能。
 	if kind == 6 && sameShellOrigin(uri, s.origin) {
 		syscall.SyscallN(args.vtbl[7], argsPtr, 1) // CoreWebView2PermissionStateAllow
+	}
+	return 0
+}
+
+func onShellProcessFailed(this *shellHandler, sender uintptr, args *shellComObj) uintptr {
+	if args == nil || this.shell.webview == nil {
+		return 0
+	}
+	var kind int32
+	hr, _, _ := syscall.SyscallN(args.vtbl[3], uintptr(unsafe.Pointer(args)), uintptr(unsafe.Pointer(&kind)))
+	// 只在主渲染进程退出时恢复，短暂无响应时保留当前页面与输入。
+	if int32(hr) >= 0 && kind == 1 { // RENDER_PROCESS_EXITED
+		w.PostMessage(this.shell.hwnd, shellReloadMsg, 0, 0)
 	}
 	return 0
 }
@@ -798,16 +822,50 @@ func (s *uiShell) resizeWebView() {
 	syscall.SyscallN(s.controller.vtbl[6], uintptr(unsafe.Pointer(s.controller)), uintptr(unsafe.Pointer(&rc)))
 }
 
-func (s *uiShell) notifyMaximized() {
+// WM_SIZE、WM_SHOWWINDOW 和 DPI 切换可能相互嵌套。返回消息循环后只同步最终尺寸。
+func (s *uiShell) queueLayout() {
+	if s.controller != nil && !s.layoutPending {
+		s.layoutPending = w.PostMessage(s.hwnd, shellLayoutMsg, 0, 0) != 0
+	}
+}
+
+func (s *uiShell) flushLayout() {
+	if !s.layoutPending || s.controller == nil {
+		return
+	}
+	s.layoutPending = false
+	hidden := w.IsIconic(s.hwnd) || !w.IsWindowVisible(s.hwnd)
+	changed := hidden != s.viewHidden
+	if changed {
+		s.setViewHidden(hidden)
+	}
+	if hidden {
+		return
+	}
+	s.resizeWebView()
+	if !changed && s.browser != nil {
+		s.browser.syncLayout() // 可见性变化时 setViewHidden 已同步。
+	}
+	s.notifyMaximized(false)
+}
+
+func (s *uiShell) notifyMaximized(force bool) {
 	if s.webview == nil {
 		return
 	}
+	maximized := w.IsZoomed(s.hwnd)
+	if !force && s.maximized == maximized {
+		return
+	}
 	flag := "false"
-	if w.IsZoomed(s.hwnd) {
+	if maximized {
 		flag = "true"
 	}
 	script := "window.receiveWindowState && window.receiveWindowState(" + flag + ")"
-	syscall.SyscallN(s.webview.vtbl[29], uintptr(unsafe.Pointer(s.webview)), uintptr(unsafe.Pointer(u(script))), 0)
+	hr, _, _ := syscall.SyscallN(s.webview.vtbl[29], uintptr(unsafe.Pointer(s.webview)), uintptr(unsafe.Pointer(u(script))), 0)
+	if int32(hr) >= 0 {
+		s.maximized = maximized
+	}
 }
 
 // isShellWindowOrOwned 判断目标窗口是否就是本宿主窗口，或其子窗口与附属弹层。
@@ -830,13 +888,16 @@ func isShellWindowOrOwned(shellHWND, target w.HWND) bool {
 	return false
 }
 
-// notifyActive 同步窗口激活/失焦状态到前端与 DWM 外框，实现 macOS 风格后台柔化效果。
-func (s *uiShell) notifyActive(active bool) {
+func (s *uiShell) setFrameActive(active bool) {
 	nextInactive := !active
 	if s.inactive != nextInactive {
 		s.inactive = nextInactive
 		s.applyDwm()
 	}
+}
+
+func (s *uiShell) notifyActive(active bool) {
+	s.setFrameActive(active)
 	if s.webview == nil {
 		return
 	}
@@ -946,18 +1007,20 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		}
 		w.EndPaint(h, &ps)
 		return 0
+	case shellLayoutMsg:
+		if s != nil && h == s.hwnd {
+			s.flushLayout()
+		}
+		return 0
 	case w.WM_SHOWWINDOW:
 		if s != nil {
-			s.setViewHidden(a == 0 || w.IsIconic(h))
+			s.queueLayout()
 		}
 	case w.WM_SIZE:
 		if s != nil {
 			const sizeMinimized = 1 // WM_SIZE 的 SIZE_MINIMIZED 通知。
-			minimized := a == sizeMinimized
-			if minimized != s.viewHidden {
-				s.setViewHidden(minimized)
-			}
-			if minimized {
+			s.queueLayout()
+			if a == sizeMinimized {
 				return 0
 			}
 			if procGetDpiForWindow.Find() == nil {
@@ -968,11 +1031,6 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 			if s.splash != 0 {
 				w.InvalidateRect(h, nil, false)
 			}
-			s.resizeWebView()
-			if s.browser != nil {
-				s.browser.syncLayout()
-			}
-			s.notifyMaximized()
 		}
 		return 0
 	case 0x02E0: // WM_DPICHANGED
@@ -981,10 +1039,7 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 			s.updateIcons()
 			rc := (*w.RECT)(b)
 			w.SetWindowPos(h, 0, rc.Left, rc.Top, rc.Right-rc.Left, rc.Bottom-rc.Top, w.SWP_NOZORDER|w.SWP_NOACTIVATE)
-			s.resizeWebView()
-			if s.browser != nil {
-				s.browser.syncLayout()
-			}
+			s.queueLayout()
 		}
 		return 0
 	case w.WM_ENTERSIZEMOVE:
@@ -1025,11 +1080,28 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		if !active && b != nil && isShellWindowOrOwned(h, w.HWND(uintptr(b))) {
 			active = true
 		}
-		if active && s != nil && s.controller != nil {
-			syscall.SyscallN(s.controller.vtbl[12], uintptr(unsafe.Pointer(s.controller)), 0) // MoveFocus
-		}
 		if s != nil {
-			s.notifyActive(active)
+			// WM_ACTIVATE 可能由其他线程同步发送。返回后再在 COM 所属线程处理最新状态。
+			s.setFrameActive(active)
+			if !s.focusPending {
+				s.focusPending = w.PostMessage(h, shellFocusMsg, 0, 0) != 0
+			}
+		}
+		return 0
+	case shellFocusMsg:
+		if s != nil && s.focusPending {
+			s.focusPending = false
+			s.flushLayout()
+			if !s.inactive && s.controller != nil && !s.viewHidden {
+				syscall.SyscallN(s.controller.vtbl[12], uintptr(unsafe.Pointer(s.controller)), 0) // MoveFocus
+			}
+			s.notifyActive(!s.inactive)
+		}
+		return 0
+	case shellReloadMsg:
+		if s != nil && s.webview != nil && time.Since(s.lastReload) > 30*time.Second {
+			s.lastReload = time.Now()
+			syscall.SyscallN(s.webview.vtbl[31], uintptr(unsafe.Pointer(s.webview))) // Reload
 		}
 		return 0
 	case shellActivateMsg:
@@ -1081,7 +1153,7 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		return 0
 	case shellSyncMsg:
 		if s != nil {
-			s.notifyMaximized()
+			s.notifyMaximized(true)
 			fg, _, _ := procGetForegroundWindow.Call()
 			s.notifyActive(isShellWindowOrOwned(h, w.HWND(fg)))
 		}
@@ -1303,6 +1375,7 @@ func runUIShell() error {
 	s.msgHandler = &shellHandler{vtbl: &shellMsgVtbl, shell: s}
 	s.permHandler = &shellHandler{vtbl: &shellPermVtbl, shell: s}
 	s.newWinHandl = &shellHandler{vtbl: &shellNewWVtbl, shell: s}
+	s.failedHandler = &shellHandler{vtbl: &shellFailedVtbl, shell: s}
 	currentShell = s
 	defer func() { currentShell = nil }()
 

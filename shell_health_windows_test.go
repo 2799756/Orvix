@@ -2,9 +2,20 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestShellHealthTimeoutStack(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LocalAppData", dir)
+	name := writeShellTimeoutStack()
+	data, err := os.ReadFile(filepath.Join(dir, "Orvix", "CrashLogs", name))
+	if err != nil || !strings.Contains(string(data), "TestShellHealthTimeoutStack") || strings.Contains(string(data), dir) {
+		t.Fatalf("invalid shell stack %q: %v", name, err)
+	}
+}
 
 func TestShellHealthTransitions(t *testing.T) {
 	var history probeHistory
