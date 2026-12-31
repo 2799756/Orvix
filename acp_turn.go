@@ -11,6 +11,7 @@ import (
 )
 
 type acpTurn struct {
+	client       *acpClient
 	q            agentRequest
 	dir, session string
 	stat         *callStat
@@ -95,6 +96,9 @@ func (t *acpTurn) finish() (string, error) {
 
 // commentary 将实际工具调用前的说明固定在时间线上，普通连续文本仍拼为一条。
 func (t *acpTurn) commentary() {
+	if parts := t.q.contextParts; parts != nil {
+		parts.Chat += estimateContextTokens(t.answer.String())
+	}
 	body, _ := splitChatTitle(t.answer.String())
 	if body = strings.TrimSpace(body); body != "" {
 		a := beginActivity(id(), "commentary", "进展")
@@ -125,7 +129,8 @@ func (t *acpTurn) update(params json.RawMessage) error {
 			SessionUpdate, CurrentModeID, Title string
 			Content                             json.RawMessage
 			Entries                             []struct{ Content, Status string }
-			Used, Size                          int64
+			Used                                *int64
+			Size                                int64
 			ConfigOptions                       []acpOption
 			Meta                                struct {
 				Antigravity struct{ TurnUsage *acpUsage }
@@ -144,6 +149,8 @@ func (t *acpTurn) update(params json.RawMessage) error {
 		t.thinking = nil
 	}
 	switch u.SessionUpdate {
+	case "available_commands_update":
+		t.client.observeCommands(params)
 	case "session_info_update":
 		if t.q.firstTurn && t.q.Helper == "" && u.Title != "" {
 			t.emit(agentEvent{ID: t.q.ID, Agent: "Antigravity", nativeTitle: u.Title})
@@ -221,8 +228,8 @@ func (t *acpTurn) update(params json.RawMessage) error {
 			emitTasks(t.q.ID, "Antigravity", tasks, t.emit)
 		}
 	case "usage_update":
-		if u.Size > 0 && u.Used >= 0 && max(u.Size, u.Used) <= 1<<53 {
-			t.stat.ContextUsed, t.stat.ContextSize = u.Used, u.Size
+		if u.Used != nil && u.Size > 0 && *u.Used >= 0 && max(u.Size, *u.Used) <= 1<<53 {
+			t.stat.ContextUsed, t.stat.ContextSize = *u.Used, u.Size
 		}
 		if usage := u.Meta.Antigravity.TurnUsage; usage != nil {
 			t.recordUsage(usage)
@@ -251,9 +258,6 @@ func agyTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, dir,
 	if err != nil {
 		return "", err
 	}
-	if len(q.images()) > 0 && !c.caps.PromptCapabilities.Image {
-		return "", fmt.Errorf("当前 Antigravity ACP 未声明图片支持")
-	}
 	s, err := c.openSession(dir, q)
 	if err != nil {
 		return "", err
@@ -278,6 +282,16 @@ func agyTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, dir,
 
 // runSession 在已确认的 ACP 会话中为每条消息建立独立轮次。
 func (c *acpClient) runSession(s acpSession, q agentRequest, dir, prompt string, stat *callStat, decisions <-chan string, emit func(agentEvent)) (string, error) {
+	if q.NativeCommand {
+		if q.nativePrompt == "" {
+			return "", fmt.Errorf("未校验 Antigravity 原生命令")
+		}
+		name := strings.TrimPrefix(strings.Fields(q.nativePrompt)[0], "/")
+		if err := c.requireCommand(s.SessionID, name); err != nil {
+			return "", err
+		}
+		prompt = q.nativePrompt
+	}
 	if model := s.option("model").current(); validSlug(model) {
 		stat.Model = model
 	}
@@ -286,7 +300,7 @@ func (c *acpClient) runSession(s acpSession, q agentRequest, dir, prompt string,
 		effort = q.AgyEffort
 	}
 	emit(agentEvent{ID: q.ID, Agent: "Antigravity", Model: stat.Model, Effort: effort, agySession: s.SessionID})
-	t := &acpTurn{q: q, dir: dir, session: s.SessionID, stat: stat, emit: emit, tools: make(map[string]*acpTool)}
+	t := &acpTurn{client: c, q: q, dir: dir, session: s.SessionID, stat: stat, emit: emit, tools: make(map[string]*acpTool)}
 	return c.prompt(t, prompt, decisions)
 }
 
@@ -368,10 +382,6 @@ func (c *acpClient) prompt(t *acpTurn, prompt string, decisions <-chan string) (
 		case msg := <-steer:
 			if len(waiting) > 0 || t.question != nil {
 				t.emit(agentEvent{ID: q.ID, steering: &steerResult{steerInput: msg, problem: "请先处理当前审批或提问"}})
-				continue
-			}
-			if len(msg.images) > 0 && !c.caps.PromptCapabilities.Image {
-				t.emit(agentEvent{ID: q.ID, steering: &steerResult{steerInput: msg, ready: true, problem: "当前 ACP 会话不支持图片"}})
 				continue
 			}
 			started = time.Now()

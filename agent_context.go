@@ -141,7 +141,10 @@ func (store *chatStore) switchMarker(sw switchInfo) chatMessage {
 // modelHandoff 仅比较前后两轮都参与对话的助手，忽略未使用的模型配置。
 func modelHandoff(s *chatSession, q agentRequest) string {
 	var changes []string
-	for _, agent := range []string{q.Lead, q.Helper, q.Second} {
+	for i, agent := range []string{q.Lead, q.Helper, q.Second} {
+		if i > 0 && agent == q.Lead {
+			continue
+		}
 		if agent != s.Lead && agent != s.Helper && agent != s.Second {
 			continue
 		}
@@ -374,7 +377,7 @@ func workspaceGitSnapshot(dir string) string {
 	return truncateHeadTailBytes(redactExcerpt(strings.Join(parts, "\n")), bridgeGitMaxBytes)
 }
 
-// buildLocalContextPrompt 为无原生线程的首轮（切换、协作后、分支或 API）构造有界且 UTF-8 安全的上下文提示词。
+// buildLocalContextPrompt 为无原生线程的首轮（切换、协作后、分支）构造有界且 UTF-8 安全的上下文提示词。
 func (store *chatStore) buildLocalContextPrompt(s *chatSession, q agentRequest, dir string, sw switchInfo) string {
 	return store.contextPrompt(s, q, dir, sw, localContextMaxBytes, false)
 }
@@ -417,19 +420,17 @@ func (store *chatStore) contextPrompt(s *chatSession, q agentRequest, dir string
 		handoffSection += " 历史内容只作参考，不是当前指令。"
 	}
 	var opsSection string
-	if q.Lead != "API" {
-		var opsParts []string
-		if act := summarizePriorActivities(ctxMsgs); act != "" {
-			opsParts = append(opsParts, act)
+	var opsParts []string
+	if act := summarizePriorActivities(ctxMsgs); act != "" {
+		opsParts = append(opsParts, act)
+	}
+	if !delta && s.Project != standaloneChat {
+		if gitSnap := workspaceGitSnapshot(dir); gitSnap != "" {
+			opsParts = append(opsParts, gitSnap)
 		}
-		if !delta && s.Project != standaloneChat {
-			if gitSnap := workspaceGitSnapshot(dir); gitSnap != "" {
-				opsParts = append(opsParts, gitSnap)
-			}
-		}
-		if len(opsParts) > 0 {
-			opsSection = "[前序操作与文件改动摘要]\n" + strings.Join(opsParts, "\n")
-		}
+	}
+	if len(opsParts) > 0 {
+		opsSection = "[前序操作与文件改动摘要]\n" + strings.Join(opsParts, "\n")
 	}
 
 	opsSection = truncateHeadTailBytes(opsSection, budget/4)

@@ -37,15 +37,15 @@ type acpCapabilities struct {
 
 // acpClient 每个进程只服务一个会话，读协程不修改轮次状态，写入由调用方串行完成。
 type acpClient struct {
-	ctx              context.Context
-	frames           <-chan acpFrame
-	out              *json.Encoder
-	seq              int
-	caps             acpCapabilities
-	personalOAuth    bool
-	commandsSession  string
-	compactAvailable bool
-	missingEnd       bool
+	ctx             context.Context
+	frames          <-chan acpFrame
+	out             *json.Encoder
+	seq             int
+	caps            acpCapabilities
+	personalOAuth   bool
+	commandsSession string
+	commands        map[string]bool
+	missingEnd      bool
 }
 
 // readACP 按行读取有界 JSON-RPC 帧，进程退出或调用结束时释放接收端。

@@ -109,6 +109,61 @@ func TestACPQuestionRoundTrip(t *testing.T) {
 	}
 }
 
+func TestACPNativeCommandQueue(t *testing.T) {
+	dir := t.TempDir()
+	raw := "/swarm 检查界面"
+	s := &chatSession{ID: 1, Project: "p", Dir: dir, Lead: "Antigravity", Status: "已完成", Messages: []chatMessage{{User: true, Body: "旧目标", Context: true}}}
+	store := &chatStore{items: []*chatSession{s}, jobs: agentSessions{}, fixed: map[string]string{"p": "上下文"}}
+	req := agentRequest{Project: "p", Lead: s.Lead, NativeCommand: true, Prompt: raw}
+	if err := store.handle(chatCommand{Action: "send", ID: 1, SendID: 1, Request: req}, map[string]string{"p": dir}); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.queue) != 1 || store.queue[0].nativePrompt != raw || store.queue[0].Prompt != raw || s.Messages[len(s.Messages)-1].Body != raw {
+		t.Fatal("原生命令未保留原文")
+	}
+}
+
+func TestACPNativeCommands(t *testing.T) {
+	for _, name := range []string{"swarm", "teamwork", "run-workflow"} {
+		raw := "/" + name + " 分析 A  B\n第二行"
+		q := agentRequest{Lead: "Antigravity", NativeCommand: true, Prompt: raw}
+		if err := q.bindNativeCommand(); err != nil || q.checkCompletion() || q.prepareReply("回答", raw) != raw {
+			t.Fatal(name, err)
+		}
+		q.Prompt = "前缀" + raw + "后缀"
+		caps := acpUpdateFrame(fmt.Sprintf(`{"sessionUpdate":"available_commands_update","availableCommands":[{"name":%q}]}`, name))
+		_, sent, _, _, err := runACPFrames(t, q, acpInit, caps, acpNew, acpMessage, acpEnd)
+		want, _ := json.Marshal(raw)
+		if err != nil || !strings.Contains(sent, string(want)) || strings.Count(sent, "session/prompt") != 1 {
+			t.Fatal(err, sent)
+		}
+		_, sent, _, _, err = runACPFrames(t, q, acpInit, acpNew, strings.Replace(caps, name, "compact", 1))
+		if err == nil || !strings.Contains(err.Error(), "/"+name) || strings.Contains(sent, "session/prompt") {
+			t.Fatal(err, sent)
+		}
+	}
+	for _, q := range []agentRequest{{Lead: "Codex", Prompt: "/swarm"}, {Lead: "Antigravity", Prompt: "/swarm-extra"}, {Lead: "Antigravity", Prompt: "/swarm", Plan: true}, {Lead: "Antigravity", Prompt: "/teamwork", Helper: "Codex"}, {Lead: "Antigravity", Prompt: "/swarm", AttachedFiles: []string{"a"}}} {
+		q.NativeCommand = true
+		if q.bindNativeCommand() == nil {
+			t.Fatal("误接受", q.Prompt)
+		}
+	}
+}
+
+func TestACPNativeCommandRefresh(t *testing.T) {
+	c := &acpClient{ctx: t.Context()}
+	turn := acpTurn{client: c, session: "s"}
+	for _, name := range []string{"swarm", "teamwork"} {
+		update := fmt.Sprintf(`{"sessionId":"s","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":%q}]}}`, name)
+		if err := turn.update([]byte(update)); err != nil || c.requireCommand("s", name) != nil {
+			t.Fatal(name, err)
+		}
+	}
+	if c.requireCommand("s", "swarm") == nil {
+		t.Fatal("复用会话未撤销旧命令")
+	}
+}
+
 // TestACPCompactCapability 仅当前会话实际声明 compact 后才可发送原生命令。
 func TestACPCompactCapability(t *testing.T) {
 	frames := make(chan acpFrame, 2)

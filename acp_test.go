@@ -267,7 +267,7 @@ func TestACPFailures(t *testing.T) {
 		{"noResume", agentRequest{Thread: "session-A"}, []string{`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}`}, 0},
 		{"wrongSession", agentRequest{Thread: "session-B"}, []string{acpInit, acpNew}, 0},
 		{"foreignDirectory", agentRequest{}, []string{acpInit, strings.Replace(acpNew, `"sessionId":`, `"cwd":"C:/another-project","sessionId":`, 1)}, 0},
-		{"unsupportedImage", agentRequest{ImageURL: "data:image/png;base64,abc"}, []string{strings.Replace(acpInit, `"image":true`, `"image":false`, 1), acpNew}, 0},
+		{"unsupportedImage", agentRequest{ImageURL: "data:image/png;base64,abc"}, []string{strings.Replace(acpInit, `"image":true`, `"image":false`, 1), acpNew, `{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"image rejected"}}`}, 1},
 		{"noSession", agentRequest{}, []string{acpInit, `{"jsonrpc":"2.0","id":2,"result":{}}`}, 0},
 		{"badModel", agentRequest{AgyModel: "unknown"}, []string{acpInit, acpNew}, 0},
 		{"badMode", agentRequest{Write: true, Permission: "auto"}, []string{acpInit, acpNew}, 0},

@@ -21,13 +21,14 @@ type acpToolCall struct {
 }
 
 type acpTool struct {
-	source       toolSource
-	activity     agentActivity
-	preview      *fileApproval
-	name         string
-	input        json.RawMessage
-	exitCode     *int
-	command, cwd string
+	source                  toolSource
+	argTokens, outputTokens int64
+	activity                agentActivity
+	preview                 *fileApproval
+	name                    string
+	input                   json.RawMessage
+	exitCode                *int
+	command, cwd            string
 }
 
 // acpChange 去除首尾相同的整行，只生成供界面展示的前后对照，不作为撤销凭据。
@@ -166,6 +167,24 @@ func (t *acpTurn) toolUpdate(v acpToolCall) error {
 		input = v.Args
 	}
 	if t.q.contextParts != nil {
+		if len(input) > 0 && string(input) != "null" {
+			tool.argTokens = estimateContextTokens(string(input))
+		}
+		// ACP 更新携带的是快照，同一份输出优先采用模型可见的文本。
+		var n int64
+		for _, part := range v.Content {
+			if part.Type == "content" && part.Content.Type == "text" {
+				n += estimateContextTokens(part.Content.Text)
+			}
+		}
+		if n > 0 {
+			tool.outputTokens = n
+		} else if tool.outputTokens == 0 && len(v.RawOutput) > 0 {
+			var result struct{ Output string }
+			if json.Unmarshal(v.RawOutput, &result) == nil {
+				tool.outputTokens = estimateContextTokens(result.Output)
+			}
+		}
 		if tool.name == "call_mcp_tool" {
 			var ref struct{ ServerName, ToolName string }
 			if len(input) > 0 && json.Unmarshal(input, &ref) == nil && ref.ServerName != "" {
@@ -231,11 +250,8 @@ func (t *acpTurn) toolUpdate(v acpToolCall) error {
 	}
 	if v.Status == "completed" || v.Status == "failed" || v.Status == "cancelled" || v.Status == "declined" {
 		if parts := t.q.contextParts; parts != nil {
-			for _, part := range v.Content {
-				if part.Type == "content" && part.Content.Type == "text" {
-					parts.addToolText(tool.source, part.Content.Text)
-				}
-			}
+			parts.Calls += estimateContextTokens(tool.name) + tool.argTokens
+			parts.addToolTokens(tool.source, tool.outputTokens)
 		}
 		delete(t.tools, v.ToolCallID)
 		done := a.finish(nil)
