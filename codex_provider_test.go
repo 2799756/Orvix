@@ -534,8 +534,9 @@ func TestCodexProviderWorkspaceLoop(t *testing.T) {
 	storeSettings(settings)
 
 	const secretKey = "sk-workspace-secret-never-in-packet"
+	var revoked atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer "+secretKey {
+		if revoked.Load() || r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer "+secretKey {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -623,6 +624,18 @@ func TestCodexProviderWorkspaceLoop(t *testing.T) {
 	if !checked.Health["Codex"].Managed || checked.Health["Codex"].BaseURL != srv.URL+"/v1" || checked.Health["Codex"].Provider != "LocalRelay" {
 		t.Fatalf("探测后托管标记或公开摘要缺失：%+v", checked.Health["Codex"])
 	}
+
+	// 本地仍有密钥时，远端 401 必须优先于 CLI 的模型结果。
+	revoked.Store(true)
+	refresh := chatCommand{Action: "instanceModels", Force: true, Request: agentRequest{Profile: "Codex"}}
+	win.commands <- refresh
+	failed := await(func(p workspacePacket) bool { return p.Catalogs["Codex"].Error != "" })
+	if !strings.Contains(failed.Catalogs["Codex"].Error, "401") {
+		t.Fatal("未报告远端密钥失效")
+	}
+	revoked.Store(false)
+	win.commands <- refresh
+	await(func(p workspacePacket) bool { return !strings.Contains(p.Catalogs["Codex"].Error, "401") })
 
 	// 3. saveCodexProvider 留空密钥更新模型与名称。
 	win.commands <- chatCommand{

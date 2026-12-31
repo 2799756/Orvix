@@ -44,7 +44,32 @@ func (s *chatStore) usageRows(dirs map[string]string) []reportRow {
 	return rows
 }
 
-// toggleFavorite 收藏按提供方区分，独立保存，落盘失败保持原状态。
+func favoriteKey(agent, profile, model string) string {
+	if agent == "Codex" && profile != "" {
+		agent += "@" + profile
+	}
+	return agent + "|" + model
+}
+
+// 旧收藏只归入首个配置的 Codex 账号，禁用账号不会改变归属。
+func (p *workspacePacket) scopeCodexStars() bool {
+	for _, profile := range p.Configs {
+		if profile.Claude || profile.Name == "" {
+			continue
+		}
+		changed := false
+		for i, key := range p.Stars {
+			if model, ok := strings.CutPrefix(key, "Codex|"); ok {
+				p.Stars[i] = favoriteKey("Codex", profile.Name, model)
+				changed = true
+			}
+		}
+		return changed
+	}
+	return false
+}
+
+// toggleFavorite 独立保存，落盘失败保持原状态。
 func (p *workspacePacket) toggleFavorite(file string, q agentRequest) error {
 	if agentArgs(q.Lead) == nil || !validSlug(q.Model) {
 		return fmt.Errorf("无效的模型收藏")
@@ -52,7 +77,10 @@ func (p *workspacePacket) toggleFavorite(file string, q agentRequest) error {
 	if q.Lead == "Antigravity" {
 		q.Model, _ = p.AgyCatalog.selection(q.Model, "")
 	}
-	key := q.Lead + "|" + q.Model
+	if q.Lead == "Codex" && (q.Profile != "" || len(p.Profiles) > 0) && !slices.Contains(p.Profiles, q.Profile) {
+		return fmt.Errorf("无效的 Codex 收藏账号")
+	}
+	key := favoriteKey(q.Lead, q.Profile, q.Model)
 	next := p.AgyCatalog.favorites(p.Stars)
 	if i := slices.Index(next, key); i >= 0 {
 		next = slices.Delete(next, i, i+1)

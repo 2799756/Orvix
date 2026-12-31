@@ -40,6 +40,13 @@ var goExact = regexp.MustCompile(`^\^[\pL\pN_]+\$$`)
 // 只推断纯文本名称和简单分支的包含关系，复杂正则仍要求原命令复测。
 func testScope(root, name, cmd string) ([32]byte, []string) {
 	var names []string
+	if name == "go" {
+		// 只忽略不改变测试范围的参数，不跨越 -args 或改写引号中的内容。
+		if m := goRetryArgs.FindStringSubmatch(cmd); m != nil && (m[2] == "" || m[4] == "") {
+			// 将包路径移到筛选器后，与 go test -run TestX ./pkg 统一。
+			cmd = m[1] + m[3] + m[2] + m[4]
+		}
+	}
 	if name == "go" || name == "node" {
 		m := testSelector.FindStringSubmatch(cmd)
 		if m != nil && (name == "go" && m[2] == "-run" || name == "node" && m[2] == "--test-name-pattern") &&
@@ -67,8 +74,11 @@ func testScope(root, name, cmd string) ([32]byte, []string) {
 
 // Go 和 Node 的未锚定筛选按子串匹配，复测必须覆盖原筛选的每个分支。
 func (f failedTest) coveredBy(scope [32]byte, names []string) bool {
-	if f.scope != scope || len(f.names) == 0 {
+	if f.scope != scope {
 		return false
+	}
+	if len(f.names) == 0 {
+		return len(names) == 0
 	}
 	for _, old := range f.names {
 		covered := len(names) == 0
@@ -100,11 +110,16 @@ func sandboxProblem(raw string) bool {
 }
 
 var (
-	checkPrefix  = regexp.MustCompile(`(?i)^git\s+diff\s+--check\s*;\s*`)
-	formatPrefix = regexp.MustCompile(`(?i)^(?:[.\w/\\-]+[/\\])?gofmt(?:\.exe)?\s+-w(?:\s+[.\w/\\-]+\.go)+\s*;\s*`)
-	tailFilter   = regexp.MustCompile(`(?i)\s*(?:2>&1\s*)?\|\s*Select-Object\s+-Last\s+[1-9][0-9]*$`)
-	plainTest    = regexp.MustCompile(`^(?:[^'"\x60$;&|<>(){}#\r\n]+|'[^'\r\n]*'|"[^"$\x60\r\n]*")+$`)
-	nodeSummary  = regexp.MustCompile(`(?m)^[#ℹ] pass (\d+)\r?\n[#ℹ] fail (\d+)\r?\n[#ℹ] cancelled (\d+)\r?$`)
+	goRetryFlags   = `(?: -v| -count=1)*`
+	goRetryPackage = `( [\w./\\][\w./\\-]*)?`
+	goRetryArgs    = regexp.MustCompile(`^([^\s'"]+ test)` + goRetryFlags + goRetryPackage + goRetryFlags + `( -run[ =](?:'[^']+'|"[^"]+"|[\w]+))?` + goRetryFlags + goRetryPackage + goRetryFlags + "$")
+	goPackageCheck = regexp.MustCompile(`(?i)^((?:[.\w/\\-]+[/\\])?go(?:\.exe)? test \./([\w.-]+(?:/[\w.-]+)*))\s*;\s*git diff --check(?:\s|;|$)`)
+	goPackageOK    = regexp.MustCompile(`^ok[ \t]+(\S+)[ \t]+(?:[0-9]+(?:\.[0-9]+)?s|\(cached\))\r?(?:\n|$)`)
+	checkPrefix    = regexp.MustCompile(`(?i)^git\s+diff\s+--check\s*;\s*`)
+	formatPrefix   = regexp.MustCompile(`(?i)^(?:[.\w/\\-]+[/\\])?gofmt(?:\.exe)?\s+-w(?:\s+[.\w/\\-]+\.go)+\s*;\s*`)
+	tailFilter     = regexp.MustCompile(`(?i)\s*(?:2>&1\s*)?\|\s*Select-Object\s+-Last\s+[1-9][0-9]*$`)
+	plainTest      = regexp.MustCompile(`^(?:[^'"\x60$;&|<>(){}#\r\n]+|'[^'\r\n]*'|"[^"$\x60\r\n]*")+$`)
+	nodeSummary    = regexp.MustCompile(`(?m)^[#ℹ] pass (\d+)\r?\n[#ℹ] fail (\d+)\r?\n[#ℹ] cancelled (\d+)\r?$`)
 )
 
 // verificationCommand 只拆除已知检查、格式化前缀和末尾过滤器，保留引号内的测试正则。
@@ -124,6 +139,17 @@ func verificationCommand(command string) (string, bool) {
 // record 根据退出码或测试摘要更新结果，只清除同目录内被复测覆盖的失败。
 func (tests *codexTests) record(dir, cwd, command, status, output string, exitCode *int) *testVerification {
 	cmd, filtered := verificationCommand(command)
+	// 后续 Git 检查会覆盖退出码，必须在原始输出首行看到同一包的完整通过摘要。
+	packageOK := false
+	if cmd == "" && status == "completed" && exitCode != nil && *exitCode == 0 {
+		m := goPackageCheck.FindStringSubmatch(formatPrefix.ReplaceAllString(commandBody(command), ""))
+		if m != nil {
+			summary := goPackageOK.FindStringSubmatch(output)
+			if summary != nil && strings.HasSuffix(summary[1], "/"+m[2]) {
+				cmd, packageOK = m[1], true
+			}
+		}
+	}
 	program, args, ok := strings.Cut(cmd, " ")
 	if !ok {
 		return nil
@@ -141,6 +167,10 @@ func (tests *codexTests) record(dir, cwd, command, status, output string, exitCo
 		}
 	}
 	result := &testVerification{Status: "unverified", Command: activityText(cmd, 512), ExitCode: exitCode}
+	if packageOK {
+		result.ExitCode = nil
+		result.Hint = "已核对 Go 包测试通过摘要。"
+	}
 	// 管道退出码可能只代表过滤器，不作为测试进程的退出码展示。
 	summaryFailed, uncertain := false, false
 	if filtered {

@@ -59,7 +59,7 @@ func (p *workspacePacket) remoteModels(project string) mobilemodel.Catalog {
 		c.Models = append(c.Models, mobilemodel.Model{Modes: append(modes, "full"),
 			ID: id, Agent: agent, ReadOnly: readOnly, Profile: profile, Account: truncateRunes(label, 36),
 			Name: name, Value: model, Efforts: append([]string{}, levels...), Default: effort,
-			Favorite: slices.Contains(p.Stars, agent+"|"+model),
+			Favorite: slices.Contains(p.Stars, favoriteKey(agent, profile, model)),
 		})
 		if firstIDs[agent] == "" {
 			firstIDs[agent] = id

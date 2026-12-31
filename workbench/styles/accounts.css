@@ -34,11 +34,8 @@
   border-radius: var(--radius-pill); border: 1px solid var(--line-strong);
   background: var(--input-bg); color: var(--ink); box-shadow: var(--shadow-inset);
   font-size: var(--fs-sm);
-  transition: border-color .13s ease, box-shadow .13s ease, background-color .13s ease;
 }
-.railSearch input[type=search]::placeholder { color: var(--muted); opacity: .82; }
 .railSearch input[type=search]:hover:not(:disabled) { border-color: var(--line-bright); }
-.railSearch input[type=search]:focus { border-color: var(--line-bright); box-shadow: var(--focus-ring); }
 
 .hubMaster .providerRail {
   flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain;
@@ -54,12 +51,6 @@
 }
 .railGroupHead .agentIcon.sm { width: 18px; height: 18px; border-radius: var(--radius-2xs); flex: none; }
 .railGroupHead .agentIcon.sm svg { width: 12px; height: 12px; }
-.railApiIcon {
-  width: 18px; height: 18px; padding: 2px; border-radius: var(--radius-2xs);
-  display: inline-flex; align-items: center; justify-content: center;
-  color: var(--muted); flex: none;
-}
-.railApiIcon svg { width: 14px; height: 14px; }
 .railGroupName {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   letter-spacing: .01em;
@@ -141,17 +132,11 @@
 .cliVersionBar .cliUpdateBtn { color: var(--blue); font-weight: 500; }
 .cliVersionBar .cliUpdateBtn:hover:enabled { color: var(--blue); background: var(--blue-soft); }
 .hubPageTitle { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.hubPageTitle > span:not(.agentIcon):not(.hubApiTitleIcon) {
+.hubPageTitle > span:not(.agentIcon) {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .hubPageTitle .agentIcon.md { border-radius: var(--radius-sm); flex: none; }
 .hubPageTitle > svg,
-.hubApiTitleIcon {
-  width: 26px; height: 26px; padding: 5px; border-radius: var(--radius-sm);
-  background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2);
-  display: inline-flex; align-items: center; justify-content: center; flex: none;
-}
-.hubApiTitleIcon svg { width: 15px; height: 15px; }
 
 .hubLayout .modalPageActions .selectCtrl { height: 28px; }
 .hubLayout .modalPageActions .removeAccount { height: 28px; }
@@ -215,7 +200,6 @@
 .instancePane button:where(:not(
   .menuItem, .iconBtn, .primaryBtn, .ghostBtn, .subtleBtn, .dangerBtn, .textBtn, .tinyBtn,
   .rowLink, .removeAccount, .groupLink, .starBtn,
-  .relayModelDropBtn, .relayModelOption,
   .addModeCard, .codexModelOption,
   .modelStarBtn, .modelFavFilterBtn, .modelCatalogRow,
   .railAccountItem
@@ -229,7 +213,6 @@
 .instancePane button:where(:not(
   .menuItem, .iconBtn, .primaryBtn, .ghostBtn, .subtleBtn, .dangerBtn, .textBtn, .tinyBtn,
   .rowLink, .removeAccount, .groupLink, .starBtn,
-  .relayModelDropBtn, .relayModelOption,
   .addModeCard, .codexModelOption,
   .modelStarBtn, .modelFavFilterBtn, .modelCatalogRow,
   .railAccountItem
@@ -237,7 +220,6 @@
 .instancePane button:where(:not(
   .menuItem, .iconBtn, .primaryBtn, .ghostBtn, .subtleBtn, .dangerBtn, .textBtn, .tinyBtn,
   .rowLink, .removeAccount, .groupLink, .starBtn,
-  .relayModelDropBtn, .relayModelOption,
   .addModeCard, .codexModelOption,
   .modelStarBtn, .modelFavFilterBtn, .modelCatalogRow,
   .railAccountItem
@@ -247,7 +229,6 @@
 .instancePane button:where(:not(
   .menuItem, .iconBtn, .primaryBtn, .ghostBtn, .subtleBtn, .dangerBtn, .textBtn, .tinyBtn,
   .rowLink, .removeAccount, .groupLink, .starBtn,
-  .relayModelDropBtn, .relayModelOption,
   .addModeCard, .codexModelOption,
   .modelStarBtn, .modelFavFilterBtn, .modelCatalogRow,
   .railAccountItem
@@ -361,7 +342,7 @@
 .detailHeroCard.disabled .detailIdentity,
 .detailHeroCard.disabled .detailStatusRow { color: var(--muted); }
 .detailHeroCard.disabled .accountColorDot { opacity: .45; }
-.detailSectionCard:has(.relayModelList, .codexModelDrop) { z-index: 25; }
+.detailSectionCard:has(.codexModelDrop) { z-index: 25; }
 
 .detailHeroTop {
   display: flex; align-items: center; justify-content: space-between;
@@ -848,18 +829,16 @@
 .agyRestoreBtn { flex: none; }
 
 /* ============ 对话内账号选择与模型浮层快捷入口 ============ */
-.relayInfo { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: var(--fs-sm); color: var(--muted); }
-.relayInfo span { margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.relayChoice select, .instancePick .selectCtrl {
+.instancePick .selectCtrl {
   font: inherit; font-size: var(--fs-sm); max-width: 190px; color: var(--ink-2);
   background-color: var(--surface); background-image: var(--ctrl-grad); box-shadow: var(--shadow-sm);
   border: 1px solid var(--line-strong); border-radius: var(--radius-pill); padding: 4px 8px; height: 28px;
   transition: border-color .13s ease, box-shadow .13s ease;
 }
-.relayChoice select:enabled:hover, .instancePick .selectCtrl:enabled:hover {
+.instancePick .selectCtrl:enabled:hover {
   background-image: var(--ctrl-grad-hover); border-color: var(--line-bright); color: var(--ink);
 }
-.relayChoice select:focus, .instancePick :is(select, .selectCtrl):focus {
+.instancePick :is(select, .selectCtrl):focus {
   border-color: var(--line-bright); box-shadow: var(--focus-ring);
 }
 /* 非高对比度下以单层焦点光晕替代双轮廓，高对比度保留系统焦点框 */
@@ -868,7 +847,6 @@
   .agentPage .detailIdentity input.accountLabel[type=text]:is(:focus, :focus-visible),
   .agentPage input.accountLabel.detailTitleInput[type=text]:is(:focus, :focus-visible),
   .instancePane :is(select, input:not([type=checkbox]), textarea):is(:focus, :focus-visible),
-  .relayChoice select:is(:focus, :focus-visible),
   .instancePick :is(select, .selectCtrl):is(:focus, :focus-visible) { outline: none; }
 }
 .composerLeft .instancePick { padding: 0; gap: 2px; }
@@ -880,142 +858,6 @@
 .instancePick select:disabled { appearance: none; opacity: 1; color: var(--muted); }
 .composerLeft .instancePick select:enabled:hover { background-image: var(--ctrl-grad-hover); border-color: var(--line-bright); }
 .accountFallback { color: var(--amber); font-size: var(--fs-sm); min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-
-/* ============ API 账号整页详情：状态胶囊、直展表单、模型浮层与高级区 ============ */
-.detailSectionCard.newRelay {
-  border-color: color-mix(in srgb, var(--blue) 30%, var(--line-strong));
-  box-shadow: var(--shadow-card);
-}
-.relayName {
-  font-size: calc(var(--fs-title) + 1px); font-weight: var(--fw-semibold); letter-spacing: -.015em;
-  color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
-}
-.relayMeta { gap: 6px 8px; }
-.relayPill {
-  display: inline-flex; align-items: center; padding: 1.5px 8px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45; white-space: nowrap;
-  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
-}
-.relayProtoPill[data-proto="chat"] {
-  background: var(--blue-soft); color: var(--blue);
-  border-color: color-mix(in srgb, var(--blue) 22%, transparent);
-}
-.relayProtoPill[data-proto="responses"] {
-  color: var(--purple); background: var(--purple-soft);
-  border-color: color-mix(in srgb, var(--purple) 24%, transparent);
-}
-.relayProtoPill[data-proto="messages"] {
-  background: var(--amber-soft); color: var(--amber);
-  border-color: color-mix(in srgb, var(--amber) 24%, transparent);
-}
-.relayModelId {
-  font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink);
-  background: var(--bg-subtle); border: 1px solid var(--line);
-  padding: 1.5px 7px; border-radius: var(--radius-xs);
-  max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.relayCapPill { background: var(--bg-subtle); color: var(--ink-2); font-weight: 500; }
-
-.relayProbeBadge {
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 1.5px 8px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45;
-  font-variant-numeric: tabular-nums; max-width: 100%;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
-}
-.relayProbeBadge.ok {
-  background: var(--green-soft); color: var(--green);
-  border-color: color-mix(in srgb, var(--green) 24%, transparent);
-}
-.relayProbeBadge.warn {
-  background: var(--amber-soft); color: var(--amber);
-  border-color: color-mix(in srgb, var(--amber) 24%, transparent);
-}
-.relayProbeBadge.err {
-  background: var(--red-soft); color: var(--red);
-  border-color: color-mix(in srgb, var(--red) 24%, transparent);
-}
-.relayProbeBadge.checking {
-  background: var(--blue-soft); color: var(--blue);
-  border-color: color-mix(in srgb, var(--blue) 22%, transparent);
-}
-
-.relayForm .fields { align-items: start; min-width: 0; border: 0; padding: 0; margin: 0; gap: 14px 16px; }
-.relayForm .fields label { min-width: 0; }
-.relayForm .fields .accountOption { display: flex; margin-top: 0; font-weight: var(--fw-normal); }
-.relayForm .fields input:not([type=checkbox]), .relayForm .fields select { width: 100%; min-width: 0; }
-.relayForm .apiHost { font: var(--fs-xs) var(--font-mono); color: var(--muted); overflow-wrap: anywhere; user-select: text; }
-
-.relayReadonlyMeta {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0;
-  padding: 6px 10px; border-radius: var(--radius-sm);
-  background: var(--bg-subtle); border: 1px solid var(--line);
-}
-.relayReadonlyMeta .apiHost { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.relayLockHint { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
-
-.relayModelField { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.relayModelCombo { position: relative; width: 100%; }
-.relayModelInputWrap { position: relative; display: flex; align-items: center; }
-.relayModelInputWrap input { width: 100%; font-family: var(--font-mono); font-size: var(--fs-sm); }
-.relayModelInputWrap:has(.relayModelDropBtn) input { padding-right: 34px; }
-.relayModelDropBtn {
-  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
-  width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-xs);
-  background: transparent; color: var(--muted); box-shadow: none;
-  display: inline-flex; align-items: center; justify-content: center;
-}
-.relayModelDropBtn svg { width: 14px; height: 14px; }
-.relayModelDropBtn:hover:enabled { background: var(--surface-hover); color: var(--ink); }
-
-.relayModelList {
-  position: absolute; top: calc(100% + 5px); left: 0; right: 0; z-index: 50;
-  max-height: 232px; overflow-y: auto; overscroll-behavior: contain;
-  padding: 5px; border-radius: var(--radius-pop);
-  background: var(--popover-bg); background-image: var(--sheen); border: 1px solid var(--line-strong); box-shadow: var(--shadow-pop);
-  display: flex; flex-direction: column; gap: 2px;
-}
-.relayModelListHead {
-  padding: 4px 8px 5px; margin-bottom: 2px; border-bottom: 1px solid var(--line);
-  font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--muted);
-}
-.relayModelOption {
-  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  min-height: 30px; height: auto; padding: 5px 9px; border-radius: var(--radius-sm);
-  border: 0; background: transparent; box-shadow: none;
-  text-align: left; color: var(--ink); font-size: var(--fs-sm); font-weight: 400;
-}
-.relayModelOption code { font-family: var(--font-mono); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.relayModelOption.selected { background: var(--selected); font-weight: var(--fw-medium); }
-.relayModelOption:hover:enabled, .relayModelOption.active { background: var(--action-fill); color: var(--action-fg); }
-.relayModelEmpty { padding: 10px 8px; text-align: center; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }
-
-.relayTestBar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
-.relayTestHint, .relayFieldHint { font-size: var(--fs-xs); font-weight: 400; color: var(--muted); line-height: 1.45; }
-.relayModelField > .relayFieldHint { color: var(--amber); }
-
-.relayKeysSection {
-  min-width: 0; display: flex; flex-direction: column; gap: 8px;
-}
-.relayExtraKeys { display: flex; flex-direction: column; gap: 6px; }
-.relayExtraKeyRow { display: flex; align-items: center; gap: 6px; }
-.relayExtraKeyRow input { flex: 1; min-width: 0; }
-.instancePane .relayAddKeyBtn {
-  align-self: flex-start; height: 26px; padding: 0 8px;
-  font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--blue);
-}
-.instancePane .relayAddKeyBtn:hover:enabled { background: var(--blue-soft); color: var(--blue); }
-
-.relayActions {
-  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
-  margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line);
-}
-.relayActions > span, .relayFormStatus { flex: 1; min-width: 0; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
-.relayFormStatus.ok { color: var(--green); }
-.relayFormStatus.warn { color: var(--amber); }
-.relayFormStatus.err { color: var(--red); }
-.relayActions button { flex: none; }
 
 /* ============ 新版「可用模型与收藏」卡片（统一 14px 圆角、柔和模型胶囊行与去噪计数标） ============ */
 .modelCatalogCard {
@@ -1123,7 +965,7 @@
 /* ============ 玻璃质感、界面密度与动效支持 ============ */
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-    .relayModelList, .codexModelDrop {
+    .codexModelDrop {
       background: var(--popover-glass);
       background-image: var(--sheen);
       border-color: var(--glass-border);
@@ -1143,9 +985,9 @@
 @media (prefers-reduced-motion: no-preference) {
   .refreshAccounts[aria-busy=true] svg { animation: spin 1s linear infinite; }
 
-  .relayModelList, .codexModelDrop { animation: popIn .1s cubic-bezier(.16, 1, .3, 1); }
+  .codexModelDrop { animation: popIn .1s cubic-bezier(.16, 1, .3, 1); }
 
-  .relayProbeBadge.checking, .codexProbeBadge.checking { animation: pulse 1.3s ease-in-out infinite; }
+  .codexProbeBadge.checking { animation: pulse 1.3s ease-in-out infinite; }
 }
 
 /* ============ 容器响应式断点 ============ */
@@ -1154,15 +996,13 @@
   .detailHeroCard, .detailSectionCard { padding: 15px 16px; }
 }
 @container (max-width: 560px) {
-  .accountConfigGrid, .inlineActionGrid, .relayForm .fields,
+  .accountConfigGrid, .inlineActionGrid,
   .addModeGrid, .addModeGrid.threeCol {
     grid-template-columns: minmax(0, 1fr);
   }
   .accountQuotaRow { flex-wrap: wrap; row-gap: 6px; }
   .accountQuotaList { flex: 1 0 100%; order: 2; }
   .modelCatalogTools { margin-left: auto; }
-  .relayActions { flex-wrap: wrap; gap: 6px; }
-  .relayActions > span:not(:empty), .relayFormStatus:not(:empty) { order: -1; flex-basis: 100%; }
 }
 @container (max-width: 440px) {
   .detailIdentity { flex-basis: auto; }

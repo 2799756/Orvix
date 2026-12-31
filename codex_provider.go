@@ -659,6 +659,34 @@ func diagnoseCodexProbeFailure(home string, err error) string {
 	}
 }
 
+const codexKeyRejected = "密钥无效或已过期（HTTP 401）"
+
+// CLI 在认证失败时仍可能返回内置目录。仅对托管账号检查已保存的接口，网络异常不判为密钥失效。
+func codexCatalogAuthError(ctx context.Context, dir, home string) string {
+	if !isManagedCodexHome(dir, home) {
+		return ""
+	}
+	key, err := readCodexAuthAPIKey(home)
+	if err != nil {
+		return "未读取到 API 密钥，请更新配置"
+	}
+	cfg := readCodexConfigPublic(home)
+	base := cfg.BaseURL
+	if base == "" && cfg.Provider == "openai" && cfg.ServiceHost == "Codex 默认服务" {
+		base = codexOfficialBaseURL
+	}
+	if base == "" || checkCodexHTTP(base, "") != nil {
+		return ""
+	}
+	check, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, notice := probeCodexProviderModels(check, base, key)
+	if notice == codexKeyRejected {
+		return notice
+	}
+	return ""
+}
+
 // probeCodexProviderModels 通过免费 GET /models 测通接口与延迟，禁用重定向并过滤潜在密钥回显。
 func probeCodexProviderModels(parent context.Context, baseURL, apiKey string) ([]string, string) {
 	normURL, _, err := normalizeCodexBaseURL(baseURL)
@@ -697,7 +725,7 @@ func probeCodexProviderModels(parent context.Context, baseURL, apiKey string) ([
 	if resp.StatusCode/100 != 2 {
 		switch resp.StatusCode {
 		case http.StatusUnauthorized:
-			return nil, "密钥无效或已过期（HTTP 401）"
+			return nil, codexKeyRejected
 		case http.StatusForbidden:
 			return nil, "没有访问权限，请检查账号和模型授权（HTTP 403）"
 		case http.StatusNotFound:

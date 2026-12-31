@@ -529,6 +529,32 @@ func TestWorkbenchProbeFallbackLogin(t *testing.T) {
 	}
 }
 
+// 验证认证错误、实时推送与逐账号探测的优先级。
+func TestCodexQuotaResultPriority(t *testing.T) {
+	old := []allowance{{Agent: "Codex", Name: "day", Remaining: 60}, {Agent: "Antigravity", Name: "day", Remaining: 80}}
+	pending := []allowance{{Agent: "Codex", Name: "day", Remaining: 40}}
+	for _, tc := range []struct {
+		reason        string
+		probed, clear bool
+	}{
+		{"timeout", false, false}, {"unauthorized", false, true}, {"unauthorized", true, false},
+	} {
+		p := workspacePacket{Limits: old}
+		status := quotaProviderStatus{Checking: true, UpdatedAt: 42}
+		p.finishCodexQuota(&status, nil, pending, tc.probed, errors.New(tc.reason))
+		if status.Checking || (status.Error == "") != tc.probed || (status.UpdatedAt == 0) != tc.clear {
+			t.Fatalf("%+v: %+v", tc, status)
+		}
+		want := []allowance{pending[0], old[1]}
+		if tc.clear {
+			want = old[1:]
+		}
+		if !slices.Equal(p.Limits, want) || old[0].Remaining != 60 {
+			t.Fatalf("%+v: %+v", tc, p.Limits)
+		}
+	}
+}
+
 // TestQuotaWindowParsingAndReplace 验证窗口周期解析与单提供方额度替换不会误伤其他提供方或旧快照。
 func TestQuotaWindowParsingAndReplace(t *testing.T) {
 	for label, want := range map[string]int64{

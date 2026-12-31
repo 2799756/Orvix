@@ -1,6 +1,10 @@
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
-import { formatCompactTokens, type createApi } from './api'
+import type { createApi } from './api'
 import { confirmAction } from './confirm'
+import {
+  codexProviderPresets, normalizeCodexBase, codexHTTPWarning, detectCodexPreset,
+  type CodexProviderPresetID, type CodexProviderDraft, type EditingProviderDraft, type CommittedProviderSnapshot,
+} from './codexProvider'
 import { formatModelName, saveModelName } from './modelNames'
 import type { createChat } from './chat'
 import type { PanelState } from './panel'
@@ -13,20 +17,16 @@ import {
   type Model,
   type Quota,
   type Profile,
-  type Relay,
 } from './types'
 
 type LocalProvider = 'Codex' | 'Claude Code'
 type CLIProvider = LocalProvider | 'Antigravity'
-type AddProvider = LocalProvider | 'API'
-type ProviderID = CLIProvider | 'API'
 type AddMode = 'choose' | 'provider' | 'mount'
 
 export type HubView =
   | { kind: 'profile'; provider: LocalProvider; id: string }
   | { kind: 'agy'; id: string }
-  | { kind: 'relay'; id: string }
-  | { kind: 'add'; provider: AddProvider; mode?: AddMode }
+  | { kind: 'add'; provider: LocalProvider; mode?: AddMode }
   | { kind: 'setup'; provider: CLIProvider; adding?: boolean }
 
 const agyCurrentSlot = '__current__'
@@ -48,8 +48,8 @@ type Account = {
 }
 type RailItem = {
   key: string
-  kind: 'profile' | 'agy' | 'relay'
-  provider: ProviderID
+  kind: 'profile' | 'agy'
+  provider: CLIProvider
   id: string
   name: string
   sub: string
@@ -60,7 +60,7 @@ type RailItem = {
   title: string
 }
 type RailGroup = {
-  id: ProviderID
+  id: CLIProvider
   label: string
   uninstalled: boolean
   hasError: boolean
@@ -77,73 +77,8 @@ type CatalogModelRow = {
   fast: boolean
   starred: boolean
 }
-type CodexProviderPresetID = 'openai' | 'openrouter' | 'custom'
-type CodexProviderDraft = {
-  Independent: boolean
-  ResourceHome: string
-  Profile: string
-  Label: string
-  BaseURL: string
-  OriginalBaseURL: string
-  ProviderName: string
-  Model: string
-  Effort: string
-}
-type EditingProviderDraft = {
-  EnvBinding?: string
-  Profile: string
-  preset: CodexProviderPresetID
-  BaseURL: string
-  OriginalBaseURL: string
-  ProviderName: string
-}
-type CommittedProviderSnapshot = {
-  Profile: string
-  preset: CodexProviderPresetID
-  BaseURL: string
-  ProviderName: string
-}
 
 const claudePresetModels = ['sonnet', 'opus', 'haiku']
-// Codex API Key / 第三方 Responses 中转站常用预设。
-const codexProviderPresets: { id: CodexProviderPresetID; label: string; base: string; providerName: string; defaultLabel: string; readonlyBase: boolean }[] = [
-  { id: 'openai', label: 'OpenAI 官方 API', base: 'https://api.openai.com/v1', providerName: 'OpenAI', defaultLabel: 'OpenAI API', readonlyBase: true },
-  { id: 'openrouter', label: 'OpenRouter', base: 'https://openrouter.ai/api/v1', providerName: 'OpenRouter', defaultLabel: 'OpenRouter', readonlyBase: true },
-  { id: 'custom', label: '自定义 Responses 中转站', base: '', providerName: '', defaultLabel: '', readonlyBase: false },
-]
-
-// 规范化接口根地址用于比较是否更换端点。
-function normalizeCodexBase(url = '') {
-  return url.trim().replace(/\/+$/, '').toLowerCase()
-}
-
-// 与 Go 的 checkCodexHTTP 保持一致。域名不靠 DNS 结果豁免确认。
-function codexHTTPWarning(base: string) {
-  if (!/^http:\/\//i.test(base)) return
-  let url: URL
-  try { url = new URL(base) } catch { return }
-  if (url.username || url.password || url.search || url.hash) return
-  const host = url.hostname
-  if (host === 'localhost' || host === '[::1]' || /^\[f[cd][\da-f]{2}:/.test(host)) return
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
-    const [a, b] = host.split('.').map(Number)
-    if (a === 127 || a === 10 || (a === 192 && b === 168) ||
-        (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127)) return
-  }
-  return confirmAction('继续使用 HTTP', '连接 ' + url.host + ' 时，HTTP 不会加密 API 密钥和对话内容。保存后，该账号的后续请求也会使用 HTTP。确认继续？', true)
-}
-
-// 根据接口地址识别对应的 Codex 服务预设。
-function detectCodexPreset(rawBase = ''): { preset: CodexProviderPresetID; base: string } {
-  const norm = normalizeCodexBase(rawBase)
-  if (!norm || norm === 'https://api.openai.com/v1') {
-    return { preset: 'openai', base: 'https://api.openai.com/v1' }
-  }
-  if (norm === 'https://openrouter.ai/api/v1') {
-    return { preset: 'openrouter', base: 'https://openrouter.ai/api/v1' }
-  }
-  return { preset: 'custom', base: rawBase.trim() }
-}
 
 // 提取 URL 主机名用于左侧账户精简副标显示。
 function shortHost(base = '') {
@@ -174,24 +109,21 @@ export function createAgentHub(
   api?: ReturnType<typeof createApi>,
 ) {
   const { instances } = chat
-  const { relay } = chat.controls
   const { agentHubCards, agentHubOpen } = usage
 
   // 统一选中视图模型：精准定位到某个具体账号、新增页或未安装引导页。
   const hubView = ref<HubView>({ kind: 'add', provider: 'Codex', mode: 'choose' })
-  const hubViewProvider = computed<ProviderID>(() => {
+  const hubViewProvider = computed<CLIProvider>(() => {
     const v = hubView.value
     if (v.kind === 'agy') return 'Antigravity'
-    if (v.kind === 'relay') return 'API'
     return v.provider
   })
   const hubProvider = computed<string>(() => hubViewProvider.value)
   const hubCard = computed(() => agentHubCards.value.find(c => c.name === hubProvider.value))
-  const showAccounts = computed(() => hubViewProvider.value === 'API' || (instances.ready && instances.agents.includes(hubViewProvider.value)))
+  const showAccounts = computed(() => instances.ready && instances.agents.includes(hubViewProvider.value))
   const hubDetailKey = computed(() => {
     const v = hubView.value
     if (v.kind === 'profile') return `profile:${v.provider}:${v.id}`
-    if (v.kind === 'relay') return `relay:${v.id}`
     if (v.kind === 'add') return `add:${v.provider}`
     if (v.kind === 'setup') return `setup:${v.provider}`
     return `agy:${v.id || agyCurrentSlot}`
@@ -299,12 +231,11 @@ export function createAgentHub(
     instances.saving ||
     instances.codexProviderPending ||
     instances.codexProviderBusy ||
-    (relay.busy && relay.form) ||
     chat.cliPicking.value ||
     chat.agySaving.value ||
     dialogBusy.value
   ))
-  const hubLocked = computed(() => hubBusy.value || relay.formDirty || codexProviderDirty.value || !!editingProviderKey.value)
+  const hubLocked = computed(() => hubBusy.value || codexProviderDirty.value || !!editingProviderKey.value)
 
   // 判断指定 CLI 提供商是否处于未安装状态。
   function isUninstalled(name: CLIProvider) {
@@ -526,7 +457,7 @@ export function createAgentHub(
     return list.map(p => buildLocalAccount(p, 'Claude Code', preferred, bound, missing))
   })
 
-  // 当前右侧正在查看的具体本地 CLI 账号或 API 账号。
+  // 当前右侧正在查看的具体本地 CLI 账号。
   const selectedAccount = computed<Account | undefined>(() => {
     const v = hubView.value
     if (v.kind !== 'profile') return undefined
@@ -537,11 +468,6 @@ export function createAgentHub(
     const a = selectedAccount.value
     return !!a && !a.disabled && !a.missing && (a.problem || a.needsLogin) &&
       !(editingProvider.value?.EnvBinding && instances.health[a.id]?.Login === '未配置 API 密钥')
-  })
-  const selectedRelay = computed<Relay | undefined>(() => {
-    const v = hubView.value
-    if (v.kind !== 'relay') return undefined
-    return relay.accounts.find(r => r.ID === v.id)
   })
 
   // 为单个本地账号生成左侧栏精简副标与状态圆点颜色。
@@ -609,12 +535,12 @@ export function createAgentHub(
     }
   }
 
-  // 构建左侧 Master 导航树的 4 个提供商分组（Codex / Claude Code / Antigravity / API 账号），支持搜索过滤。
+  // 构建左侧 Master 导航树的 3 个提供商分组（Codex / Claude Code / Antigravity），支持搜索过滤。
   const totalRailAccounts = computed(() => {
     const agyCount = isUninstalled('Antigravity')
       ? 0
       : chat.agyAccounts.value.length + (chat.agyCurrent.value && !chat.agyAccounts.value.some(a => a.ID === chat.agyCurrent.value) ? 1 : 0)
-    return codexAccounts.value.length + claudeAccounts.value.length + agyCount + relay.accounts.length
+    return codexAccounts.value.length + claudeAccounts.value.length + agyCount
   })
   const railSearchVisible = computed(() => totalRailAccounts.value > 8 || !!hubSearch.value.trim())
 
@@ -730,36 +656,6 @@ export function createAgentHub(
       .filter(({ item, extra }) => matchItem('Antigravity', item, extra))
       .map(({ item }) => item)
 
-    const apiItems: RailItem[] = relay.accounts
-      .map((r): { item: RailItem; extra: string } => {
-        const probe = relay.probeStatus[r.ID]
-        const statusClass: 'ok' | 'warn' | 'err' | 'idle' = relay.error || probe?.status === 'err'
-          ? 'err'
-          : probe?.status === 'warn'
-            ? 'warn'
-            : 'ok'
-        const host = shortHost(r.Base)
-        const sub = r.Model || host || relay.protocolShort(r.Protocol)
-        return {
-          item: {
-            key: 'relay:' + r.ID,
-            kind: 'relay',
-            provider: 'API',
-            id: r.ID,
-            name: r.Name,
-            sub,
-            hint: statusClass === 'err' ? '异常' : statusClass === 'warn' ? '需检查' : '',
-            statusClass,
-            disabled: false,
-            current: state.active.value?.Lead === 'API' && state.active.value.RelayID === r.ID,
-            title: [r.Name, r.Model, host, relay.protocols[r.Protocol] || r.Protocol].filter(Boolean).join(' · '),
-          },
-          extra: [r.Base, host, r.Model, r.Protocol, relay.protocols[r.Protocol] || ''].join(' '),
-        }
-      })
-      .filter(({ item, extra }) => matchItem('API 账号', item, extra))
-      .map(({ item }) => item)
-
     const groups: RailGroup[] = [
       {
         id: 'Codex',
@@ -787,14 +683,6 @@ export function createAgentHub(
         addTitle: agyAddTitle.value,
         items: agyItems,
       },
-      {
-        id: 'API',
-        label: 'API 账号',
-        uninstalled: false,
-        hasError: !!relay.error,
-        canAdd: !relay.error,
-        items: apiItems,
-      },
     ]
 
     return groups
@@ -816,16 +704,14 @@ export function createAgentHub(
   function isRailItemActive(item: RailItem) {
     const v = hubView.value
     if (item.kind === 'profile') return v.kind === 'profile' && v.provider === item.provider && v.id === item.id
-    if (item.kind === 'agy') return v.kind === 'agy' && (v.id || agyCurrentSlot) === item.id
-    return v.kind === 'relay' && v.id === item.id
+    return v.kind === 'agy' && (v.id || agyCurrentSlot) === item.id
   }
 
   // 详情页头标明所属平台，账号名称和认证信息由概览卡展示。
   const detailHeaderTitle = computed(() => {
     const v = hubView.value
-    if (v.kind === 'profile' || v.kind === 'agy' || v.kind === 'relay') return hubViewProvider.value + ' 账号'
+    if (v.kind === 'profile' || v.kind === 'agy') return hubViewProvider.value + ' 账号'
     if (v.kind === 'setup') return '安装 ' + v.provider
-    if (v.provider === 'API') return relay.formTitle || '添加 API 账号'
     return '添加 ' + v.provider + ' 账号'
   })
 
@@ -869,26 +755,12 @@ export function createAgentHub(
     if (v.kind === 'profile' && v.provider === 'Codex') {
       // 默认账号快照已按名称归档，其他账号等待查询时不能借用当前会话的目录。
       const entries: Model[] = instances.catalogs[v.id]?.Models || []
-      const byId = new Map<string, Model>()
-      for (const m of entries) byId.set(m.Model, m)
-      const starredIds = state.stars.value.filter(s => s.startsWith('Codex|')).map(s => s.slice('Codex|'.length))
-      const probedIds = instances.codexProviderModels
-      const ids = [...new Set([...entries.map(m => m.Model), ...probedIds, ...starredIds].filter(Boolean))]
-      return ids.map(id => {
-        const entry = byId.get(id)
-        if (entry) {
-          const size = entry.ContextWindow || entry.ContextSize
-          return {
-            id,
-            label: formatModelName(id, 'Codex'),
-            context: size ? formatCompactTokens(size) : '',
-            image: !!entry.InputModalities?.includes('image'),
-            fast: !!(entry.ServiceTiers?.some(t => ['fast', 'priority'].includes(t.ID)) || entry.AdditionalSpeedTiers?.includes('fast')),
-            starred: usage.favorite('Codex', id),
-          }
-        }
-        return { ...usage.modelInfo('Codex', id), starred: usage.favorite('Codex', id) }
-      }).sort((x, y) => Number(y.starred) - Number(x.starred))
+      const probes = instances.codexProviderModelsProfile === v.id ? instances.codexProviderModels : []
+      const ids = new Set([...entries.map(m=>m.Model), ...probes])
+      return Array.from(ids, id => ({
+        ...usage.modelInfo('Codex', id, entries),
+        starred: usage.favorite('Codex', id, v.id),
+      })).sort((x, y) => Number(y.starred) - Number(x.starred))
     }
     if (v.kind === 'profile' && v.provider === 'Claude Code') {
       const starredIds = state.stars.value.filter(s => s.startsWith('Claude Code|')).map(s => s.slice('Claude Code|'.length))
@@ -943,7 +815,6 @@ export function createAgentHub(
       return [chat.agyProfileError.value || chat.agyFeedback.value,
         activeAccountModelError.value]
     }
-    if (hubProvider.value === 'API') return [relay.error || relay.notice]
     if (hubView.value.kind === 'setup') return []
     return [instances.feedback, instances.groupError, instances.codexProviderNotice, activeAccountModelError.value]
   })
@@ -970,7 +841,9 @@ export function createAgentHub(
   // 切换模型星标收藏，收藏后在外面对话栏的模型列表中优先置顶显示。
   function toggleModelFavorite(providerName: string, modelId: string) {
     if (!providerName || !modelId) return
-    void state.command('favorite', 0, { Lead: providerName, Model: modelId })
+    const view = hubView.value
+    const profile = providerName === 'Codex' && view.kind === 'profile' ? view.id : undefined
+    void state.command('favorite', 0, { Lead: providerName, Model: modelId, Profile: profile })
   }
 
   // 刷新当前选中账号的模型目录。
@@ -1080,16 +953,12 @@ export function createAgentHub(
 
   // 检查是否存在未保存的表单改动或临时密钥。
   function hasDirtyDraft() {
-    return relay.formDirty || codexProviderDirty.value || editingProfileDirty.value
+    return codexProviderDirty.value || editingProfileDirty.value
   }
 
   // 切换侧栏视图或关闭弹窗前统一检查并确认放弃未保存改动与临时密钥。
   async function confirmDiscardChanges(): Promise<boolean> {
     if (hubBusy.value) return false
-    if (relay.formDirty) {
-      await relay.closeEditor()
-      if (relay.formDirty || hubBusy.value) return false
-    }
     if (codexProviderDirty.value) {
       await closeCodexProviderForm()
       if (codexProviderDirty.value || hubBusy.value) return false
@@ -1105,14 +974,11 @@ export function createAgentHub(
     return true
   }
 
-  // 将目标视图写入 hubView，并同步底层 relay / instances 视图标志与表单初始状态。
-  function applyHubView(target: HubView, opts?: { preserveRelayForm?: boolean; seedBase?: string; seedProtocol?: string }) {
+  // 将目标视图写入 hubView，并同步底层 instances 视图标志与表单初始状态。
+  function applyHubView(target: HubView) {
     resetTransientForms()
     instances.feedback = ''
-    if (!opts?.preserveRelayForm) relay.notice = ''
     hubView.value = target
-    const isApiView = target.kind === 'relay' || (target.kind === 'add' && target.provider === 'API')
-    relay.open = isApiView
     instances.claudeTab = (target.kind === 'profile' || target.kind === 'add' || target.kind === 'setup') && target.provider === 'Claude Code'
 
     if (target.kind === 'profile') {
@@ -1125,11 +991,6 @@ export function createAgentHub(
       if ((agySelectedIsCurrent.value || !selectedAgyAccount.value) && hubCard.value?.installed !== false && (!chat.agyCurrent.value || !state.agy.value.length || !!state.agyError.value)) {
         void state.command('agyModels')
       }
-    } else if (target.kind === 'relay') {
-      const acc = relay.accounts.find(a => a.ID === target.id)
-      if (acc) relay.edit(acc)
-    } else if (target.kind === 'add' && target.provider === 'API') {
-      if (!opts?.preserveRelayForm) relay.edit(undefined, opts?.seedBase, opts?.seedProtocol)
     }
   }
 
@@ -1174,33 +1035,25 @@ export function createAgentHub(
   }
 
   // 带脏表单保护地切换右侧视图；干净态同步切换，避免微任务竞态覆盖后续操作。
-  async function navigateToView(target: HubView, opts?: { preserveRelayForm?: boolean; seedBase?: string; seedProtocol?: string }) {
+  async function navigateToView(target: HubView) {
     if (hubBusy.value) return false
     const cur = hubView.value
     const same = cur.kind === target.kind &&
       ((cur.kind === 'agy' && target.kind === 'agy' && (cur.id || agyCurrentSlot) === (target.id || agyCurrentSlot)) ||
         (cur.kind === 'profile' && target.kind === 'profile' && cur.provider === target.provider && cur.id === target.id) ||
-        (cur.kind === 'relay' && target.kind === 'relay' && cur.id === target.id) ||
         (cur.kind === 'setup' && target.kind === 'setup' && cur.provider === target.provider && cur.adding === target.adding) ||
-        (cur.kind === 'add' && target.kind === 'add' && cur.provider === target.provider && !opts?.seedBase && !opts?.preserveRelayForm))
+        (cur.kind === 'add' && target.kind === 'add' && cur.provider === target.provider))
     if (same) return true
     if (hasDirtyDraft()) {
       if (!await confirmDiscardChanges()) return false
       if (!agentHubOpen.value) return false
     }
-    applyHubView(target, opts)
+    applyHubView(target)
     return true
   }
 
   // 计算指定提供商的默认落点视图（未安装优先进入安装引导页，已安装优先定位目标或当前会话绑定账号）。
   function resolveProviderView(name: string, specificId = ''): HubView {
-    if (name === 'API') {
-      if (specificId && relay.accounts.some(r => r.ID === specificId)) return { kind: 'relay', id: specificId }
-      const activeId = state.active.value?.Lead === 'API' ? state.active.value.RelayID : ''
-      if (activeId && relay.accounts.some(r => r.ID === activeId)) return { kind: 'relay', id: activeId }
-      if (relay.accounts.length) return { kind: 'relay', id: relay.accounts[0].ID }
-      return { kind: 'add', provider: 'API' }
-    }
     if (name === 'Antigravity') {
       if (isUninstalled('Antigravity')) return { kind: 'setup', provider: 'Antigravity' }
       if (specificId && chat.agyAccounts.value.some(a => a.ID === specificId)) return { kind: 'agy', id: specificId }
@@ -1233,7 +1086,6 @@ export function createAgentHub(
     const s = state.active.value
     const sw = chat.pendingSwitch.value
     const lead = chat.activeLead.value || 'Codex'
-    if (lead === 'API') return resolveProviderView('API', s?.RelayID || '')
     if (lead === 'Antigravity') return resolveProviderView('Antigravity', (sw?.lead === 'Antigravity' ? sw.agyProfile : s?.AgyProfile) || '')
     if (lead === 'Claude Code') return resolveProviderView('Claude Code', instances.accountFor('Claude Code'))
     return resolveProviderView('Codex', instances.accountFor('Codex'))
@@ -1245,8 +1097,6 @@ export function createAgentHub(
       await navigateToView({ kind: 'profile', provider: item.provider as LocalProvider, id: item.id })
     } else if (item.kind === 'agy') {
       await navigateToView({ kind: 'agy', id: item.id })
-    } else {
-      await navigateToView({ kind: 'relay', id: item.id })
     }
   }
 
@@ -1271,7 +1121,7 @@ export function createAgentHub(
     const group = addGroups.value.find(item => item.id === select.value)
     select.value = ''
     if (!group || group.addDisabled || hubBusy.value) return
-    if (group.uninstalled && group.id !== 'API') {
+    if (group.uninstalled) {
       if (!await navigateToView({ kind: 'setup', provider: group.id, adding: true })) return
       if (!hubCard.value?.customPath) await connectProvider()
       return
@@ -1284,8 +1134,8 @@ export function createAgentHub(
   }
 
   // 打开指定平台的添加账号页。
-  async function openAddView(prov: AddProvider, seedBase?: string, seedProtocol?: string) {
-    await navigateToView({ kind: 'add', provider: prov, mode: 'choose' }, { seedBase, seedProtocol })
+  async function openAddView(prov: LocalProvider) {
+    await navigateToView({ kind: 'add', provider: prov, mode: 'choose' })
   }
 
   // 兼容调用：切换到指定提供商的默认视图。
@@ -1528,38 +1378,6 @@ export function createAgentHub(
       }
     }, { flush: 'sync' })
 
-  // 监听 API 账号增删与表单保存：同步记录已加载列表，新增后自动选中新账号、删除后自动切换。
-  watch(() => relay.accounts.map(a => a.ID), (nextIds, prevIds = []) => {
-    if (!agentHubOpen.value) return
-    const v = hubView.value
-    if (v.kind === 'add' && v.provider === 'API') {
-      const addedId = nextIds.find(id => !prevIds.includes(id))
-      if (addedId) {
-        api?.showToast('已添加 API 账号')
-        applyHubView({ kind: 'relay', id: addedId })
-      }
-    } else if (v.kind === 'relay' && !nextIds.includes(v.id)) {
-      if (nextIds.length) applyHubView({ kind: 'relay', id: nextIds[0] })
-      else applyHubView({ kind: 'add', provider: 'API' })
-    }
-  }, { flush: 'sync' })
-
-  watch(() => [agentHubOpen.value, hubView.value.kind, hubView.value.kind === 'relay' ? hubView.value.id : '', !!relay.form, relay.busy, !!relay.error] as const,
-    ([open, kind, id, hasForm, busy, hasErr], [, prevKind, prevId, prevHasForm, prevBusy]) => {
-      if (!open || busy || hasErr) return
-      if (kind === 'relay') {
-        const acc = relay.accounts.find(a => a.ID === id)
-        if (acc && (!hasForm || relay.form?.ID !== acc.ID)) {
-          if (prevKind === 'relay' && prevId === id && prevHasForm && !hasForm && prevBusy && !relay.notice) {
-            api?.showToast('API 账号已保存')
-          }
-          relay.edit(acc)
-        }
-      } else if (kind === 'add' && hubView.value.kind === 'add' && hubView.value.provider === 'API') {
-        if (!hasForm || relay.form?.ID) relay.edit()
-      }
-    })
-
   // 只在明确未登录时继续授权，不覆盖已有身份，也不在检测失败后反复弹窗。
   watch(() => {
     const id = pendingLogin.value
@@ -1697,10 +1515,14 @@ export function createAgentHub(
       instances.codexProviderNotice = '更换接口地址后请重新填写 API 密钥'
       return
     }
+    await probeProvider(base,key,ep.Profile)
+  }
+
+  async function probeProvider(base:string,key:string,profile?:string) {
     const warning = codexHTTPWarning(base)
     if (warning && !await warning) return
     await instances.submitCodexProvider('probeCodexProvider', {
-      Profile: ep.Profile,
+      ...(profile ? { Profile: profile } : {}),
       ...(warning ? { ConfirmedHTTP: base } : {}),
       BaseURL: base,
       ...(key ? { Key: key } : {}),
@@ -1863,13 +1685,7 @@ export function createAgentHub(
       instances.codexProviderNotice = '请先填写 API 密钥'
       return
     }
-    const warning = codexHTTPWarning(base)
-    if (warning && !await warning) return
-    await instances.submitCodexProvider('probeCodexProvider', {
-      ...(warning ? { ConfirmedHTTP: base } : {}),
-      BaseURL: base,
-      ...(key ? { Key: key } : {}),
-    })
+    await probeProvider(base,key)
   }
 
   // 后端按账号读取托管凭据或绑定的加密密钥。
@@ -2086,43 +1902,6 @@ export function createAgentHub(
     await chat.removeAgyAccount(acc)
   }
 
-  // 复制现有 API 账号公开配置（不含密钥）并切到添加 API 账号整页表单。
-  async function duplicateRelayAccount(item: Relay) {
-    if (hubBusy.value || relay.busy || !!relay.error) return
-    if (relay.formDirty) {
-      if (!await confirmDiscardChanges()) return
-    }
-    hubView.value = { kind: 'add', provider: 'API' }
-    relay.open = true
-    await relay.duplicate(item)
-  }
-
-  // 在 API 账号表单中点击取消/放弃修改：新增态返回首个已有账号，编辑态还原为已保存配置。
-  async function cancelRelayForm() {
-    if (hubBusy.value || relay.busy) return
-    await relay.closeEditor()
-    if (relay.formDirty) return
-    const v = hubView.value
-    if (v.kind === 'add' && v.provider === 'API' && relay.accounts.length) {
-      applyHubView({ kind: 'relay', id: relay.accounts[0].ID })
-    } else if (v.kind === 'relay') {
-      const acc = relay.accounts.find(a => a.ID === v.id)
-      if (acc) relay.edit(acc)
-    }
-  }
-
-  // 处理 API 表单内按下 Esc：有未保存修改时确认放弃，表单干净时优雅关闭弹窗。
-  function handleRelayEsc() {
-    if (hubBusy.value) return
-    if (relay.formDirty) {
-      void cancelRelayForm()
-    } else if (hubView.value.kind === 'add' && hubView.value.provider === 'API' && relay.accounts.length) {
-      applyHubView({ kind: 'relay', id: relay.accounts[0].ID })
-    } else {
-      void closeHub()
-    }
-  }
-
   // 确认前后都按稳定标识和实时任务状态检查本地账号归属与可删除性。
   function canRemoveAccount(a: Account) {
     const groupErr = a.provider === 'Claude Code' ? instances.claudeError : instances.profileError
@@ -2138,16 +1917,6 @@ export function createAgentHub(
     const fresh = pool.find(item => item.id === a.id)
     if (!fresh || fresh.p.Home !== a.p.Home || !canRemoveAccount(fresh)) return
     await instances.changeProfile('removeProfile', fresh.p)
-  }
-
-  // 带确认地移除当前 API 账号，确认后复核最新运行与锁定状态。
-  async function removeRelayAccount(apiItem: Relay) {
-    if (hubLocked.value || relay.busy || !!relay.error || relay.runningCount(apiItem.ID) > 0) return
-    if (!await confirmAction('移除账号', '移除「' + apiItem.Name + '」？移除后，原会话仅可查看。', true)) return
-    if (!agentHubOpen.value) return
-    const savedApi = relay.accounts.find(r => r.ID === apiItem.ID)
-    if (!savedApi || savedApi.Base !== apiItem.Base || hubLocked.value || relay.busy || !!relay.error || relay.runningCount(savedApi.ID) > 0) return
-    await relay.submit('deleteRelay', savedApi)
   }
 
   // 从输入框账户浮层快捷跳转至 Agent 管理（自动定位当前会话账户并收起全部输入栏浮层）。
@@ -2177,9 +1946,8 @@ export function createAgentHub(
   // 键盘快捷键：Ctrl+F 聚焦左侧账号搜索或模型筛选框，Esc 按层级优雅退出。
   function hubKey(e: KeyboardEvent) {
     if (e.isComposing) return
-    if (e.key === 'Escape' && (codexModelMenuOpen.value || relay.modelMenuOpen)) {
+    if (e.key === 'Escape' && codexModelMenuOpen.value) {
       codexModelMenuOpen.value = false
-      relay.modelMenuOpen = false
       e.preventDefault()
       e.stopPropagation()
       return
@@ -2198,10 +1966,6 @@ export function createAgentHub(
     e.preventDefault()
     e.stopPropagation()
     if (hubBusy.value) return
-    if (relay.formDirty) {
-      void cancelRelayForm()
-      return
-    }
     if (codexProviderDirty.value) {
       void closeCodexProviderForm()
       return
@@ -2262,11 +2026,10 @@ export function createAgentHub(
     detailHeaderTitle,
 
     // 具体选中账户与操作
-    codexAccounts, claudeAccounts, selectedAccount, showAccountAlert, selectedRelay,
+    codexAccounts, claudeAccounts, selectedAccount, showAccountAlert,
     installRequest, connectProvider, connectFromChat,
     refreshAgy, addHubAccount, rename, renameAccount, toggleAccountEnabled, hubSwitchLabel, switchHubAccount,
     canRemoveAccount, removeDirectoryAccount,
-    duplicateRelayAccount, cancelRelayForm, handleRelayEsc, removeRelayAccount,
 
     // 标题栏版本升级
     cliUpdateVersion,

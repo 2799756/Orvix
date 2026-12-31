@@ -1,9 +1,9 @@
-<!-- Master-Detail Agent 管理中心：左列按 4 类提供商逐账户导航，右侧整页专注展示当前选中账户、配置与模型收藏。 -->
+<!-- Master-Detail Agent 管理中心：左列按 3 类提供商逐账户导航，右侧整页专注展示当前选中账户、配置与模型收藏。 -->
 <Transition name="veil">
 <div v-if="agentHubOpen" class="modalVeil" @click.self="closeHub()">
 <section class="modalCard agentPage" role="dialog" aria-modal="true" aria-label="Agent 管理" ref="hubRoot" tabindex="-1" @keydown="hubKey">
   <div class="hubLayout">
-    <!-- 左侧 Master 导航树：Codex / Claude Code / Antigravity / API 账号 -->
+    <!-- 左侧 Master 导航树：Codex / Claude Code / Antigravity -->
     <aside class="modalSide hubMaster">
       <div class="hubSideHead">
         <h3>Agent 管理</h3>
@@ -25,8 +25,7 @@
       <nav class="providerRail" aria-label="账号导航">
         <section v-for="group in railGroups" :key="group.id" class="railGroup" :aria-label="group.label">
           <div class="railGroupHead">
-            <span v-if="group.id !== 'API'" class="agentIcon sm" :data-agent="group.id" v-html="agentIconSvg(group.id)"></span>
-            <span v-else class="railApiIcon"><!-- include:api_icon.html --></span>
+            <span class="agentIcon sm" :data-agent="group.id" v-html="agentIconSvg(group.id)"></span>
             <span class="railGroupName">{{ group.label }}</span>
             <span v-if="group.uninstalled" class="railGroupTag err">未安装</span>
             <span v-else-if="group.hasError" class="railGroupTag err">异常</span>
@@ -58,11 +57,10 @@
     <header class="modalPageHead">
       <div class="hubHeading">
         <h2 class="hubPageTitle">
-          <span v-if="hubViewProvider !== 'API'" class="agentIcon md" :data-agent="hubViewProvider" v-html="agentIconSvg(hubViewProvider)"></span>
-          <span v-else class="hubApiTitleIcon"><!-- include:api_icon.html --></span>
+          <span class="agentIcon md" :data-agent="hubViewProvider" v-html="agentIconSvg(hubViewProvider)"></span>
           <span>{{ detailHeaderTitle }}</span>
         </h2>
-        <div v-if="hubViewProvider !== 'API' && hubView.kind !== 'setup' && hubCard && hubCard.installed !== false"
+        <div v-if="hubView.kind !== 'setup' && hubCard && hubCard.installed !== false"
              class="cliVersionBar" role="group" :aria-label="hubProvider + ' 版本与更新'">
           <span v-if="hubCard.version || cliUpdateVersion" class="cliVersion">{{ hubCard.version ? 'v' + hubCard.version : '' }}{{ cliUpdateVersion ? (hubCard.version ? ' → ' : '') + 'v' + cliUpdateVersion : '' }}</span>
           <button v-if="cliAgent === hubProvider && cliBusy === 'updateCLI'" type="button" class="textBtn cliUpdateBtn" disabled aria-busy="true">
@@ -110,33 +108,6 @@
           </template>
         </template>
 
-        <template v-else-if="hubView.kind === 'relay' && selectedRelay">
-          <button type="button" class="ghostBtn sm"
-                  :disabled="hubLocked || relay.busy || !!relay.error"
-                  :title="relay.formDirty ? '请先保存或放弃当前修改再检查连通' : '免费检查 /models 连通性与响应延迟（不产生对话计费）'"
-                  @click="relay.probeRow(selectedRelay)">
-            {{ relay.checkingId === selectedRelay.ID && relay.checkingAction === 'probeRelay' ? '检查中…' : '检查连通' }}
-          </button>
-          <button type="button" class="ghostBtn sm"
-                  :disabled="hubLocked || relay.busy || !!relay.error"
-                  :title="relay.formDirty ? '请先保存或放弃当前修改再试发消息' : '发送 1 条极短测试消息以验证模型可用性，可能产生少量费用'"
-                  @click="relay.testRow(selectedRelay)">
-            {{ relay.checkingId === selectedRelay.ID && relay.checkingAction === 'testRelay' ? '试发中…' : '试发消息' }}
-          </button>
-          <button type="button" class="ghostBtn sm"
-                  :disabled="hubBusy || relay.busy || !!relay.error"
-                  title="复制此账号的公开配置（不含密钥）"
-                  @click="duplicateRelayAccount(selectedRelay)">
-            复制
-          </button>
-          <button type="button" class="removeAccount"
-                  :aria-label="'移除账号 · ' + selectedRelay.Name"
-                  :disabled="hubLocked || relay.busy || !!relay.error || relay.runningCount(selectedRelay.ID) > 0"
-                  :title="relay.runningCount(selectedRelay.ID) > 0 ? '任务结束后可移除' : '移除账号'"
-                  @click="removeRelayAccount(selectedRelay)">
-            移除
-          </button>
-        </template>
       </div>
 
       <button class="iconBtn sm" type="button" aria-label="关闭 Agent 管理" title="关闭 (Esc)" :disabled="hubBusy" @click="closeHub()">
@@ -148,13 +119,8 @@
     <main class="providerBody hubDetailBody" :key="hubDetailKey" @vue:mounted="revealModalTab($event.el)">
       <p v-if="notice && !hubMessages.includes(notice)" class="hubNotice warning" role="status">{{ notice }}</p>
 
-      <!-- 1. API 账号详情 / 新建 API 账号 -->
-      <template v-if="hubView.kind === 'relay' || (hubView.kind === 'add' && hubView.provider === 'API')">
-        <!-- include:relay_list.html -->
-      </template>
-
       <!-- 2. CLI 未安装引导页 -->
-      <template v-else-if="hubView.kind === 'setup'">
+      <template v-if="hubView.kind === 'setup'">
         <div v-if="hubCard" class="instanceBlank setupAgent">
           <span class="agentIcon md" :data-agent="hubView.provider" v-html="agentIconSvg(hubView.provider)"></span>
           <template v-if="installRequest || (cliAgent === hubView.provider && cliBusy)">

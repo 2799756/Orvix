@@ -26,6 +26,7 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
   const codexProviderBusy = ref(false)
   const codexProviderPending = ref(0)
   const codexProviderNotice = ref('')
+  const codexProviderModelsProfile = ref('')
   const codexProviderModels = ref<string[]>([])
   const codexProbeTarget = ref('')
   const codexProbeStatus = ref<Record<string, { status: 'ok' | 'err'; label: string; detail: string; at: number }>>({})
@@ -246,7 +247,10 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
         const fromForm = codexPendingFromForm
         if (fromForm) {
           codexProviderNotice.value = msg
-          if (action === 'probeCodexProvider') codexProviderModels.value = list
+          if (action === 'probeCodexProvider') {
+            codexProviderModelsProfile.value = target
+            codexProviderModels.value = list
+          }
         }
         if (action === 'probeCodexProvider' && target) {
           const ok = list.length > 0 || /\d+\s*ms/i.test(msg)
@@ -308,7 +312,7 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
     refresh()
   })
   // 指明需要登录或重新认证的账号，未配置、认证失效或正在授权时保留原会话草稿。
-  function issue(team:string[]):{
+  function issue(team:string[], override?:string):{
     provider:string
     message:string
     login?:string
@@ -322,7 +326,7 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
     for(const provider of team){
       if(!agents.includes(provider))continue
       const claude=provider==='Claude Code'
-      const name=accountFor(provider)
+      const name=override || accountFor(provider)
       if(!name){
         if(configs.value.some(p=>!!p.Claude===claude))return {provider,message:'请先启用 '+provider+' 账号'}
         if(claude ? claudeError.value : profileError.value)return {provider,message:provider+' 账号不可用'}
@@ -332,6 +336,8 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
       if(!p||p.Disabled||!!p.Claude!==claude)return {provider,message:provider+' 账号不可用'}
       const status=health.value[name]
       if(status?.Authenticating)return {provider,message:provider+' · '+status.Login,waiting:true}
+      const catalog=catalogs.value[name]
+      if(!claude && catalog?.KeyError)return {provider,message:(p.Label?.trim()||name)+' · '+catalog.Error,manageId:name,probeId:name,tone:'err'}
       if(!claude && status?.EnvBinding && !status.Checking && !isReadyHealth(status) && status.Login?.includes('密钥')){
         return {provider,message:(p.Label?.trim() || name)+' · '+status.Login,manageId:name,tone:'err'}
       }
@@ -351,7 +357,7 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
     autoSwitch, newSessionProfile, isReadyHealth, isAuthInvalidHealth, quotaWindows, accountRows, accountFor, probe,
     ready, issue, refresh, agents, receive, choose, selected, catalogs, saving, feedback,
     quotaFresh, needsHealthCheck, refreshSecondaryQuota,
-    codexProviderBusy, codexProviderPending, codexProviderNotice, codexProviderModels, codexProbeTarget, codexProbeStatus,
+    codexProviderBusy, codexProviderPending, codexProviderNotice, codexProviderModelsProfile, codexProviderModels, codexProbeTarget, codexProbeStatus,
     submitCodexProvider, clearCodexProviderState,
     claudeTab, group, groupError, claudes, configs, canAdd, canMountExisting, addingBlocked,
     health, running, config, nextAccountId, addAccount, changeProfile, profiles, profileError, claudeError,

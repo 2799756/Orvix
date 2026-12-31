@@ -15,6 +15,8 @@ import type {
 } from './types'
 import { formatCompactTokens } from './api'
 import type { PanelState } from './panel'
+import { formatResetCountdown, compactQuotaName, parseQuotaWindowMins, formatResetClock, formatUpdatedClock, formatRemainingPct } from './quotaFormat'
+export { formatResetCountdown, compactQuotaName, parseQuotaWindowMins }
 
 // OpenAI 标准 API 每百万 Token 美元价，依次为输入、输出、缓存读取。
 // https://developers.openai.com/api/docs/pricing/
@@ -43,62 +45,6 @@ function estimateCost(r: Pick<DailyBucket,'Agent'|'Model'|'Costs'|'Known'|'Input
   return ((Input - Cache) * input + Output * output + Cache * cached) / 1_000_000
 }
 
-// 将额度重置时间戳格式化为简洁的中文相对倒计时（保留前两级非零单位，如「45分钟后」「3小时10分后」「3天50分后」「6天22小时后」）。
-export function formatResetCountdown(resetMs: number, nowMs = Date.now()): string {
-  if (!(resetMs > 0) || !Number.isFinite(resetMs)) return ''
-  const diff = resetMs - nowMs
-  if (diff <= 0) return '已重置'
-  const totalMin = Math.ceil(diff / 60_000)
-  const days = Math.floor(totalMin / 1440)
-  const hours = Math.floor((totalMin % 1440) / 60)
-  const mins = totalMin % 60
-  if (days > 0) {
-    if (hours > 0) return `${days}天${hours}小时后`
-    if (mins > 0) return `${days}天${mins}分后`
-    return `${days}天后`
-  }
-  if (hours > 0) return mins > 0 ? `${hours}小时${mins}分后` : `${hours}小时后`
-  return `${mins}分钟后`
-}
-
-// 精简底部状态栏中过长的官方额度窗口名（如 "Claude and GPT models weekly" → "Claude/GPT 周"），完整原名保留在悬浮提示与用量中心。
-export function compactQuotaName(name = ''): string {
-  const trimmed = String(name || '').trim().replace(/\s+/g, ' ')
-  if (!trimmed) return ''
-  let out = trimmed
-    .replace(/\s+and\s+/gi, '/')
-    .replace(/\s+models?\b/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-  if (/^weekly$/i.test(out)) return '每周'
-  if (/^daily$/i.test(out)) return '每日'
-  if (/^monthly$/i.test(out)) return '每月'
-  out = out
-    .replace(/\s+weekly$/i, ' 周')
-    .replace(/\s+daily$/i, ' 日')
-    .replace(/\s+monthly$/i, ' 月')
-  return out || trimmed
-}
-
-// 从显式周期或窗口名称推导额度周期时长（分钟），无法识别时返回 0。
-export function parseQuotaWindowMins(name = '', explicit?: number): number {
-  if (explicit && Number.isFinite(explicit) && explicit > 0) return Math.round(explicit)
-  const s = name.trim().toLowerCase()
-  if (!s) return 0
-  if (s.includes('weekly') || s.includes('每周')) return 10080
-  if (s.includes('daily') || s.includes('每日')) return 1440
-  if (s.includes('hourly') || s.includes('每小时')) return 60
-  const m = /(\d+)\s*(weeks?|wks?|w|days?|d|hours?|hrs?|h|mins?|minutes?|m|周|天|小时|分钟)/i.exec(s)
-  if (!m) return 0
-  const n = Number(m[1])
-  if (!Number.isFinite(n) || n <= 0) return 0
-  const unit = m[2].toLowerCase()
-  if (unit === 'w' || unit.startsWith('wk') || unit.startsWith('week') || unit === '周') return n * 10080
-  if (unit === 'd' || unit.startsWith('day') || unit === '天') return n * 1440
-  if (unit === 'h' || unit.startsWith('hr') || unit.startsWith('hour') || unit === '小时') return n * 60
-  return n
-}
-
 type CallDuration = { parts: { value: number; unit: string }[]; fullTitle: string }
 
 function durationTitle(ms: number): string {
@@ -124,6 +70,31 @@ function formatCallDurationParts(ms?: number): CallDuration | null {
   return { parts, fullTitle }
 }
 
+// ACP 部分版本把缓存读取单列。仅在总量能对齐时补入，兼容已含缓存的记录。
+function usageInput(agent:string, input:number, cache:number, output:number, total:number) {
+  return agent === 'Antigravity' && input + cache + output === total ? input + cache : input
+}
+
+function callBucket(r:Stat) {
+  const t = r.Tokens
+  const Input = usageInput(r.Agent, t?.inputTokens ?? 0, t?.cachedInputTokens ?? 0, t?.outputTokens ?? 0, t?.totalTokens ?? 0)
+  return {
+    CompactSaved:0, At:r.At, Agent:r.Agent, Model:r.Model, Calls:1, Known:Number(!!t),
+    Input, Output:t?.outputTokens ?? 0, Cache:t?.cachedInputTokens ?? 0, Thinking:t?.reasoningOutputTokens ?? 0,
+    Total:t?.totalTokens ?? 0, USD:r.USD ?? 0, Costs:Number(r.USD != null), Failed:Number(!!r.Failed),
+  }
+}
+
+function priced(r:ReturnType<typeof callBucket>) {
+  const estimate = estimateCost(r)
+  return {...r, USD: (r.USD ?? 0) + (estimate ?? 0), Costs:(r.Costs ?? 0) + (estimate == null ? 0 : r.Known),
+    estimated:estimate == null ? 0 : r.Known}
+}
+
+function usageDate(d:Date) {
+  return localDateKey(d).replaceAll('/', '-')
+}
+
 export type RecentCallRowView = {
   key: string
   raw: Stat
@@ -134,6 +105,7 @@ export type RecentCallRowView = {
   tpsTitle: string
   tokensText: string
   tokensTitle: string
+  cost: string
 }
 
 function pad2(n: number): string {
@@ -154,6 +126,30 @@ function formatTokenBreakdownTitle(tokens: Stat['Tokens']): string {
   return segs.join(' · ')
 }
 
+function callSpeed({Failed, StreamTokens: tokens, OutputMillis: ms, Millis: total}: Stat) {
+  const unavailable = (tpsTitle: string) => ({tps: '', tpsTitle})
+  if (Failed) return unavailable('失败调用不统计速度')
+  if (!tokens || !ms || !Number.isSafeInteger(tokens) || !Number.isSafeInteger(ms) || tokens < 0 || ms < 0)
+    return unavailable('无可计时的文本流')
+  if (total != null && (!Number.isFinite(total) || total < ms))
+    return unavailable('文本计时与整次耗时不符')
+  if (tokens < 100) return unavailable('可计时文本不足 100 个 Token')
+
+  // 首包可能已包含大段文本，短时间内集中到达会放大接收速度。
+  const maxTps = 1000
+  const rate = tokens * 1000 / ms
+  if (ms >= 1000 && rate <= maxTps)
+    return {tps: rate.toFixed(1), tpsTitle: `${tokens} 个 Token 用时 ${durationTitle(ms)}`}
+
+  const reason = ms < 1000 ? '文本计时不足 1 秒' : '文本接收速度异常'
+  if (tokens < 200 || !total || total < 1000 || tokens * 1000 / total > maxTps)
+    return unavailable(`${reason}，无法可靠估算`)
+  return {
+    tps: '≈' + (tokens * 1000 / total).toFixed(1),
+    tpsTitle: `${reason}，按 ${tokens} 个可计时 Token ÷ 整次耗时 ${durationTitle(total)} 估算，含等待时间`,
+  }
+}
+
 function buildRecentCallRows(calls: Stat[]): RecentCallRowView[] {
   return calls.map((r, idx) => {
     const d = new Date(r.At)
@@ -162,49 +158,19 @@ function buildRecentCallRows(calls: Stat[]): RecentCallRowView[] {
     const clock = valid ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}` : '—'
     const fullTime = valid ? `${dateKey} ${clock}` : '—'
 
-    const tpsVal = r.OutputMillis && r.StreamTokens ? (r.StreamTokens * 1000) / r.OutputMillis : null
+    const bucket = priced(callBucket(r))
     return {
       key: `${r.At}-${r.Session ?? ''}-${idx}`,
       raw: r,
       clock,
       fullTime,
       timings: [formatCallDurationParts(r.FirstTextMillis || undefined), formatCallDurationParts(r.Millis)],
-      tps: tpsVal !== null ? tpsVal.toFixed(1) : '',
-      tpsTitle: r.OutputMillis && r.StreamTokens ? `${r.StreamTokens} 个 Token 用时 ${durationTitle(r.OutputMillis)}` : '无可计时的文本流',
+      ...callSpeed(r),
       tokensText: r.Tokens ? r.Tokens.totalTokens.toLocaleString() : '',
-      tokensTitle: formatTokenBreakdownTitle(r.Tokens),
+      tokensTitle: formatTokenBreakdownTitle(r.Tokens && {...r.Tokens,inputTokens:bucket.Input}),
+      cost: bucket.Costs ? (bucket.estimated ? '≈' : '') + '$' + bucket.USD.toFixed(4) : '—',
     }
   })
-}
-
-// 将重置时间戳格式化为简洁本地时间（同年显示 M/D HH:mm，跨年补齐年份）。
-function formatResetClock(resetMs: number, nowMs: number): string {
-  if (!(resetMs > 0)) return ''
-  const d = new Date(resetMs)
-  if (!Number.isFinite(d.getTime())) return ''
-  const sameYear = d.getFullYear() === new Date(nowMs).getFullYear()
-  return d.toLocaleString('zh-CN', sameYear
-    ? { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }
-    : { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
-}
-
-// 将最近更新时间戳（兼容秒或毫秒）格式化为简短本地时钟。
-function formatUpdatedClock(rawTs: number, nowMs: number): string {
-  if (!(rawTs > 0) || !Number.isFinite(rawTs)) return ''
-  const ms = rawTs < 1e12 ? rawTs * 1000 : rawTs
-  const d = new Date(ms)
-  if (!Number.isFinite(d.getTime())) return ''
-  const now = new Date(nowMs)
-  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
-  return d.toLocaleString('zh-CN', sameDay
-    ? { hour: '2-digit', minute: '2-digit', hour12: false }
-    : { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
-}
-
-// 将百分比规范化为最多一位小数并去掉多余的 .0。
-function formatRemainingPct(value: number): string {
-  const rounded = Math.round(value * 10) / 10
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
 }
 
 export type QuotaPaceView = {
@@ -310,12 +276,12 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   const usageTab = ref('概览')
   if (!state.paneID && typeof document !== 'undefined') {
     const hasResetCountdown = computed(() =>
-      (dashboard.value && usageTab.value === '账号额度') ||
+      dashboard.value ||
       limits.value.some(q => validQuota(q) && q.Reset > 0) ||
       Object.values(profileLimits.value).some(list => list.some(q => validQuota(q) && q.Reset > 0))
     )
     let timer: number | undefined
-    // 存在官方重置时间戳或停留在账号额度页且窗口可见时按分钟刷新相对倒计时，隐藏窗口时暂停定时器。
+    // 存在官方重置时间戳或打开用量中心且窗口可见时按分钟刷新相对倒计时，隐藏窗口时暂停定时器。
     function syncCountdownClock() {
       window.clearInterval(timer)
       if (!document.hidden && hasResetCountdown.value) {
@@ -351,7 +317,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   const contextOpen = ref(false)
   watch(current, () => { contextOpen.value = false })
   const contextRows = computed(() => {
-    const parts = lastCall.value?.ContextParts
+    const parts = contextMeter.value.parts
     const used = contextMeter.value.used
     if (!parts || !used) return []
     const {BuiltinTools=0, OrvixTools=0, OtherMCP=0} = parts
@@ -362,12 +328,17 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
       {label:'来源未知', tokens:parts.Tools-BuiltinTools-OrvixTools-OtherMCP},
     ].filter(s=>s.tokens>0).sort((a,b)=>b.tokens-a.tokens)
     const rows = [
-      {label:'系统提示词', tokens:parts.System, color:'var(--blue)'},
+      {label:parts.Instructions?'Orvix 指令':'系统提示词', tokens:parts.System, color:'var(--blue)'},
+      ...(parts.Instructions ? [{label:'原生指令', tokens:parts.Instructions, color:'#527fc1'}] : []),
+      ...(parts.Rules ? [{label:'项目规则与环境', tokens:parts.Rules, color:'#14969c'}] : []),
+      ...(parts.Definitions ? [{label:'工具定义', tokens:parts.Definitions, color:'#7963be'}] : []),
       {label:'历史对话', tokens:parts.Chat, color:'#11a58b'},
       {label:'工具输出', tokens:parts.Tools, color:'#9472dc', sources},
-      {label:'附件', tokens:parts.Attachments, color:'var(--amber)'}
+      {label:'附件', tokens:parts.Attachments, color:'var(--amber)'},
+      ...(parts.Calls ? [{label:'工具调用', tokens:parts.Calls, color:'#cd8456'}] : []),
+      ...(parts.Last?.reasoningOutputTokens ? [{label:'最近推理', tokens:parts.Last.reasoningOutputTokens, color:'#c26892'}] : [])
     ].sort((a,b)=>b.tokens-a.tokens)
-    rows.push({label:'未归类', tokens:Math.max(0,used-rows.reduce((n,r)=>n+r.tokens,0)),color:'var(--muted)'})
+    rows.push({label:'未归类差额', tokens:Math.max(0,used-rows.reduce((n,r)=>n+r.tokens,0)),color:'var(--muted)'})
     return rows
   })
 
@@ -397,11 +368,15 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   const {apiRequest,showToast}=api
   const contextMeter=computed(()=>{
     const cleared=active.value?.Messages?.at(-1)?.Role==='clear'
-    const used=cleared?0:lastCall.value?.ContextUsed??0, size=lastCall.value?.ContextSize??0
+    const report=active.value?.ContextReport
+    const used=cleared?0:report?.Used??lastCall.value?.ContextUsed??0
+    const size=report?.Size??lastCall.value?.ContextSize??0
+    const parts=report?report.Parts:lastCall.value?.ContextParts
+    const previous=!!report && size>0 && !cleared
     const percent=size>0?used*100/size:0
     const {warn70,warn85,warn95}=globalSettings.value.context
     const level=percent>=warn95?3:percent>=warn85?2:percent>=warn70?1:0
-    return {used,size,remaining:Math.max(0,size-used),percent:Math.floor(percent),
+    return {used,size,parts,previous,remaining:Math.max(0,size-used),percent:Math.floor(percent),
       tier:['','tier70','tier85','tier95'][level],warning:['','关注','建议压缩','临近上限'][level]}
   })
   const compactions=computed(()=>[...(active.value?.Compactions??[])].reverse())
@@ -412,7 +387,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   })
   // 消耗预警始终按本机全部项目统计，不受报表筛选影响。
   const spending=computed(()=>{
-    const now=new Date(), start=new Date(now.getFullYear(),now.getMonth(),1).getTime()
+    const now=new Date(nowTick.value), start=new Date(now.getFullYear(),now.getMonth(),1).getTime()
     const today=now.setHours(0,0,0,0)
     let tokens=0, usd=0
     const agents=new Set<string>()
@@ -439,7 +414,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     const separate=agent==='Codex' && profile && profile!==defaultProfile
     const source=separate ? profileLimits.value[profile] ?? [] : limits.value
     const now=Math.max(nowTick.value, Date.now())
-    const windows=active.value?.RelayID ? [] : source.filter(q=>q.Agent===agent && validQuota(q)).map(q=>{
+    const windows=source.filter(q=>q.Agent===agent && validQuota(q)).map(q=>{
       const reset=new Date(q.Reset)
       const validReset=q.Reset>0 && Number.isFinite(reset.getTime())
       const expired=validReset && q.Reset<=now
@@ -458,7 +433,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     const liveWindows=windows.filter(q=>!q.expired)
     const metricWindows=liveWindows.length ? liveWindows : windows
     // 底栏显示当前账号全部周期并汇总最紧张余量，中转会话不借用官方账号余量。
-    const quota = !active.value?.RelayID && windows.length ? {
+    const quota = windows.length ? {
       remaining: Math.min(...metricWindows.map(q=>q.remaining)),
       low: windows.some(q=>q.low),
       critical: windows.some(q=>q.critical),
@@ -928,8 +903,8 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
       .join(' · ')
   })
   // 只在模型选择器中计算能力标签。
-  function modelInfo(a:string,id:string){
-    const m=a==='Codex'?models.value.find(m=>m.Model===id):undefined
+  function modelInfo(a:string,id:string,catalog=models.value){
+    const m=a==='Codex'?catalog.find(m=>m.Model===id):undefined
     const size=m?.ContextWindow||m?.ContextSize||rows.value.find(r=>r.Agent===a && r.Model===id && r.ContextSize>0)?.ContextSize
     return {id,label:formatModelName(id,a),image:a==='Antigravity'?!!state.agyCatalog.value?.Image:!!m?.InputModalities?.includes('image'),
       fast:!!(m?.ServiceTiers?.some(t=>['fast','priority'].includes(t.ID))||m?.AdditionalSpeedTiers?.includes('fast')),
@@ -1148,113 +1123,137 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     }
   })
   const modelKeys = computed(() =>
-    Array.from(new Set([...rows.value, ...dailyBuckets.value].filter(r => !provider.value || provider.value === r.Agent).map(r => r.Model).filter(Boolean))),
+    Array.from(new Set([...rows.value, ...dailyBuckets.value].filter(r => !provider.value || provider.value === r.Agent).map(r => r.Model || '@default'))),
   )
-  const startTime = computed(() => {
-    const start = new Date()
-    start.setHours(0, 0, 0, 0)
+  const todayKey = computed(() => usageDate(new Date(nowTick.value)))
+  const usageFrom = ref(todayKey.value.slice(0,8) + '01')
+  const usageTo = ref(todayKey.value)
+  const periodBounds = computed(() => {
+    const custom = range.value === '自定义'
+    const start = new Date((custom ? usageFrom.value : todayKey.value) + 'T00:00:00')
+    const end = new Date((custom ? usageTo.value : todayKey.value) + 'T00:00:00')
     if (range.value === '本周') start.setDate(start.getDate() - ((start.getDay() + 6) % 7))
     if (range.value === '本月') start.setDate(1)
-    return start.getTime()
+    const valid = start <= end && end.getFullYear() <= 9999
+    end.setDate(end.getDate() + 1)
+    return {start:+start, end:+end, valid}
   })
-  const filtered = computed(() => {
-    return rows.value
-      .filter(
-        r =>
-          (range.value === '全部' || r.At >= startTime.value) &&
-          (!provider.value || r.Agent === provider.value) &&
-          (!modelFilter.value || r.Model === modelFilter.value) &&
-          (!scope.value || (scope.value === 'current' ? r.Session === current.value : r.Project === scope.value)),
-      )
-      .sort((a, b) => b.At - a.At)
-  })
-  // 仅截取筛选后的最近调用，概览仍统计全部匹配记录。
+  function inPeriod(at:number) {
+    const {start,end} = periodBounds.value
+    return range.value === '全部' || (at >= start && at < end)
+  }
+  function matches(r:Pick<Stat,'Agent'|'Model'|'Project'>) {
+    return (!provider.value || r.Agent === provider.value) && (!modelFilter.value || (r.Model || '@default') === modelFilter.value)
+      && (!scope.value || scope.value === 'current' || r.Project === scope.value)
+  }
+  const filtered = computed(() => rows.value.filter(r => inPeriod(r.At) && matches(r)
+    && (scope.value !== 'current' || r.Session === current.value)).sort((a,b) => b.At-a.At))
+  const callStatus = ref('')
+  const callPage = ref(1)
   const recentCallLimit = 30
-  const recentCalls = computed(() => filtered.value.slice(0, recentCallLimit))
-  const recentCallRows = computed(() => buildRecentCallRows(recentCalls.value))
-  // 日期按本地午夜解析，避免 UTC 偏移导致跨日统计错误。
-  const summary = computed(() => {
-    if (scope.value !== 'current' && dailyBuckets.value.length) {
-      return dailyBuckets.value.map(b => ({ ...b, At: new Date(b.Date + 'T00:00:00').getTime() }))
-        .filter(b => (range.value === '全部' || b.At >= startTime.value) &&
-          (!provider.value || provider.value === b.Agent) &&
-          (!modelFilter.value || modelFilter.value === b.Model) &&
-          (!scope.value || scope.value === b.Project))
-    }
-    return filtered.value.map(r => ({
-      CompactSaved:0, At: r.At, Agent: r.Agent, Model: r.Model, Calls: 1, Known: Number(!!r.Tokens),
-      Input: r.Tokens?.inputTokens ?? 0, Output: r.Tokens?.outputTokens ?? 0,
-      Cache: r.Tokens?.cachedInputTokens ?? 0, Thinking: r.Tokens?.reasoningOutputTokens ?? 0,
-      Total: r.Tokens?.totalTokens ?? 0, USD: r.USD ?? 0, Costs: Number(r.USD != null),
+  const matchingCalls = computed(() => callStatus.value
+    ? filtered.value.filter(r => !!r.Failed === (callStatus.value === '失败')) : filtered.value)
+  const pageCount = computed(() => Math.max(1, Math.ceil(matchingCalls.value.length/recentCallLimit)))
+  watch([range, usageFrom, usageTo, provider, modelFilter, scope, callStatus, todayKey, () => scope.value === 'current' && current.value],
+    () => { callPage.value = 1 }, {flush:'sync'})
+  watch(() => callPage.value > 1 ? pageCount.value : 1, n => {
+    if (callPage.value > n) callPage.value = n
+  })
+  const recentCalls = computed(() => matchingCalls.value.slice((callPage.value-1)*recentCallLimit, callPage.value*recentCallLimit))
+  const recentCallRows = computed(() => {
+    const projects = new Map(state.projects.value.map(p => [p.ID,p.Name]))
+    const sessions = new Map(saved.value.map(s => [s.ID,s.Title]))
+    return buildRecentCallRows(recentCalls.value).map(item => ({
+      ...item, project:projects.get(item.raw.Project) || '未知项目',
+      session:sessions.get(item.raw.Session) || (item.raw.Session ? '会话 #'+item.raw.Session : '未知会话'),
     }))
   })
-  // 先按模型估价，再按筛选范围汇总费用和缓存占比。
+  const summary = computed(() => {
+    if (scope.value === 'current' || !dailyBuckets.value.length) return filtered.value.map(r => priced(callBucket(r)))
+    return dailyBuckets.value.filter(matches).map(b => ({
+      ...b, At:new Date(b.Date+'T00:00:00').getTime(), Input:usageInput(b.Agent,b.Input,b.Cache,b.Output,b.Total),
+    })).filter(b => inPeriod(b.At)).map(priced)
+  })
   const totals = computed(() => {
     const stats = summary.value
-    const sum = (key: 'CompactSaved' | 'Calls' | 'Known' | 'Input' | 'Output' | 'Cache' | 'Thinking' | 'Total' | 'USD' | 'Costs') =>
-      stats.reduce((n, r) => n + (r[key] ?? 0), 0)
-    const known = sum('Known')
-    const input = sum('Input'), cache = sum('Cache')
-    let costs = sum('Costs'), usd = sum('USD'), estimated = 0
-    for (const r of stats) {
-      const amount = estimateCost(r)
-      if (amount == null) continue
-      estimated += r.Known
-      usd += amount
-    }
-    costs += estimated
+    const sum = (key: keyof Omit<ReturnType<typeof priced>, 'Agent'|'Model'>) =>
+      stats.reduce((n,r) => n + (r[key] ?? 0),0)
+    const known = sum('Known'), calls = sum('Calls'), failed = sum('Failed')
+    const input = sum('Input'), cache = sum('Cache'), costs = sum('Costs')
     return {
-      compactSaved:scope.value==='current'?compactions.value.filter(c=>range.value==='全部'||c.At>=startTime.value).reduce((n,c)=>n+c.Saved,0):sum('CompactSaved'), calls: sum('Calls'), known, costs,
+      compactSaved:scope.value==='current' ? compactions.value.filter(c=>inPeriod(c.At)).reduce((n,c)=>n+c.Saved,0) : sum('CompactSaved'),
+      calls, known, costs, failed, success: calls ? (100*(calls-failed)/calls).toFixed(1)+'%' : '—',
       input: known ? input.toLocaleString() : '—',
       output: known ? sum('Output').toLocaleString() : '—',
       total: known ? sum('Total').toLocaleString() : '—',
       cache: known ? cache.toLocaleString() : '—',
       cacheRatio: known && input > 0 && cache >= 0 && cache <= input ? (100 * cache / input).toFixed(2) + '%' : '—',
       thinking: stats.some(r => r.Known && r.Agent !== 'Claude Code') ? sum('Thinking').toLocaleString() : '—',
-      estimated, cost: costs ? '$' + usd.toFixed(4) : '—',
+      estimated:sum('estimated'), cost: costs ? '$' + sum('USD').toFixed(4) : '—',
     }
   })
-  const trendMetric = ref('Token')
-  // 只切换图表指标，保留未上报和部分上报的区别。
-  const trend = computed(() => {
-    const today = new Date()
-    const n =
-      range.value === '今日'
-        ? 1
-        : range.value === '本周'
-          ? ((today.getDay() + 6) % 7) + 1
-          : range.value === '本月'
-            ? Math.min(7, today.getDate())
-            : 7
-    const days = Array.from({ length: n }, (_, i) => {
-      const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - n + 1 + i)
-      return {
-        date: day.toLocaleDateString(),
-        shortDate: (day.getMonth() + 1) + '/' + day.getDate(),
-        count: 0, known: 0, calls: 0,
-      }
-    })
+  const modelUsage = computed(() => {
+    const groups = new Map<string,{agent:string; model:string; total:number; calls:number; failed:number; known:number; costs:number; usd:number}>()
     for (const r of summary.value) {
-      const date = new Date(r.At).toLocaleDateString()
-      const day = days.find(d => d.date === date)
-      if (!day) continue
-      day.calls += r.Calls
-      day.known += r.Known
-      day.count += r.Total
+      const key = r.Agent+'|'+r.Model
+      const g = groups.get(key) ?? {agent:r.Agent,model:r.Model,total:0,calls:0,failed:0,known:0,costs:0,usd:0}
+      g.total += r.Total || 0
+      g.calls += r.Calls
+      g.failed += r.Failed || 0
+      g.known += r.Known || 0
+      g.costs += r.Costs
+      g.usd += r.USD
+      groups.set(key,g)
     }
-    const byCalls = trendMetric.value === '调用次数'
-    const top = Math.max(1, ...days.map(d => byCalls ? d.calls : d.count))
-    return days.map(d => ({
-      ...d,
-      shortLabel: byCalls ? formatCompactTokens(d.calls) : d.calls && !d.known ? '—' : formatCompactTokens(d.count) + (d.known < d.calls ? '*' : ''),
-      height: ((byCalls ? d.calls : d.count) * 100) / top,
-      label: byCalls ? d.calls.toLocaleString() : d.calls && !d.known ? '—' : d.count.toLocaleString() + (d.known < d.calls ? '*' : ''),
-    }))
+    return [...groups.values()].sort((a,b) => b.total-a.total || b.calls-a.calls)
+  })
+  const trendMetric = ref('Token')
+  const trend = computed(() => {
+    const {start,end,valid} = periodBounds.value
+    if (!valid) return []
+    const first = new Date(start)
+    if (range.value === '全部') {
+      first.setDate(first.getDate()-6)
+      for (const r of summary.value) if (r.At < +first) first.setTime(r.At)
+      first.setHours(0,0,0,0)
+    }
+    // 长区间按月或年汇总，避免绘制数千列。
+    const span = (end - +first)/86400000
+    const unit = span > 1096 ? 'year' : span > 62 ? 'month' : 'day'
+    const key = (d:Date) => usageDate(d).slice(0,unit==='year'?4:unit==='month'?7:10)
+    const groups = new Map<string,{date:string; shortDate:string; count:number; known:number; calls:number; costs:number; usd:number}>()
+    for (const d = first; +d < end;) {
+      const date = key(d)
+      groups.set(date,{date,shortDate:unit==='day' ? (d.getMonth()+1)+'/'+d.getDate() : date,count:0,known:0,calls:0,costs:0,usd:0})
+      if (unit==='day') d.setDate(d.getDate()+1)
+      else if (unit==='month') d.setMonth(d.getMonth()+1,1)
+      else d.setFullYear(d.getFullYear()+1,0,1)
+    }
+    for (const r of summary.value) {
+      const g = groups.get(key(new Date(r.At)))
+      if (!g) continue
+      g.calls += r.Calls
+      g.known += r.Known
+      g.count += r.Total
+      g.costs += r.Costs
+      g.usd += r.USD
+    }
+    const days = [...groups.values()]
+    const money = trendMetric.value === '费用', byCalls = trendMetric.value === '调用次数'
+    const value = (d:typeof days[number]) => money ? d.usd : byCalls ? d.calls : d.count
+    const top = days.reduce((n,d)=>Math.max(n,value(d)),0) || 1
+    const ticks = new Set(Array.from({length:6}, (_,i) => Math.round(i*(days.length-1)/5)))
+    return days.map((d,i) => {
+      const covered = money ? d.costs : byCalls ? d.calls : d.known
+      const format = (short:boolean) => d.calls && !covered ? '—' :
+        (money ? '$'+d.usd.toFixed(short?2:4) : short ? formatCompactTokens(value(d)) : value(d).toLocaleString()) + (covered < d.calls ? '*' : '')
+      return {...d, tick:days.length <= 10 || ticks.has(i), shortLabel:format(true), label:format(false), height:value(d)*100/top}
+    })
   })
 
   // 打开用量中心时默认显示概览并读取快照。
   function showUsage(open: boolean) {
-    if (open) usageTab.value = '概览'
+    if (open) { nowTick.value = Date.now(); usageTab.value = '概览' }
     dashboard.value = open
     void command(open || agentHubOpen.value || monthlyReporting.value ? 'usage' : 'hideUsage')
   }
@@ -1263,11 +1262,13 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   function keyOf(a: string): 'model' | 'claude' | 'agy' {
     return a === 'Codex' ? 'model' : a === 'Claude Code' ? 'claude' : 'agy'
   }
-  function favorite(a: string, m: string) {
-    return stars.value.includes(a + '|' + m)
+  function favorite(a: string, m: string, profile = '') {
+    const scope = a === 'Codex' && profile ? 'Codex@' + profile : a
+    return stars.value.includes(scope + '|' + m)
   }
   function choices(a: string) {
     const list = a === 'Codex' ? models.value.map(m => m.Model) : a === 'Claude Code' ? ['sonnet', 'opus', 'haiku'] : agy.value
+    if (a === 'Codex') return [...new Set(list.filter(Boolean))]
     const currentModel = draft.value?.[keyOf(a)]
     return [
       ...new Set([
@@ -1280,7 +1281,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   return {
     snapshot, dailyBuckets, weekTokens, allTimeTokens, runningAgents, rows, limits, dashboard, usageTab, checking, range, provider,
     scope, modelFilter, providers, lastCall, topUsage, modelKeys,
-    filtered, recentCalls, recentCallRows, recentCallLimit, totals, trend, trendMetric, showUsage, keyOf, favorite, modelSelection, globalDefault,
+    usageFrom, usageTo, periodBounds, modelUsage, callStatus, callPage, pageCount, matchingCalls, filtered, recentCalls, recentCallRows, recentCallLimit, totals, trend, trendMetric, showUsage, keyOf, favorite, modelSelection, globalDefault,
     pickerQuery,
     choices, modelInfo, diagnostics, missing, agentHubCards, agentHubOpen, openAgentHub, refreshAgentHub, modelGroups, modelSearch, rememberModel,
     effortOptions, projectDefaultModel, projectDefaultEffort, contextMeter, contextOpen, contextRows, compactions,
