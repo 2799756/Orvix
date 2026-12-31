@@ -112,35 +112,37 @@ func TestTerminalVim(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer term.stop()
-	if _, err = term.input.WriteString("\"" + vim + "\" -Nu NONE -i NONE -n sample.txt\r"); err != nil {
+	// 由 Vim 和 cmd 分别确认初始化及退出，避免按固定延时向错误的程序发送输入。
+	command := `"` + vim + `" -Nu NONE -i NONE -n` +
+		` --cmd "autocmd VimEnter * call writefile(['ready'], 'ready.txt')"` +
+		` --cmd "autocmd VimResized * call writefile([string(&columns)], 'resized.txt')"` +
+		` sample.txt && echo done>done.txt`
+	if _, err = term.input.WriteString(command + "\r"); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		term.mu.Lock()
-		ready := strings.Contains(string(term.history), "[New") || strings.Contains(string(term.history), "\x1b[?1049h")
-		term.mu.Unlock()
-		if ready {
-			break
+	waitFile := func(name, want string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if data, err := os.ReadFile(filepath.Join(dir, name)); err == nil && strings.TrimSpace(string(data)) == want {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
-		time.Sleep(50 * time.Millisecond)
+		t.Fatalf("Vim 等待 %s 超时", name)
 	}
+	waitFile("ready.txt", "ready")
 	if err = term.resize(windows.Coord{X: 100, Y: 30}); err != nil {
 		t.Fatal(err)
 	}
-	term.input.WriteString("iOrvix-Vim\x1b")
-	time.Sleep(250 * time.Millisecond)
-	term.input.WriteString(":wq\r")
-	time.Sleep(400 * time.Millisecond)
-	term.input.WriteString("echo done>done.txt\r")
-	for i := 0; i < 60; i++ {
-		data, _ := os.ReadFile(filepath.Join(dir, "sample.txt"))
-		if _, err = os.Stat(filepath.Join(dir, "done.txt")); err == nil && strings.TrimSpace(string(data)) == "Orvix-Vim" {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
+	waitFile("resized.txt", "100")
+	if _, err := term.input.WriteString("iOrvix-Vim\x1b:wq\r"); err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("Vim did not save and exit")
+	waitFile("done.txt", "done")
+	if data, err := os.ReadFile(filepath.Join(dir, "sample.txt")); err != nil || strings.TrimSpace(string(data)) != "Orvix-Vim" {
+		t.Fatal("Vim 退出后文件内容不符")
+	}
 }
 
 func TestInteractiveTerminal(t *testing.T) {

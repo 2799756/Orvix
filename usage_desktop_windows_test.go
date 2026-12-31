@@ -17,13 +17,18 @@ func TestUsageDesktopChild(t *testing.T) {
 	if len(os.Args) == 0 || os.Args[len(os.Args)-1] != "usage-desktop-child" {
 		t.SkipNow()
 	}
+	fmt.Println(testDesktopName(t))
+}
+
+func testDesktopName(t *testing.T) string {
+	t.Helper()
 	h, _, _ := user32.NewProc("GetThreadDesktop").Call(uintptr(windows.GetCurrentThreadId()))
 	var buf [128]uint16
 	var size uint32
 	if ok, _, err := user32.NewProc("GetUserObjectInformationW").Call(h, 2, uintptr(unsafe.Pointer(&buf[0])), unsafe.Sizeof(buf), uintptr(unsafe.Pointer(&size))); ok == 0 {
 		t.Fatal(err)
 	}
-	fmt.Println(windows.UTF16ToString(buf[:]))
+	return windows.UTF16ToString(buf[:])
 }
 
 // TestUsageDesktop 验证显式指定桌面、默认自动隔离隐藏桌面与交互登录放行当前桌面。
@@ -46,15 +51,17 @@ func TestUsageDesktop(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return out
+		line, _, _ := strings.Cut(out, "\n")
+		return strings.TrimSpace(line)
 	}
-	if out := runChild(ctx); !strings.Contains(out, name) {
+	current := testDesktopName(t)
+	if out := runChild(ctx); out != name {
 		t.Fatalf("显式隐藏桌面不符 %q", out)
 	}
-	if out := runChild(base); strings.Contains(out, name) || !strings.Contains(out, "OrvixUsage-") {
+	if out := runChild(base); out == name || out == current || !strings.HasPrefix(out, "OrvixUsage-") {
 		t.Fatalf("默认受管 CLI 未自动隔离到独立隐藏桌面 %q", out)
 	}
-	if out := runChild(withInteractiveDesktop(base)); strings.Contains(out, "OrvixUsage-") {
-		t.Fatalf("交互式登录桌面不应被隔离到隐藏桌面 %q", out)
+	if out := runChild(withInteractiveDesktop(base)); out != current {
+		t.Fatal("交互式登录未继承调用方桌面")
 	}
 }

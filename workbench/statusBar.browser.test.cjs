@@ -269,6 +269,7 @@ const wait = (ms = 60) => new Promise(r => setTimeout(r, ms))
       assert.equal(row.overflow, false, `Codex ${row.width}px 溢出`)
     }
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
+    // Windows 上浏览器退出后配置目录仍可能短暂占用。
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })

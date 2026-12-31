@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -72,9 +74,19 @@ func TestDefaultSubprojectRejectsInvalidDirectory(t *testing.T) {
 	env := newRemoteTestEnv(t, true, nil)
 	e := env.engine
 	e.cfg.Subprojects = true
-	if err := os.Symlink(t.TempDir(), filepath.Join(e.project.Dir, "outside")); err != nil {
-		t.Fatal(err)
+	target, link := t.TempDir(), filepath.Join(e.project.Dir, "outside")
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		// 普通 Windows 账号可能没有创建符号链接的特权，仍须验证目录联接边界。
+		cmd := exec.Command("powershell.exe", "-NoProfile", "-Command", "New-Item -ItemType Junction -Path $env:ORVIX_TEST_LINK -Target $env:ORVIX_TEST_TARGET -ErrorAction Stop | Out-Null")
+		cmd.Env = append(os.Environ(), "ORVIX_TEST_LINK="+link, "ORVIX_TEST_TARGET="+target)
+		if e := cmd.Run(); e != nil {
+			t.Fatalf("symlink: %v, junction: %v", err, e)
+		}
 	}
+	defer os.Remove(link)
 	for _, name := range []string{"missing", "outside", ".."} {
 		e.cfg.DefaultSubproject = name
 		if e.initDefaultSubproject() == nil {
