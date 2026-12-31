@@ -25,6 +25,7 @@ type shellSlotMeta struct {
 }
 
 type projectShell struct {
+	pty         *pseudoTerminal
 	root        string
 	shellKind   string
 	app         *App
@@ -39,7 +40,19 @@ type terminalSet map[string]*projectShell
 func (shells terminalSet) closeAll() {
 	for key, s := range shells {
 		id, _, _ := strings.Cut(key, "\x00")
-		_ = s.app.Stop(id)
+		_ = s.stop(id)
+		s.release()
+	}
+}
+
+func (s *projectShell) stop(id string) error {
+	if s.pty != nil {
+		return s.pty.stop()
+	}
+	return s.app.Stop(id)
+}
+func (s *projectShell) release() {
+	if s.app != nil {
 		releaseAppExtras(s.app)
 	}
 }
@@ -54,22 +67,29 @@ func (shells terminalSet) command(a *App, q desktopRequest) error {
 	s := shells[key]
 	if q.Op == "clearShell" {
 		if s != nil {
-			s.app.Clear(id)
+			if s.pty != nil {
+				s.pty.clear()
+			} else {
+				s.app.Clear(id)
+			}
 		}
 		return nil
 	}
 	if q.Op == "endShell" || q.Op == "stopShell" {
 		if s != nil {
-			if err := s.app.Stop(id); err != nil {
+			if err := s.stop(id); err != nil {
 				return err
 			}
 			// 结束进程后仍可查阅输出，关闭标签时再回收缓冲。
 			if q.Op == "endShell" {
-				releaseAppExtras(s.app)
+				s.release()
 				delete(shells, key)
 			}
 		}
 		return nil
+	}
+	if s != nil && s.pty != nil && s.running(id) {
+		return fmt.Errorf("请通过交互终端输入")
 	}
 	if q.Op != "input" || q.Console != id || len(q.Line) > 8191 || strings.ContainsAny(q.Line, "\x00\r\n") {
 		return fmt.Errorf("请输入单行命令")
@@ -119,7 +139,7 @@ func (shells terminalSet) command(a *App, q desktopRequest) error {
 			s.root = root
 			shells[key] = s
 			if old != nil {
-				releaseAppExtras(old.app)
+				old.release()
 			}
 		}
 		if rawLine != "" {
@@ -202,6 +222,9 @@ func (s *projectShell) running(id string) bool {
 	if s == nil {
 		return false
 	}
+	if s.pty != nil {
+		return s.pty.running()
+	}
 	s.app.mu.Lock()
 	defer s.app.mu.Unlock()
 	r := s.app.runs[id]
@@ -249,14 +272,17 @@ func (shells terminalSet) snapshot(a *App, id string, s *desktopSnapshot) {
 			root = term.root
 		}
 		if dirs[project] != root || (linked && !validDir(term.dir)) {
-			_ = term.app.Stop(project)
-			releaseAppExtras(term.app)
+			_ = term.stop(project)
+			term.release()
 			delete(shells, key)
 			continue
 		}
 		if key == target {
 			s.ShellKind = term.shellKind
 			s.ShellRunning = term.running(project)
+			if term.pty != nil {
+				continue
+			}
 			var text *string
 			s.ShellSeq, text, s.ShellTruncated = term.app.logSnapshot(project, prev, 64<<10)
 			if text != nil {

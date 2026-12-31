@@ -591,6 +591,10 @@ func (a *App) Restart(p, k string) error {
 
 // launchManaged 在创建进程时绑定独立作业对象，仅继承指定的标准流。
 func launchManaged(exe, command, dir string, desktop *uint16, env []string, stdinFile, wPipe, stderr *os.File) (job windows.Handle, pi windows.ProcessInformation, err error) {
+	return launchWithConsole(exe, command, dir, desktop, env, stdinFile, wPipe, stderr, 0)
+}
+
+func launchWithConsole(exe, command, dir string, desktop *uint16, env []string, stdinFile, wPipe, stderr *os.File, console windows.Handle) (job windows.Handle, pi windows.ProcessInformation, err error) {
 	var e error
 	job, e = windows.CreateJobObject(nil, nil)
 	if e != nil {
@@ -631,6 +635,9 @@ func launchManaged(exe, command, dir string, desktop *uint16, env []string, stdi
 	var inherit [3]windows.Handle
 	current := windows.CurrentProcess()
 	for i, file := range []*os.File{stdinFile, wPipe, stderr} {
+		if console != 0 {
+			break
+		}
 		if e = windows.DuplicateHandle(current, windows.Handle(file.Fd()), current, &inherit[i], 0, true, windows.DUPLICATE_SAME_ACCESS); e != nil {
 			return job, pi, fmt.Errorf("复制标准流 %d 失败：%w", i, e)
 		}
@@ -643,13 +650,23 @@ func launchManaged(exe, command, dir string, desktop *uint16, env []string, stdi
 	}
 	defer al.Delete()
 	jobList := []windows.Handle{job}
-	if e = al.Update(procThreadAttributeJobList, unsafe.Pointer(&jobList[0]), unsafe.Sizeof(jobList[0])); e != nil {
-		return job, pi, e
+	if console != 0 {
+		// Pseudoconsole 属性接收 HPCON 本身。
+		update := windows.NewLazySystemDLL("kernel32.dll").NewProc("UpdateProcThreadAttribute")
+		ok, _, callErr := update.Call(uintptr(unsafe.Pointer(al.List())), 0, windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, uintptr(console), unsafe.Sizeof(console), 0, 0)
+		if ok == 0 {
+			return job, pi, callErr
+		}
+	} else {
+		e = al.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&inherit[0]), unsafe.Sizeof(inherit))
 	}
-	if e = al.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&inherit[0]), unsafe.Sizeof(inherit)); e != nil {
+	if e != nil {
 		return job, pi, e
 	}
 
+	if e = al.Update(procThreadAttributeJobList, unsafe.Pointer(&jobList[0]), unsafe.Sizeof(jobList[0])); e != nil {
+		return job, pi, e
+	}
 	var si windows.StartupInfoEx
 	si.Cb = uint32(unsafe.Sizeof(si))
 	si.Flags = windows.STARTF_USESTDHANDLES | windows.STARTF_USESHOWWINDOW
@@ -661,7 +678,12 @@ func launchManaged(exe, command, dir string, desktop *uint16, env []string, stdi
 	si.ProcThreadAttributeList = al.List()
 
 	flags := uint32(windows.CREATE_NO_WINDOW | windows.CREATE_UNICODE_ENVIRONMENT | windows.EXTENDED_STARTUPINFO_PRESENT)
-	e = windows.CreateProcess(appPtr, cmdPtr, nil, nil, true, flags, &envBlock[0], dirPtr, &si.StartupInfo, &pi)
+	if console != 0 {
+		// 显式传空标准句柄，防止子进程继承启动器的重定向管道。
+		si.Flags = windows.STARTF_USESTDHANDLES
+		flags &^= windows.CREATE_NO_WINDOW
+	}
+	e = windows.CreateProcess(appPtr, cmdPtr, nil, nil, console == 0, flags, &envBlock[0], dirPtr, &si.StartupInfo, &pi)
 	runtime.KeepAlive(stdinFile)
 	runtime.KeepAlive(wPipe)
 	runtime.KeepAlive(stderr)

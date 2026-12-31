@@ -14,7 +14,11 @@ buildSync({
   stdin: { contents: "import './styles/index.css'\n" + code + "\nimport * as VueRuntime from 'vue'\nconst renderPane=((Vue)=>{"+pane.code+"})(VueRuntime)\n" + source, resolveDir: process.cwd(), loader: 'ts' },
   bundle: true, minify: true, outfile: 'assets/ui.js', target: 'es2022',
   loader: { '.woff2': 'dataurl' },
-  banner: { css: '/*!\n' + fs.readFileSync(require.resolve('@fontsource-variable/inter/LICENSE'), 'utf8') + '\n*/' },
+  banner: {
+    css: '/*!\n' + fs.readFileSync(require.resolve('@fontsource-variable/inter/LICENSE'), 'utf8') + '\n*/',
+    js: ['xterm','addon-fit','addon-search'].map(name =>
+      '/*!\n' + fs.readFileSync(require.resolve('@xterm/'+name+'/LICENSE'), 'utf8') + '\n*/').join('\n')
+  },
   nodePaths: [require('node:path').dirname(require.resolve('vue/package.json')) + '/..'],
   define: {
     'process.env.NODE_ENV': '"production"', __VUE_OPTIONS_API__: 'false',

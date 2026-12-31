@@ -7,6 +7,9 @@
   },
   "dependencies": {
     "@fontsource-variable/inter": "6.0.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-search": "^0.16.0",
+    "@xterm/xterm": "^6.0.0",
     "heic-to": "1.6.7",
     "katex": "0.16.47",
     "qrcode-generator": "2.0.4",
