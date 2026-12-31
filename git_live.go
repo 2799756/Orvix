@@ -71,6 +71,7 @@ func (l *gitLive) watch(ctx context.Context, refresh func([]string)) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	full := true
+	var batch time.Time
 	var paths []string
 	for {
 		select {
@@ -91,12 +92,17 @@ func (l *gitLive) watch(ctx context.Context, refresh func([]string)) {
 			if full {
 				paths = nil
 			}
+			batch = time.Time{}
 			refresh(paths)
 			paths = nil
 			full = false
 			continue
 		}
-		timer.Reset(750 * time.Millisecond)
+		// 单次保存快速响应，持续写入最多合并半秒，避免一直等不到刷新。
+		if batch.IsZero() {
+			batch = time.Now()
+		}
+		timer.Reset(min(120*time.Millisecond, 500*time.Millisecond-time.Since(batch)))
 	}
 }
 

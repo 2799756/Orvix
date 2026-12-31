@@ -58,9 +58,11 @@ func TestGitLivePreview(t *testing.T) {
 	if len(c.live.refresh) != 0 {
 		t.Fatal("短时间重开不应重复扫描")
 	}
+	start = time.Now()
 	write("a.txt", "second")
 	write("b.txt", "another")
 	wait(func() bool { return len(p.Review.Files) == 2 && strings.Contains(p.Review.Patch, "second") })
+	t.Log("保存至预览更新", time.Since(start))
 	cmd.Action = "closeReview"
 	c.handle(&p, s, cmd, dispatch)
 	cmd.Action = "review"
