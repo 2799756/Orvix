@@ -29,7 +29,14 @@ func (store *chatStore) handleFollow(s *chatSession, cmd chatCommand, dirs map[s
 			}
 		}
 		text := strings.TrimSpace(cmd.Request.Prompt)
-		if job == nil || job.stopping || job.steer == nil || !s.CanSteer || s.Status != "进行中" || s.steering != 0 || cmd.SendID != s.SendID || cmd.FollowID <= 0 || cmd.FollowID <= s.SteerID || !s.belongsTo(dirs) || cmd.Request.Project != s.Project || len(text) > maxChatPromptBytes || strings.HasPrefix(text, "/") {
+		// 队列中已是解码后的原文，提升为引导时不能再次剥离斜杠。
+		if cmd.QueuedID == 0 && strings.HasPrefix(text, "/") {
+			if !strings.HasPrefix(text, "//") {
+				return fmt.Errorf("请用双斜杠发送以 / 开头的正文")
+			}
+			text = text[1:]
+		}
+		if job == nil || job.stopping || job.steer == nil || !s.CanSteer || s.Status != "进行中" || s.steering != 0 || cmd.SendID != s.SendID || cmd.FollowID <= 0 || cmd.FollowID <= s.SteerID || !s.belongsTo(dirs) || cmd.Request.Project != s.Project || len(text) > maxChatPromptBytes {
 			return fmt.Errorf("当前轮次无法引导，请检查会话状态和消息内容")
 		}
 		q := agentRequest{ID: s.ID, Project: s.Project, Lead: s.Lead, Helper: s.Helper, Prompt: text, ImageURLs: cmd.Request.images(), AttachedFiles: cmd.Request.AttachedFiles, UploadedFiles: cmd.Request.UploadedFiles}
@@ -76,7 +83,13 @@ func (store *chatStore) handleFollow(s *chatSession, cmd chatCommand, dirs map[s
 		default:
 			return fmt.Errorf("未知追加任务权限")
 		}
-		if !s.interrupted() || s.SendID != cmd.SendID || cmd.FollowID <= 0 || len(s.Follows) >= 3 || len(s.Follows) > 0 && s.Follows[0].Paused || q.Project != s.Project || q.Lead != "" && q.Lead != s.Lead || q.Compact || len(q.Prompt) > maxChatPromptBytes || strings.HasPrefix(strings.TrimSpace(q.Prompt), "/") {
+		if text := strings.TrimSpace(q.Prompt); strings.HasPrefix(text, "/") {
+			if !strings.HasPrefix(text, "//") {
+				return fmt.Errorf("请用双斜杠发送以 / 开头的正文")
+			}
+			q.Prompt = text[1:]
+		}
+		if !s.interrupted() || s.SendID != cmd.SendID || cmd.FollowID <= 0 || len(s.Follows) >= 3 || len(s.Follows) > 0 && s.Follows[0].Paused || q.Project != s.Project || q.Lead != "" && q.Lead != s.Lead || q.Compact || len(q.Prompt) > maxChatPromptBytes {
 			return fmt.Errorf("追加任务已失效、队列已满或请求无效")
 		}
 		if s.ParentID > 0 && (q.Helper != "" || q.Second != "") {

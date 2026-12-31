@@ -2128,6 +2128,16 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 只缓存当前窗口内常见长度的消息，超长正文由消息对象持有弱引用。
   let largeMessages = new WeakMap<object,{body:string;html:string}>()
   // 隐藏期间保留已渲染的正文，避免恢复窗口时丢失阅读位置。
+  const interruptedCache = new WeakMap<Message,{session:number;body:string;html:string}>()
+  function interruptedHTML(m:Message){
+    const body=m.InterruptedText || '',session=current.value
+    const cached=interruptedCache.get(m)
+    if(cached?.session===session && cached.body===body)return cached.html
+    // 未完成的代码仅供阅读和复制，不提供运行按钮。
+    const html=renderMarkdown(body,session,false)
+    interruptedCache.set(m,{session,body,html})
+    return html
+  }
   function historyHTML(m:{Body:string}){
     const cached = renderedHistory.get(m.Body)
     if (cached !== undefined) return cached
@@ -2348,7 +2358,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const terms=keywordFind.value?needle.split(/\s+/):[needle]
     const rows: {m: NonNullable<Session['Messages']>[number]; i: number}[] = []
     active.value?.Messages?.forEach((m,i) => {
-      const body=needle && m.Body.toLowerCase()
+      const body=needle && (m.InterruptedText ? m.InterruptedText+'\n'+m.Body : m.Body).toLowerCase()
       if (!needle || terms.every(term=>body.includes(term))) rows.push({m,i:i+messageOffset.value})
     })
     return rows
@@ -2357,7 +2367,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   async function reuseMessage(body:string,quote=false,message?:Message){
     const d=draft.value,s=active.value
     if(!s||s.Detached||s.Status==='已归档'||busy(s)||!d||d.loading||d.image||(!quote&&d.text))return
-    const next=quote?(d.text?d.text+'\n':'')+body.replace(/^/gm,'> ')+'\n':body
+    const native=!message?.LiteralSlash && activeLead.value==='Antigravity' && agyCommands.has(body.split(/\s/,1)[0])
+    const next=quote?(d.text?d.text+'\n':'')+body.replace(/^/gm,'> ')+'\n':native ? body : body.replace(/^\//,'//')
     if (next.length > messageLimit) { notice.value = '内容超过 4000 字符，请选择部分文字'; return }
     if(!quote&&message){
       const files=[...(message.AttachedFiles||[]),...(message.UploadedFiles||[])]
@@ -2809,8 +2820,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (!s || !msg || busy(s) || d.loading) return
     if (d.text || d.image || d.files.length) return showToast('请先处理输入框中的草稿')
     const turn = s.SendID
-    const body = msg.Body.startsWith('/') ? '/' + msg.Body : msg.Body
-    if (!await reuseMessage(body, false, msg)) return
+    const body = msg.Body.replace(/^\//,'//')
+    if (!await reuseMessage(msg.Body, false, {...msg,LiteralSlash:true})) return
     if (active.value?.ID !== s.ID || active.value.SendID !== turn || draft.value !== d ||
         !timeoutPrompt.value || busy(active.value) || d.text !== body) return
     if (/已清理/.test(msg.Label) || (/附图|附件/.test(msg.Label) && !d.image && !d.files.length)) {
@@ -3091,20 +3102,22 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       const recovered = owner && state.channel.restoredSends.get(owner)
       if (recovered && s.SendID >= recovered.seq) {
         state.channel.restoredSends.delete(owner)
-        if (s.SendID === recovered.seq && s.Status !== '失败' && owner.text === recovered.text) {
-          owner.selectedCollaborators = undefined
-          owner.text = ''
-          owner.files = owner.files.filter(file => !recovered.files?.includes(file))
-          owner.images = owner.images.filter(image => !recovered.images?.includes(image))
+        if (s.SendID === recovered.seq && s.Status !== '失败' && recovered.prompt !== undefined) {
+          if (owner.text === recovered.text) {
+            owner.selectedCollaborators = undefined
+            owner.text = ''
+          }
+          confirmDraft(owner,recovered.text,recovered.prompt,recovered.files,recovered.images)
         }
       }
       const request = submitting.get(s.ID)
       if (!request) continue
       const replied = request.steer && s.SteerID === request.id
       const accepted = request.steer ? replied && !s.SteerError : s.Follows?.some(f => f.ID === request.id) || s.SendID === request.id
-      if (accepted || replied || packet.FailedFollow === request.id || !busy(s)) submitting.delete(s.ID)
+      const ended = !busy(s) || s.SendID > request.turn
+      if (accepted || replied || packet.FailedFollow === request.id || ended) submitting.delete(s.ID)
       if (replied && s.SteerError) showToast(s.SteerError)
-      if (request.steer && !replied && !busy(s)) showToast(request.queued ? '本轮已结束，追加未确认' : '本轮已结束，引导未确认，已保留草稿')
+      if (ended && !accepted && !replied) showToast(request.queued ? '本轮已结束，追加未确认' : '本轮已结束，消息未确认，已保留草稿')
       if (request.queued) continue
       const draft = drafts.value[s.ID]
       if (accepted && draft) {
@@ -3160,12 +3173,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       }
       const d = drafts.value[id]
       if (request.prompt !== undefined && d) {
+        confirmDraft(d,request.text,request.prompt,request.files,request.images)
         d.plan = false
         d.fast = sent.Lead === 'Codex' ? undefined : false
         d.pendingSwitch = undefined
         d.switchBackup = undefined
-        d.files = d.files.filter(path => !request.files?.includes(path))
-        d.images = d.images.filter(url => !request.images?.includes(url))
       }
       pending.value.delete(id)
     }
@@ -3503,7 +3515,25 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const directories=ref<string[]>([]), filePicker=ref(false)
   const preview=createChatPreview(state,services,showToast,closePopovers,attach)
   const {lightbox,openPreview,openHistoryImages}=preview
-  const customPrompts=ref<string[]>([]), promptHistory=ref<string[]>([])
+  const customPrompts=ref<string[]>([])
+  const promptHistory=computed(()=>state.channel.promptHistory.get(draft.value) || [])
+  // 正常回执和重连回执只消费本次附件，同一图片再次添加时保留新增副本。
+  function confirmDraft(d:Draft,raw:string,prompt:string,files:Draft['files']=[],images:string[]=[]){
+    if(raw.trim()){
+      const history=state.channel.promptHistory
+      const text=parseAppendCommand(raw) ? prompt.replace(/^\//,'//') : raw
+      history.set(d,[...(history.get(d) || []),text].slice(-50))
+    }
+    for(const file of files){
+      const i=d.files.indexOf(file)
+      if(i>=0)d.files.splice(i,1)
+    }
+    for(const image of images){
+      const i=d.images.indexOf(image)
+      if(i>=0)d.images.splice(i,1)
+    }
+  }
+  watch(current,()=>{historyIndex=-1;historyDraft=''},{flush:'sync'})
   let historyIndex=-1, historyDraft=''
   // 斜杠命令兼容旧版快捷提示，并追加设置中心模板。
   const promptOptions=computed(()=>[...customPrompts.value,...globalSettings.value.agent.customPrompts.map(p=>p.content)])
@@ -3931,6 +3961,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   let mentionTimer=0
   // 输入引用时查询项目候选。
   function suggest() {
+    historyIndex=-1
     cursor.value = 0
     filePicker.value=false
     window.clearTimeout?.(mentionTimer)
@@ -4173,7 +4204,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (s.Status !== '已归档') filter.value = '全部'
     const seq = ++serial
     treeFailures.value.delete(s.ID)
-    if (d.text.trim()) promptHistory.value=[...promptHistory.value,appendCmd ? prompt : d.text].slice(-50)
     historyIndex=-1
     // 协作者由本轮选择和文本计算，清空草稿前固定本次分工。
     const collaboration = collaborationRequest()
@@ -4289,8 +4319,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (e.repeat || active.value.TreeApplying) return
       if (busy(active.value)) {
         const appendCmd = parseAppendCommand(draft.value?.text || '')
-        if (!appendCmd && e.ctrlKey && !e.altKey && tryQueuedShortcut(active.value)) return
         const steer = appendCmd?.steer ?? (ctrlSend ? (e.altKey ? !defaultSteer.value : defaultSteer.value) : (e.ctrlKey || (!!e.altKey && !defaultSteer.value)))
+        if (steer && !appendCmd && e.ctrlKey && tryQueuedShortcut(active.value)) return
         appendDuringTurn(active.value, steer, appendCmd)
       }
       else send(active.value)
@@ -4957,6 +4987,23 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     else void enqueueFollow(s, steer, appendCmd?.text)
   }
 
+  const followActions = computed(() => {
+    const s=active.value, d=draft.value
+    if(!s || !d || !busy(s) || s.Detached || s.Progress==='正在停止' || draftPrompt(d)===undefined) return []
+    const cmd=parseAppendCommand(d.text)
+    const waiting=submitting.has(s.ID)
+    const actions=[]
+    if(cmd?.steer!==true) actions.push({steer:false,label:'排队',blocked:waiting || !!followBlock.value})
+    if(canSteer.value && cmd?.steer!==false) actions.push({steer:true,label:'立即补充',blocked:waiting || !!steerBlock.value})
+    return actions
+  })
+  function clickFollow(steer:boolean,event:MouseEvent){
+    const s=active.value
+    if(!s || event.detail>1 || !followActions.value.some(a=>a.steer===steer&&!a.blocked))return
+    appendDuringTurn(s,steer,parseAppendCommand(draft.value.text))
+    editor.value?.focus({preventScroll:true})
+  }
+
   // 空闲时为发送按钮，运行中统一切换为停止按钮并保留草稿。
   const composerAction = computed(() => {
     const s = active.value, d = draft.value
@@ -5010,7 +5057,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       return
     }
     const FollowID = ++serial
-    submitting.set(s.ID, {id:FollowID, text:'', images:[], files:[], steer:true, queued:true})
+    submitting.set(s.ID, {id:FollowID, turn:s.SendID, text:'', images:[], files:[], steer:true, queued:true})
     try {
       await window.workbenchCommand({Action:'steer', ID:s.ID, SendID:s.SendID, FollowID, QueuedID, Request:{Project:s.Project}})
     } catch (err) {
@@ -5030,8 +5077,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if(await preparePastes(d)&&active.value?.ID===s.ID&&active.value.SendID===turn)return enqueueFollow(active.value,steer,promptOverride)
       return
     }
-    const prompt=rawPrompt
-    if(prompt === undefined)return
+    // 追加协议用双斜杠区分文字路径和命令，服务端仅在首次接收时解码。
+    const prompt=rawPrompt.replace(/^\//,'//')
     const FollowID = ++serial
     const files = [...d.files]
     const attachments = {
@@ -5039,7 +5086,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       AttachedFiles: files.filter(f => typeof f === 'string'),
       UploadedFiles: files.filter(f => typeof f !== 'string')
     }
-    submitting.set(s.ID, { id: FollowID, text: d.text, images: attachments.ImageURLs, files, steer })
+    submitting.set(s.ID, { id: FollowID, turn:s.SendID, text: d.text, images: attachments.ImageURLs, files, steer })
     try {
       if (steer) {
         await window.workbenchCommand({Action:'steer',ID:s.ID,FollowID,SendID:s.SendID,
@@ -5380,7 +5427,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     permissionPopoverRoot, canPickPermission, permissionSummary, togglePermissionPopover, closePermissionView, permissionKeysDown, pickPermission,
     agyAccount,agyCurrent,agyAccounts,agyChecking,agyNeedsLogin,agyProfileError,agyBusy,agyOperating,agyCanSwitch,agySwitchingId,agySaving,agyFeedback,agyName,agyDefaultLabel,isAgyGoogleAccount,saveAgyAccount,addAgyAccount,switchAgyAccount,removeAgyAccount,setAgentHubCloser,
     toggleAgentPopover, moveSession, visible, projectExpanded, testsFailed, hasDraftContent, refreshDueQuota,
-    messageQuery, loadingHistory, historyDelayed, historyHTML, hasPartial, partialHTML, expandedReplies, toggleReplyDetails, historyRows, historyOffset, loadOlder, newerCount, loadNewer,
+    messageQuery, loadingHistory, historyDelayed, historyHTML, interruptedHTML, hasPartial, partialHTML, expandedReplies, toggleReplyDetails, historyRows, historyOffset, loadOlder, newerCount, loadNewer,
     messageOffset, historyError, fetchingHistory, prefetchHistory:paged.prefetch, cancelHistoryHover:paged.cancelHover, selectedSnapshot,
     matchingMessages, reuseMessage, select, markSessionViewed, reconcile, create, newSession, resetSession,
     filterTrigger, finishSessionFilter, clearSessionQuery,
@@ -5395,6 +5442,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     ...preview.controls, openHistoryImages,
     treeIndex, treeError, treeSteps, treeStep, treeRemaining, selectTreeConflict, reviewTree,
     treeOpening, treeFilesVisible, treeRows, goTreeStep, nextTreePending, chooseTreeSide, treeMergeKey,
-    stepAt, onHistoryClick, composerAction, runComposerAction, followKeys, followHint, queueMode, canSteer, defaultSteer, followBlock, steerBlock, treeChoices, treeLoading, treePicker, treeFinishing, treePreview, developmentChoice, developmentModes, developmentLabel, chooseDevelopment, bindTree, finishTree, chooseTree, chooseMode, permissionModes, permissionOptions, selectedPermission, messageLimit, follow, followBusy, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, cliUpdate, cliBusy, cliAgent, cliMessage, cliPicking, manageCLI, pickAgentCLI, restoreAgent, logoutProfile,
+    stepAt, onHistoryClick, composerAction, runComposerAction, followActions, clickFollow, followKeys, followHint, queueMode, canSteer, defaultSteer, followBlock, steerBlock, treeChoices, treeLoading, treePicker, treeFinishing, treePreview, developmentChoice, developmentModes, developmentLabel, chooseDevelopment, bindTree, finishTree, chooseTree, chooseMode, permissionModes, permissionOptions, selectedPermission, messageLimit, follow, followBusy, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, cliUpdate, cliBusy, cliAgent, cliMessage, cliPicking, manageCLI, pickAgentCLI, restoreAgent, logoutProfile,
   }
 }

@@ -17,7 +17,7 @@ function restoreToDraft(d: Draft, item: FollowItem, images: string[]) {
   const collaborators = [item.Helper, item.Second].filter((name): name is string =>
     !!name && !(item.PeerProfile && name === 'Codex'))
   Object.assign(d, {
-    text: item.Prompt, images, files: [...(item.AttachedFiles ?? []), ...(item.UploadedFiles ?? [])],
+    text: item.Prompt.replace(/^\//,'//'), images, files: [...(item.AttachedFiles ?? []), ...(item.UploadedFiles ?? [])],
     selectedCollaborators: collaborators, dismissedCollaborators: undefined,
     write: false, readOnly: true, review: false, fullFor: undefined, fast: false, plan: item.Plan,
   })

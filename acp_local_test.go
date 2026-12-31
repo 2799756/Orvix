@@ -304,6 +304,37 @@ func TestLocalACPCommand(t *testing.T) {
 	}
 }
 
+// TestLocalACPStopResume 从工作台停止真实 CLI 的流式回复，关闭数据库后恢复同一线程。
+func TestLocalACPStopResume(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var requests atomic.Int32
+	localACPFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		var input struct{ Tools []json.RawMessage }
+		if json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&input) != nil {
+			http.Error(w, "invalid fixture", 400)
+			return
+		}
+		if len(input.Tools) == 0 {
+			localACPReply(w, rpcFields{"text": "title"})
+			return
+		}
+		n := requests.Add(1)
+		if n != 3 {
+			localACPReply(w, rpcFields{"text": fmt.Sprintf("reply %d", n)})
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":%q}]}}]}\n\n", stopResumeFragment)
+		w.(http.Flusher).Flush()
+		select {
+		case <-ctx.Done():
+		case <-r.Context().Done():
+		}
+	})
+	checkLocalStopResume(t, ctx, "Antigravity", "", &requests)
+}
+
 // TestLocalACPParallel 从工作台队列并行启动两个真实 ACP 进程，取消其一，另一会话继续接收引导。
 func TestLocalACPParallel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
@@ -358,6 +389,13 @@ func TestLocalACPParallel(t *testing.T) {
 	defer func() {
 		for _, job := range st.jobs {
 			job.cancel()
+		}
+		// 完成的会话可能仍在等待复用，临时数据库删除前先等待其退出。
+		for _, session := range st.items {
+			if p := takeAgent(session.ID); p != nil {
+				p.cancel()
+				<-p.done
+			}
 		}
 	}()
 	first, second := st.find(1), st.find(2)

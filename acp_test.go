@@ -253,6 +253,34 @@ func TestACPUsageSnapshots(t *testing.T) {
 	}
 }
 
+// TestACPInterruptedTail 验证刷新间隔内中断仍保留正文，排除执行器警告。
+func TestACPInterruptedTail(t *testing.T) {
+	chunk := func(text string) string { return strings.Replace(acpMessage, "完成", text, 1) }
+	for name, end := range map[string]string{
+		"disconnect": "",
+		"limit":      strings.Replace(acpEnd, "end_turn", "max_tokens", 1),
+		"cancel":     strings.Replace(acpEnd, "end_turn", "cancelled", 1),
+		"executor":   chunk("⚠ agent executor error: hidden"),
+		"prefix":     chunk("⚠ agent"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			body, sent, stat, events, err := runACPFrames(t, agentRequest{ID: 1}, acpInit, acpNew, acpMessage, chunk("末段"), end)
+			if err == nil || body != "" || stat.nativeID != "" || strings.Count(sent, "session/prompt") != 1 {
+				t.Fatal("中断后不应重发或关联成功会话")
+			}
+			s := &chatSession{ID: 1, Lead: "Antigravity", Status: "进行中"}
+			store := chatStore{items: []*chatSession{s}}
+			for _, e := range events {
+				store.update(e)
+			}
+			store.update(agentEvent{ID: 1, Stage: "失败", Done: true, Failed: true})
+			if len(s.Messages) != 1 || s.Messages[0].Context || s.Messages[0].InterruptedText != "完成末段" {
+				t.Fatal("中断正文应完整且不含执行器警告")
+			}
+		})
+	}
+}
+
 // TestACPFailures 拒绝无效协议、错误会话和未经确认的配置，不重新发送已执行的请求。
 func TestACPFailures(t *testing.T) {
 	for _, tc := range []struct {

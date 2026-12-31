@@ -50,6 +50,7 @@ func readClaudeTurn(scan *claudeStream, q agentRequest, stat *callStat, emit fun
 	var tasks []agentTask
 	var result string
 	var pending strings.Builder
+	var started int64
 	var last time.Time
 	children := make(map[string]bool)
 	background := make(map[string]string)
@@ -77,6 +78,7 @@ func readClaudeTurn(scan *claudeStream, q agentRequest, stat *callStat, emit fun
 			Event struct {
 				Type  string
 				Delta struct{ Type, Text string }
+				Block struct{ Type string } `json:"content_block"`
 			}
 			Session string `json:"session_id"`
 			Message struct {
@@ -139,10 +141,21 @@ func readClaudeTurn(scan *claudeStream, q agentRequest, stat *callStat, emit fun
 			}
 		}
 		if persistent && f.Type == "stream_event" && f.Event.Type == "content_block_delta" && f.Event.Delta.Type == "text_delta" {
+			if started == 0 && f.Event.Delta.Text != "" {
+				started = time.Now().UnixMilli()
+			}
 			pending.WriteString(f.Event.Delta.Text)
 			if time.Since(last) >= 80*time.Millisecond || pending.Len() >= 65536 {
 				flush()
 			}
+		}
+		// 只在主会话实际开始调用工具时，将前一段说明移入进展。
+		if persistent && f.Type == "stream_event" && f.Event.Type == "content_block_start" && f.Event.Block.Type == "tool_use" && started != 0 {
+			flush()
+			a := beginActivity(id(), "commentary", "进展")
+			a.StartedAt = started
+			emit(agentEvent{ID: q.ID, Agent: "Claude Code", ActivityItem: a.finish(nil)})
+			started = 0
 		}
 		if f.Type == "result" {
 			flush()

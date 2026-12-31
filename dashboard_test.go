@@ -179,6 +179,63 @@ func TestDashboardEvents(t *testing.T) {
 	}
 }
 
+// TestChatStreamReconnect 压满慢订阅后通过真实 SSE 重连，逐轮比对分屏正文和中断记录。
+func TestChatStreamReconnect(t *testing.T) {
+	d := testDashboard(t)
+	server := httptest.NewServer(http.HandlerFunc(d.events))
+	defer server.Close()
+	client := server.Client()
+	client.Timeout = 5 * time.Second
+	snapshot := func() workspacePacket {
+		t.Helper()
+		resp, err := client.Get(server.URL + "/events")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		reader := bufio.NewReader(resp.Body)
+		name, err := reader.ReadString('\n')
+		if err != nil || name != "event: workspace\n" {
+			t.Fatal("重连首帧异常")
+		}
+		data, err := reader.ReadString('\n')
+		var out workspacePacket
+		if err != nil || json.Unmarshal([]byte(strings.TrimPrefix(data, "data: ")), &out) != nil || len(out.Chats) != 2 {
+			t.Fatal("会话快照格式异常")
+		}
+		return out
+	}
+	for turn := 1; turn <= 12; turn++ {
+		slow := make(chan []byte, 1)
+		d.mu.Lock()
+		d.clients[slow] = true
+		d.mu.Unlock()
+		d.publish(workspacePacket{Selected: 7, Chats: []chatSession{{ID: 7, Status: "进行中", SendID: int64(turn)}, {ID: 8, Status: "进行中"}}})
+		const piece = "中文段落与代码 abc123\n"
+		for range 8192 {
+			d.publish(workspacePacket{Selected: 7, Delta: piece, otherDeltas: map[int]string{8: "乙"}})
+		}
+		d.mu.Lock()
+		subscribed := d.clients[slow]
+		d.mu.Unlock()
+		if subscribed {
+			t.Fatal("慢订阅未释放")
+		}
+		live := snapshot()
+		a, b := live.Chats[0], live.Chats[1]
+		if a.SendID != int64(turn) || a.Partial != strings.Repeat(piece, 8192) || b.Partial != strings.Repeat("乙", 8192) {
+			t.Fatal("跨会话串流或重连丢字", turn)
+		}
+		store := chatStore{items: []*chatSession{&a, &b}}
+		store.update(agentEvent{ID: 7, Stage: "已停止", Done: true})
+		d.publish(workspacePacket{Selected: 7, Chats: []chatSession{a, b}})
+		stopped := snapshot().Chats[0]
+		if stopped.Partial != "" || len(stopped.Messages) != 1 || stopped.Messages[0].InterruptedText != strings.TrimSpace(live.Chats[0].Partial) || stopped.Messages[0].Context {
+			t.Fatal("重连后残稿丢失或污染上下文", turn)
+		}
+	}
+}
+
 // TestDashboardProjects 验证新建草稿、脚本偏好、任务编号和删除。
 func TestDashboardProjects(t *testing.T) {
 	d := testDashboard(t)

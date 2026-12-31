@@ -830,6 +830,46 @@ test('发送断线后迟到的成功回执只清理自动恢复的原文', async
   }
 })
 
+test('断线迟到回执只移除已确认附件，不影响在途编辑和本会话历史',async()=>{
+  for(const early of [true,false]){
+    const {vm,window,push}=panel()
+    const chat={...vm.active,Status:'已完成',SendID:7}
+    push([chat])
+    let fail,seq
+    window.workbenchCommand=cmd=>cmd.Action==='send' ? new Promise((_,reject)=>{seq=cmd.SendID;fail=reject}) : Promise.resolve()
+    vm.draft.text='原消息'
+    vm.draft.files=['a.txt']
+    vm.send(vm.active)
+    if(early)vm.draft.text='新草稿'
+    fail(Error('连接中断'))
+    await new Promise(resolve=>setImmediate(resolve))
+    vm.draft.text='新草稿'
+    vm.draft.files.push('b.txt')
+    push([{...chat,SendID:seq,Messages:[{User:true,Body:'原消息'}]}])
+    assert.equal(vm.draft.text,'新草稿')
+    assert.deepEqual(Array.from(vm.draft.files),['b.txt'])
+    assert.deepEqual(Array.from(vm.promptHistory),['原消息'])
+  }
+})
+
+test('漏收追加回执后恢复到下一轮，解除发送锁并保留草稿',()=>{
+  for(const steer of [true,false]){
+    const {vm,push,actions}=panel()
+    const chat={...vm.active,CanSteer:true,Status:'进行中',SendID:7}
+    push([chat])
+    vm.draft.text='请检查'
+    vm.keydown({key:'Enter',ctrlKey:steer,preventDefault(){}})
+    const id=actions.at(-1).FollowID
+    assert.ok(id)
+    push([{...chat,SendID:id+1}])
+    assert.equal(vm.draft.text,'请检查')
+    assert.equal(vm.followHint,'')
+    assert.equal(vm.followActions[0].blocked,false)
+    assert.equal(actions.filter(a=>a.FollowID).length,1)
+  }
+})
+
+
 test('发送回执按轮次确认，其他通知不影响追加草稿', () => {
   const {vm,actions,push,window}=panel()
   const running={...vm.active,Status:'进行中',SendID:8}
@@ -1388,6 +1428,40 @@ test('运行中可通过 /queue、/steer、/append 命令追加消息，任务�
   vm.choose('/queue')
   assert.match(vm.notice, /没有运行中的任务/)
 })
+
+test('默认排队时重复 Ctrl+Enter 不提升队列，显式补充仍可用',()=>{
+  const {vm,push,actions}=panel()
+  vm.globalSettings.agent.sendKey='ctrl+enter'
+  vm.globalSettings.agent.steerByDefault=false
+  push([{...vm.active,Status:'进行中',SendID:8,CanSteer:true}])
+  vm.draft.text='下轮处理'
+  const enter=altKey=>vm.keydown({key:'Enter',ctrlKey:true,altKey,preventDefault(){}})
+  enter(false)
+  const id=actions.at(-1).FollowID
+  enter(false)
+  push([{...vm.active,Follows:[{ID:id,Prompt:'下轮处理'}]}])
+  enter(false)
+  assert.equal(actions.filter(c=>c.Action==='steer').length,0)
+  enter(true)
+  assert.equal(actions.at(-1).QueuedID,id)
+})
+
+test('输入历史只记录本会话确认发送的文字',()=>{
+  const {vm,push,actions}=panel()
+  const s={...vm.active}
+  vm.draft.text='甲项目内容'
+  vm.send(vm.active)
+  assert.equal(vm.promptHistory.length,0)
+  const sent={...s,SendID:actions.at(-1).SendID,Status:'进行中'}
+  push([sent])
+  assert.deepEqual(Array.from(vm.promptHistory),['甲项目内容'])
+  const other={...s,ID:999}
+  push([sent,other])
+  vm.select(other)
+  vm.keydown({key:'ArrowUp',altKey:true,preventDefault(){}})
+  assert.equal(vm.draft.text,'')
+})
+
 
 test('排队后 Ctrl + Enter 只追加最新消息，支持连续按键',()=>{
   for(const fast of [false,true]){
@@ -2868,7 +2942,7 @@ test('多图预览、目录引用及文件附件独立提交',()=>{
 })
 
 test('快捷提示可持久化并按子序列或描述检索，历史保留多行草稿',()=>{
- const {vm,window}=panel()
+ const {vm,window,actions,push}=panel()
  let saved=''
  window.localStorage={setItem(_,v){saved=v}}
  vm.addPrompt('分析调用链')
@@ -2879,6 +2953,7 @@ test('快捷提示可持久化并按子序列或描述检索，历史保留多�
  vm.choose(vm.options[0])
  assert.equal(vm.draft.text,'分析调用链')
  vm.send(vm.active)
+ push([{...vm.active,SendID:actions.at(-1).SendID,Status:'进行中'}])
  vm.draft.text='第一行\n第二行'
  vm.draft.write=true
  const key=key=>vm.keydown({key,altKey:true,preventDefault(){}})
@@ -6158,6 +6233,21 @@ test('交互问题支持多题选项与自由输入，切换编号清空旧答�
  assert.deepEqual(Array.from(actions.at(-1).Answers),['蓝色','test'])
  push([{...item,ApprovalID:'ask-2'}])
  assert.equal(vm.replies.length,0)
+})
+
+test('路径超时重试只转义一次，普通斜杠文字回填不会变原生命令',async()=>{
+ const {vm,push,actions}=panel()
+ const s={...vm.active,ID:33,SendID:41,Status:'超时',Messages:[
+  {User:true,Body:'/usr/local',Label:'你',LiteralSlash:true},{Label:'Codex · 超时',Body:'连续 3 分钟无活动，任务已停止'}]}
+ push([s])
+ vm.select(s)
+ await vm.retryTimeout()
+ assert.equal(actions.find(a=>a.Action==='send')?.Request.Prompt,'/usr/local')
+ const other={...s,ID:34,Lead:'Antigravity',Messages:[{User:true,Body:'/swarm 测试',LiteralSlash:true}]}
+ push([s,other])
+ vm.select(other)
+ vm.keydown({key:'ArrowUp',preventDefault(){}})
+ assert.equal(vm.draft.text,'//swarm 测试')
 })
 
 test('空闲超时只在末条消息提供重试，保留草稿并防止重复发送', async()=>{

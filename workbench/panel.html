@@ -672,6 +672,10 @@
                   <template v-for="list in card ? [card] : []" :key="'tasks'">
                     <!-- include:task_list.html -->
                   </template>
+                  <div v-if="m.InterruptedText" class="interruptedReply">
+                    <div class="composerNote">未完成的回复</div>
+                    <div class="mdBody" v-html="interruptedHTML(m)"></div>
+                  </div>
                   <div v-if="m===timeoutMessage" class="idleTimeout" role="status">
                     <span>{{ m.Body }}</span>
                     <button v-if="timeoutPrompt" type="button" class="textBtn" :disabled="busy(active)||draft.loading" @click="retryTimeout" title="重新发送本轮请求">重试</button>
@@ -686,7 +690,7 @@
                       <span v-else-if="!files && !m.ImageIDs?.length && m.Label!=='你' && !isSteer(m)">{{ m.Label }}</span>
                     </template>
                     <button v-if="!active.Detached && active.Status!=='已归档'" class="iconBtn xs" :disabled="busy(active)||!!draft.image||draft.loading||(m.User && !!draft.text)"
-                      :title="m.User ? '编辑重发' : '引用'" :aria-label="m.User ? '编辑重发' : '引用'" @click="reuseMessage(m.Body,!m.User,m)">
+                      :title="m.User ? '编辑重发' : '引用'" :aria-label="m.User ? '编辑重发' : '引用'" @click="reuseMessage(m.InterruptedText || m.Body,!m.User,m)">
                       <svg viewBox="0 0 20 20" aria-hidden="true"><path :d="m.User ? 'M3 17l4-1L17 6l-3-3L4 13zM12 5l3 3' : 'M8 4l-6 5 6 5V11q7 0 10 5Q17 7 8 7z'"/></svg>
                     </button>
                     <button class="iconBtn xs" :title="m.User ? '复制' : '复制纯文本（右键复制 Markdown）'" aria-label="复制"

@@ -150,9 +150,9 @@
                 <button type="button" :aria-pressed="globalDraft.agent.sendKey === 'ctrl+enter'" @click="globalDraft.agent.sendKey = 'ctrl+enter'">Ctrl+Enter</button>
               </div>
             </div>
-            <div v-if="visibleSettings.has('steerByDefault')" class="settingRow">
+            <div v-if="visibleSettings.has('steerByDefault') && globalDraft.agent.sendKey==='ctrl+enter'" class="settingRow">
               <div class="settingLabel">
-                <strong>运行中默认追加方式</strong>
+                <strong>运行中 Ctrl+Enter 的作用</strong>
               </div>
               <div class="segTabs">
                 <button type="button" :aria-pressed="!globalDraft.agent.steerByDefault" @click="globalDraft.agent.steerByDefault = false">排队</button>

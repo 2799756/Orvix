@@ -22,22 +22,24 @@ type chatMessage struct {
 	UploadedFiles []uploadedFile `json:",omitempty"`
 	AttachedFiles []string       `json:",omitempty"`
 	chatImages
-	Role          string            `json:",omitempty"`
-	Done          bool              `json:",omitempty"`
-	Subtasks      []int             `json:",omitempty"`
-	Verification  *testVerification `json:",omitempty"`
-	Tasks         []agentTask       `json:",omitempty"`
-	At            int64             `json:",omitempty"`
-	Millis        int64             `json:",omitempty"`
-	LocalMillis   int64             `json:",omitempty"`
-	Activities    []agentActivity   `json:",omitempty"`
-	Label, Body   string
-	User, Context bool
-	Unfinished    bool   `json:",omitempty"`
-	Maintenance   bool   `json:",omitempty"`
-	HadTasks      bool   `json:",omitempty"`
-	Steer         bool   `json:",omitempty"`
-	BeforeReply   string `json:",omitempty"` // 引导前的模型输出，仅供展示，不拼入用户输入。
+	Role            string            `json:",omitempty"`
+	Done            bool              `json:",omitempty"`
+	Subtasks        []int             `json:",omitempty"`
+	Verification    *testVerification `json:",omitempty"`
+	Tasks           []agentTask       `json:",omitempty"`
+	At              int64             `json:",omitempty"`
+	Millis          int64             `json:",omitempty"`
+	LocalMillis     int64             `json:",omitempty"`
+	Activities      []agentActivity   `json:",omitempty"`
+	Label, Body     string
+	User, Context   bool
+	Unfinished      bool   `json:",omitempty"`
+	Maintenance     bool   `json:",omitempty"`
+	HadTasks        bool   `json:",omitempty"`
+	Steer           bool   `json:",omitempty"`
+	LiteralSlash    bool   `json:",omitempty"`
+	InterruptedText string `json:",omitempty"` // 仅供本地查看，不能成为下一轮上下文。
+	BeforeReply     string `json:",omitempty"` // 引导前的模型输出，仅供展示，不拼入用户输入。
 }
 
 // setImages 仅向工作台推送图片摘要，原图留在本地按需读取。
@@ -353,7 +355,7 @@ func (s *chatSession) append(m chatMessage) {
 			msg.setImages(nil)
 			msg.Label += "（图片已清理）"
 		}
-		size += len(s.Messages[i].Body) + len(msg.BeforeReply)
+		size += len(s.Messages[i].Body) + len(msg.BeforeReply) + len(msg.InterruptedText)
 		for _, task := range msg.Tasks {
 			size += len(task.Step) + 48
 		}
@@ -579,7 +581,7 @@ func (store *chatStore) update(e agentEvent) {
 				if queued != 0 {
 					s.Follows = slices.DeleteFunc(s.Follows, func(f followEntry) bool { return f.ID == queued })
 				}
-				msg := chatMessage{Label: "你 · 引导" + r.label, Body: r.text, User: true, Context: true, Steer: true, HadTasks: len(s.Tasks) > 0}
+				msg := chatMessage{Label: "你 · 引导" + r.label, Body: r.text, User: true, Context: true, Steer: true, LiteralSlash: strings.HasPrefix(r.text, "/"), HadTasks: len(s.Tasks) > 0}
 				msg.UploadedFiles, msg.AttachedFiles = r.files, r.paths
 				msg.setImages(r.images)
 				s.append(msg)
@@ -621,6 +623,13 @@ func (store *chatStore) update(e agentEvent) {
 	if e.ActivityItem != nil {
 		s.saved = false
 		a := *e.ActivityItem
+		// Claude 仅发分段信号，复用已通过脱敏和显示过滤的增量。
+		if e.Agent == "Claude Code" && a.Kind == "commentary" && a.Detail == "" {
+			if s.Partial == "" {
+				return
+			}
+			a.Detail = s.Partial
+		}
 		if a.Kind == "edit" || a.Status == "failed" {
 			s.testsPassed = false
 		}
@@ -754,6 +763,13 @@ func (store *chatStore) update(e agentEvent) {
 		s.Status = "待确认"
 		return
 	}
+	var interruptedText string
+	if e.Done && (e.Stage == "已停止" || e.Stage == "超时" || e.Failed) && s.Helper == "" && s.Partial != "" {
+		// 过程说明归入活动，只有回答正文可作为中断稿。
+		if !slices.ContainsFunc(s.Activities, func(a agentActivity) bool { return a.Kind == "commentary" && a.Status == "running" }) {
+			interruptedText = redactExcerpt(s.Partial)
+		}
+	}
 	if e.Stage != "" {
 		if !e.Done {
 			s.finish = nil
@@ -808,7 +824,7 @@ func (store *chatStore) update(e agentEvent) {
 				}
 			}
 		}
-		msg := chatMessage{Label: s.Progress, Body: body, Tasks: tasks, Activities: activities, Millis: millis, Context: e.Done && hasAnswer && e.Stage != "压缩上下文"}
+		msg := chatMessage{Label: s.Progress, Body: body, InterruptedText: interruptedText, Tasks: tasks, Activities: activities, Millis: millis, Context: e.Done && hasAnswer && e.Stage != "压缩上下文"}
 		if e.Done {
 			if len(s.ActiveSubtasks) > 0 {
 				msg.Subtasks = slices.Clone(s.ActiveSubtasks)
@@ -1432,7 +1448,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		if q.FastTier != "" {
 			label += " · Fast 请求"
 		}
-		msg := chatMessage{Label: label, Body: body, User: true, Context: true}
+		msg := chatMessage{Label: label, Body: body, User: true, Context: true, LiteralSlash: !q.NativeCommand && strings.HasPrefix(body, "/")}
 		msg.UploadedFiles, msg.AttachedFiles = q.UploadedFiles, q.AttachedFiles
 		msg.setImages(currentImages)
 		s.append(msg)

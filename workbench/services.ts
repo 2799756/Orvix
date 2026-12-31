@@ -1607,7 +1607,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   }
 
   function copyMessage(m: Message, inChat: boolean) {
-    const text = m.User ? m.Body : markdownText(m.Body) || m.Body
+    const body = m.InterruptedText || m.Body
+    const text = m.User ? m.Body : markdownText(body) || body
     return copyPlainText(text, m.User ? '已复制' : '已复制回复', inChat)
   }
 
@@ -1639,7 +1640,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
         items.push({label:'记为项目偏好', icon: 'flag',run:()=>actions.rememberPreference?.(s.Project,sel)})
     }
     if (m) items.push({ label: m.User ? '复制整条消息' : '复制整条回复', icon: 'copy', run: () => void copyMessage(m, !s?.Detached) })
-    if (m && !m.User) items.push({ label: '复制 Markdown', icon: 'copy', run: () => void copyPlainText(m.Body, '已复制 Markdown', !s?.Detached) })
+    if (m && !m.User) items.push({ label: '复制 Markdown', icon: 'copy', run: () => void copyPlainText(m.InterruptedText || m.Body, '已复制 Markdown', !s?.Detached) })
     if (!pane && s && m?.Context && idx !== undefined && !s.Detached && !busy(s)) {
       items.push(
         { divider: true },

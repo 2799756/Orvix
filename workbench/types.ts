@@ -164,7 +164,7 @@ export type Activity = { ID:string; Kind:'read'|'image'|'edit'|'command'|'tool'|
 export type AgentTask = { Step:string; Status:'pending'|'inProgress'|'completed'|'skipped'|'failed' }
 export type Verification = { Status:'passed'|'failed'|'unverified'; Command?:string; ExitCode?:number; Hint?:string }
 export type Upload={Name:string; Text?:string; ID?:string; Size?:number; Source?:number; Until?:number; LastAt?:number; Version?:string}
-export type Message = { UploadedFiles?:Upload[]; AttachedFiles?:string[]; At?:number; Millis?:number; LocalMillis?:number; Verification?:Verification; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Subtasks?:number[]; Context?: boolean; Unfinished?:boolean; Maintenance?: boolean; Steer?:boolean; BeforeReply?:string; HadTasks?:boolean; Fallback?:string; Role?:string; Done?:boolean; Label: string; Body: string; User: boolean }
+export type Message = { UploadedFiles?:Upload[]; AttachedFiles?:string[]; At?:number; Millis?:number; LocalMillis?:number; Verification?:Verification; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Subtasks?:number[]; Context?: boolean; Unfinished?:boolean; Maintenance?: boolean; Steer?:boolean; BeforeReply?:string; InterruptedText?:string; LiteralSlash?:boolean; HadTasks?:boolean; Fallback?:string; Role?:string; Done?:boolean; Label: string; Body: string; User: boolean }
 // 优先使用结构化标记，旧消息兼容带文件名和清理标记的引导标签。
 export function isSteer(m?:Message) {
   return !!m?.User && (m.Steer === true || m.Label==='你 · 引导' || m.Label?.startsWith('你 · 引导 · ') || m.Label?.startsWith('你 · 引导（图片已清理）'))

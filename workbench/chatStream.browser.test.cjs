@@ -6,6 +6,7 @@ const runBrowser = require('node:util').promisify(require('node:child_process').
 const {pathToFileURL} = require('node:url')
 
 const scenarios = {
+  singleChat: '窄窗排队、立即补充、失败恢复与停止后保留正文',
   external: '对话外链取消原生新窗口，打开失败后可重试且不阻塞输入',
   nativeCommands: 'Antigravity 原生命令补全、参数透传和重复发送保护',
   completion: '自动验收后显示累计耗时，展开步骤保留原交付和复测结果',
@@ -123,7 +124,7 @@ async function checkDraft(){
 }
 
 async function checkStream(scenario) {
-  const narrow=['historySmall','followSmall','clear','timeout','narrow','steerOnlyBefore','runPS'].includes(scenario)
+  const narrow=['singleChat','historySmall','followSmall','clear','timeout','narrow','steerOnlyBefore','runPS'].includes(scenario)
   const exe = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)']].filter(Boolean)
     .flatMap(root => ['Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe'].map(p => path.join(root,p)))
     .find(p => fs.existsSync(p))
@@ -220,6 +221,38 @@ async function checkStream(scenario) {
       for(const text of ['已修复额度解析','专项复测通过','自动验收续做']){
         if(canvas.innerText.split(text).length!==2)throw Error('交付正文重复或丢失 '+text)
       }
+      document.title='OK'
+      return
+    }
+    if (${scenario==='singleChat'}) {
+      session.CanSteer=true
+      await push()
+      const editor=reachable(q('.composerInput'),'输入框')
+      editor.value='//usr/local/bin'
+      editor.dispatchEvent(new Event('input',{bubbles:true}))
+      await wait()
+      const buttons=()=>Array.from(document.querySelectorAll('.followAction'))
+      const queue=reachable(buttons()[0],'排队')
+      reachable(buttons()[1],'立即补充')
+      reachable(q('.sendBtn'),'停止')
+      queue.click();queue.click()
+      await wait()
+      const queued=commands.filter(c=>c.Action==='enqueueFollow')
+      if(queued.length!==1||queued[0].Request.Prompt!==editor.value||document.activeElement!==editor)throw Error('排队重复、转义或焦点异常')
+      receiveWorkspace({Chats:[structuredClone(session)],State:{Projects:[{ID:'p',Name:'Orvix'}]},Models:[],Selected:21,FailedFollow:queued[0].FollowID})
+      await wait()
+      if(editor.value!=='//usr/local/bin')throw Error('失败后草稿丢失')
+      reachable(buttons()[1],'失败后立即补充').click()
+      await wait()
+      const sent=commands.find(c=>c.Action==='steer')
+      if(!sent||sent.Request.Prompt!==editor.value)throw Error('补充内容异常')
+      session.SteerID=sent.FollowID
+      await push()
+      if(editor.value||buttons().length)throw Error('回执未清理')
+      Object.assign(session,{Status:'已停止',CanSteer:false})
+      session.Messages.push({Label:'Codex · 已停止',Body:'已停止',InterruptedText:'中断前的**内容**'})
+      await push()
+      if(q('.interruptedReply strong')?.textContent!=='内容'||commands.some(c=>c.Action==='stop'))throw Error('停止正文或误停异常')
       document.title='OK'
       return
     }

@@ -86,6 +86,172 @@ func TestFollowFullAccess(t *testing.T) {
 	}
 }
 
+// TestSingleChatInterrupted 中断正文独立存储，重载后不进入模型上下文。
+func TestSingleChatInterrupted(t *testing.T) {
+	for _, lead := range []string{"Codex", "Claude Code", "Antigravity"} {
+		dir := t.TempDir()
+		s := &chatSession{ID: 10, Lead: lead, Project: "p", Dir: dir, Status: "进行中", SendID: 5}
+		store := &chatStore{items: []*chatSession{s}, jobs: agentSessions{}, file: filepath.Join(dir, "agent-sessions.json"), limit: 3}
+		store.update(agentEvent{ID: 10, Agent: lead, Delta: "已生成段落"})
+		store.update(agentEvent{ID: 10, Agent: lead, Stage: "已停止", Done: true})
+		if err := store.save(); err != nil {
+			t.Fatal(err)
+		}
+		store.db.Close()
+		loaded, err := loadChats(store.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := loaded.snapshot(map[string]string{"p": dir}, 10)
+		loaded.db.Close()
+		msg := rows[0].Messages[0]
+		if msg.Context || msg.Body != "已停止" || msg.InterruptedText != "已生成段落" {
+			t.Errorf("%s 中断正文未独立保留", lead)
+		}
+	}
+}
+
+// TestSingleChatResumeAfterStop 在同一线程完成两轮，停止第三轮，重载后只发送新的第四轮。
+func TestSingleChatResumeAfterStop(t *testing.T) {
+	for _, lead := range []string{"Codex", "Antigravity", "Claude Code"} {
+		t.Run(lead, func(t *testing.T) {
+			dirs := map[string]string{"p": t.TempDir()}
+			file := filepath.Join(t.TempDir(), "agent-sessions.json")
+			st := &chatStore{file: file, jobs: agentSessions{}}
+			const thread = "12345678-1234-4123-9123-123456789012"
+			for i, text := range []string{"记住代号", "复述代号", "长文请求", "继续对话"} {
+				cmd := chatCommand{Action: "send", ID: 1, SendID: int64(i + 1), Request: agentRequest{Lead: lead, Project: "p", Prompt: text}}
+				if err := st.handle(cmd, dirs); err != nil {
+					t.Fatal(err)
+				}
+				if len(st.queue) != 1 || i > 0 && st.queue[0].Thread != thread {
+					t.Fatal("未在原线程排入唯一请求")
+				}
+				q := st.queue[0]
+				if i == 3 {
+					history, current, ok := strings.Cut(q.Prompt, "\n\n当前请求：\n")
+					if !ok || strings.Contains(q.Prompt, "中断片段") || strings.Count(history, "长文请求") != 1 ||
+						!strings.Contains(history, "该轮未完成，仅供参考") || current != text {
+						t.Fatal("续聊错误拼接中断内容")
+					}
+					if st.handle(cmd, dirs) == nil || len(st.queue) != 1 {
+						t.Fatal("重复请求被再次排队")
+					}
+					break
+				}
+				st.queue = nil
+				st.find(1).Status = "进行中"
+				if i < 2 {
+					st.update(agentEvent{ID: 1, Agent: lead, Thread: thread, Stage: "回答", Body: "代号", Done: true})
+					continue
+				}
+				st.update(agentEvent{ID: 1, Agent: lead, Delta: "中断片段"})
+				st.update(agentEvent{ID: 1, Agent: lead, Stage: "已停止", Done: true})
+				if err := st.save(); err != nil {
+					t.Fatal(err)
+				}
+				st.db.Close()
+				loaded, err := loadChats(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer loaded.db.Close()
+				st = loaded
+				rows := st.snapshot(dirs, 1)
+				if len(rows) != 1 || !rows[0].Native || rows[0].Thread != "" || st.find(1).Thread != thread || len(st.queue) != 0 {
+					t.Fatal("重载后原生线程绑定或界面隔离异常")
+				}
+				m := rows[0].Messages
+				if len(m) != 6 || !m[4].Unfinished || m[4].Context || m[5].Context || m[5].InterruptedText != "中断片段" {
+					t.Fatal("中断记录或上下文标记异常")
+				}
+			}
+		})
+	}
+}
+
+func TestSingleChatStopPendingDelta(t *testing.T) {
+	q := agentRequest{ID: 1, Lead: "Antigravity"}
+	job := &agentJob{cancel: func() {}}
+	s := &chatSession{ID: 1, Lead: q.Lead, Partial: "开始", Status: "进行中"}
+	store := chatStore{items: []*chatSession{s}, jobs: agentSessions{1: job}}
+	store.stop(s)
+	delta := agentEvent{ID: 1, Agent: q.Lead, Delta: "末段"}
+	for _, e := range []agentEvent{delta, {ID: 1, Stage: "已停止", Done: true}} {
+		if store.jobs.acceptsEvent(q, job, e) {
+			store.update(e)
+		}
+	}
+	if len(s.Messages) != 1 || s.Messages[0].InterruptedText != "开始末段" || s.Messages[0].Context {
+		t.Fatal("停止前在途正文未保存")
+	}
+	for _, e := range []agentEvent{{ID: 1, Approval: "请求"}, {ID: 2, Delta: "子线程"}, {ID: 1, Agent: "Codex", Delta: "协作"}} {
+		if store.jobs.acceptsEvent(q, job, e) {
+			t.Fatal("停止时接受了无关事件")
+		}
+	}
+	store.jobs[1] = &agentJob{}
+	if store.jobs.acceptsEvent(q, job, delta) {
+		t.Fatal("旧任务正文进入新轮次")
+	}
+}
+
+func TestSingleChatFinish(t *testing.T) {
+	for _, stage := range []string{"超时", "失败", "回答", "进展中止"} {
+		s := &chatSession{ID: 1, Lead: "Codex", Status: "进行中"}
+		store := &chatStore{items: []*chatSession{s}}
+		if stage == "进展中止" {
+			a := beginActivity("note", "commentary", "进展")
+			store.update(agentEvent{ID: 1, Agent: s.Lead, ActivityItem: &a})
+		}
+		store.update(agentEvent{ID: 1, Agent: s.Lead, Delta: "片段"})
+		store.update(agentEvent{ID: 1, Agent: s.Lead, Stage: stage, Body: "结果", Failed: stage != "回答", Done: true})
+		msg := s.Messages[0]
+		want := ""
+		if stage == "超时" || stage == "失败" {
+			want = "片段"
+		}
+		if msg.Body != "结果" || msg.InterruptedText != want || msg.Context != (stage == "回答") {
+			t.Errorf("%s 中断和完成内容混用", stage)
+		}
+	}
+}
+
+func TestSingleChatSlash(t *testing.T) {
+	dir := t.TempDir()
+	s := &chatSession{ID: 10, Lead: "Codex", Project: "p", Dir: dir, Status: "进行中", SendID: 5, CanSteer: true}
+	job := &agentJob{steer: make(chan steerInput, 1)}
+	store := &chatStore{items: []*chatSession{s}, jobs: agentSessions{10: job}}
+	dirs := map[string]string{"p": dir}
+	cmd := chatCommand{Action: "enqueueFollow", ID: 10, SendID: 5, FollowID: 6, Request: agentRequest{Project: "p", Prompt: "//usr/local/bin"}}
+	if err := store.handle(cmd, dirs); err != nil {
+		t.Fatal(err)
+	}
+	if s.Follows[0].Prompt != "/usr/local/bin" {
+		t.Fatal("转义失败")
+	}
+	cmd.Action, cmd.FollowID, cmd.QueuedID = "steer", 7, 6
+	if err := store.handle(cmd, dirs); err != nil {
+		t.Fatal(err)
+	}
+	if (<-job.steer).text != "/usr/local/bin" {
+		t.Fatal("队列重复转义")
+	}
+}
+
+func TestSingleChatClaudeProgress(t *testing.T) {
+	frames := `{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"先检查"}}}
+{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use"}}}
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"最终回答"}}}
+{"type":"result","result":"最终回答"}`
+	s := &chatSession{ID: 1, Lead: "Claude Code", Status: "进行中"}
+	store := &chatStore{items: []*chatSession{s}}
+	_, err := readClaudeTurn(&claudeStream{Scanner: bufio.NewScanner(strings.NewReader(frames))}, agentRequest{ID: 1}, &callStat{}, store.update, true)
+	if err != nil || s.Partial != "最终回答" || len(s.Activities) != 1 || s.Activities[0].Detail != "先检查" {
+		t.Fatalf("进展未分段 %v %q", err, s.Partial)
+	}
+}
+
 // TestBackendFollowQueue 验证后台追加队列在切换会话后继续自动执行，并在失败时暂停。
 func TestBackendFollowQueue(t *testing.T) {
 	dir := t.TempDir()

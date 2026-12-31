@@ -207,6 +207,15 @@ func managedAgentTransport(ctx context.Context, args []string, dir string, serve
 	return body, nil
 }
 
+func (sessions agentSessions) acceptsEvent(q agentRequest, job *agentJob, e agentEvent) bool {
+	if sessions[q.ID] != job {
+		return false
+	}
+	// 停止时仅补齐本轮单助手已收到的正文，不能恢复审批或引入其他线程。
+	return !job.stopping || e.Done || e.Stat != nil ||
+		(q.Helper == "" && !q.Compact && e.ID == q.ID && e.Agent == q.Lead && e.Delta != "" && e.Approval == "" && e.Interaction == nil)
+}
+
 // start 确认连接和账号就绪后登记任务，异步执行并将事件交回会话管理循环。
 func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(func()), publish func(agentEvent)) error {
 	if err := q.validate(dir); err != nil {
@@ -342,7 +351,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				return
 			}
 			dispatch(func() {
-				if sessions[q.ID] != job || job.stopping && !event.Done && event.Stat == nil {
+				if !sessions.acceptsEvent(q, job, event) {
 					return
 				}
 				if event.Done && event.ID == q.ID {

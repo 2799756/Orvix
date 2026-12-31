@@ -114,9 +114,13 @@ const acpTextInterval = 50 * time.Millisecond
 
 // flush 合并相邻文本增量，审批或轮次结束时立即补齐最后一段。
 func (t *acpTurn) flush() {
-	if t.sent < t.answer.Len() {
-		t.emit(agentEvent{ID: t.q.ID, Agent: "Antigravity", Delta: t.answer.String()[t.sent:]})
-		t.sent = t.answer.Len()
+	t.flushTo(t.answer.Len())
+}
+
+func (t *acpTurn) flushTo(end int) {
+	if t.sent < end {
+		t.emit(agentEvent{ID: t.q.ID, Agent: "Antigravity", Delta: t.answer.String()[t.sent:end]})
+		t.sent = end
 		t.last = time.Now()
 	}
 }
@@ -315,6 +319,14 @@ func (c *acpClient) prompt(t *acpTurn, prompt string, decisions <-chan string) (
 	var waiting []*acpPermission
 	defer func() {
 		if err != nil {
+			// 中断可能早于下一次定时刷新，只补发已确认的正文。
+			if q.Helper == "" && !q.Compact {
+				end := t.answer.Len()
+				if t.warningStart != 0 {
+					end = t.warningStart - 1
+				}
+				t.flushTo(end)
+			}
 			for _, p := range waiting {
 				_ = c.replyPermission(p.id, "")
 			}

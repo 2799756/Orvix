@@ -337,6 +337,9 @@
                       </div>
                       </Transition>
                     </div>
+                    <button v-for="action in followActions" :key="action.label" type="button" class="textBtn followAction"
+                      :disabled="action.blocked" :title="(action.steer ? steerBlock : followBlock) || followKeys"
+                      @click="clickFollow(action.steer,$event)">{{action.label}}</button>
                     <button class="sendBtn" :disabled="composerAction.disabled" :title="composerAction.title"
                       :aria-label="composerAction.title" @click="runComposerAction($event)">
                       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

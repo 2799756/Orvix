@@ -66,9 +66,9 @@ function createChannel(){
   const sidebarOpen = ref(true)
   const pinned = ref(false)
   const packet=shallowRef<Packet>()
-  const submitting=shallowReactive(new Map<number,{id:number;text:string;images:string[];files:Draft['files'];steer:boolean;promoteTurn?:number;queued?:boolean}>())
+  const submitting=shallowReactive(new Map<number,{id:number;turn:number;text:string;images:string[];files:Draft['files'];steer:boolean;promoteTurn?:number;queued?:boolean}>())
   const previewAttach=shallowRef<(image:HTMLImageElement)=>Promise<void>>()
-  return {quoteSource:ref(0),previewAttach,previewImages:ref<string[]>([]),previewIndex:ref(0),isBrowser,mockHost,packet,submitting,projects,saved,empty,drafts,pending,restoredSends,cliDefaults,agyCatalog,agyError,stars,limit,connectionState,darkTheme,hasFork,openers,sidebarOpen,pinned}
+  return {promptHistory:shallowReactive(new WeakMap<Draft,string[]>()),quoteSource:ref(0),previewAttach,previewImages:ref<string[]>([]),previewIndex:ref(0),isBrowser,mockHost,packet,submitting,projects,saved,empty,drafts,pending,restoredSends,cliDefaults,agyCatalog,agyError,stars,limit,connectionState,darkTheme,hasFork,openers,sidebarOpen,pinned}
 }
 
 // 分屏共享会话、草稿和回执，选中项、滚动位置、菜单和 DOM 引用各自独立。
@@ -118,11 +118,11 @@ function createState(channel=createChannel(),paneID=0, displayMessages?:()=>Mess
   function rejectSend(id: number, disconnected = false) {
     const request = pending.value.get(id)
     const d = drafts.value[id]
+    if (request?.prompt !== undefined && d && disconnected) channel.restoredSends.set(d, request)
     if (request?.prompt !== undefined && d && !d.text) {
       d.selectedCollaborators = request.selectedCollaborators
       d.dismissedCollaborators = request.dismissedCollaborators
       d.text = request.text
-      if (disconnected) channel.restoredSends.set(d, request)
     }
     pending.value.delete(id)
   }
