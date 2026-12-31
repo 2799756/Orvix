@@ -1,11 +1,11 @@
 <!-- ========== 右侧内置交互式浏览器面板 ========== -->
 <component :is="BrowserPane">
-<aside v-if="htmlDemo" class="browserPane demoPane" :style="{ '--browser-w': browserWidth + 'px' }" aria-label="交互预览">
+<aside v-if="htmlDemo" class="browserPane demoPane" :style="{ '--browser-w': browserWidth + 'px' }" aria-label="交互预览" @keydown.esc.stop.prevent="closeDemo">
   <div class="browserResize" @pointerdown.prevent="resizeBrowserPane" title="拖动调整预览宽度"></div>
   <header class="browserTabBar">
-    <button type="button" class="demoTitle" :title="'点击刷新 · ' + htmlDemo.path"
+    <button type="button" ref="demoTitle" class="demoTitle" :title="'点击刷新 · ' + htmlDemo.path"
       :aria-label="htmlDemo.name + '，点击刷新预览'" @click="htmlDemo.version++">{{htmlDemo.name}}</button>
-    <button type="button" class="iconBtn sm" title="关闭预览" aria-label="关闭交互预览" @click="htmlDemo = undefined">
+    <button type="button" class="iconBtn sm" title="关闭预览" aria-label="关闭交互预览" @click="closeDemo">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
     </button>
   </header>

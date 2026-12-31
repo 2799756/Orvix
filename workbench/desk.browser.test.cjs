@@ -1113,17 +1113,22 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     }
     async function find(){document.dispatchEvent(new KeyboardEvent('keydown',{key:'f',ctrlKey:true,bubbles:true,cancelable:true}));await wait()}
     if(location.hash.startsWith('#htmlDemo')){
+      const origin=[...document.querySelectorAll('button')].find(el=>el.textContent.trim()==='打开完整交互演示')
       await click('打开完整交互演示')
       const frame=reachable('.demoPane iframe')
       const url=new URL(frame.src)
       if(url.searchParams.get('session')!=='1'||url.searchParams.get('path')!=='D:/repo/build/demo.html'||frame.getAttribute('sandbox')!=='allow-scripts')throw Error('演示路径或隔离异常')
       const title=reachable('.demoPane .browserTabBar button.demoTitle')
       const close=reachable('.demoPane [aria-label="关闭交互预览"]')
+      const overlay=innerWidth<=820
+      if($('.workspace').inert!==overlay||$('.sidebar').inert!==overlay)throw Error('预览背景可交互状态错误')
+      if(overlay&&document.activeElement!==title)throw Error('窄屏打开预览后焦点未进入预览')
       if(title.textContent.trim()!=='demo.html'||close.getBoundingClientRect().left-title.getBoundingClientRect().right>10)throw Error('关闭按钮应紧邻演示标题')
       title.click();await wait()
       if(frame.isConnected)throw Error('重新加载没有重建预览')
       await click('关闭交互预览')
       if($('.demoPane'))throw Error('演示未关闭')
+      if($('.workspace').inert||$('.sidebar').inert||document.activeElement!==origin)throw Error('预览关闭后未恢复入口焦点')
       await click('打开完整交互演示')
       const preview=reachable('.demoPane iframe')
       preview.srcdoc='<meta charset="utf-8"><style>body{font:15px system-ui;padding:24px;color:#242635}button{border:none;border-radius:8px;background:#2463eb;color:white;padding:10px 18px}</style><h2>交互原型</h2><button>试一试</button><script>document.querySelector("button").onclick=e=>e.target.textContent="已完成";document.querySelector("button").click();parent.postMessage("demo-ok","*")<'+'/script>'
@@ -2153,6 +2158,18 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         assert.ok(await evaluate("wait().then(()=>document.activeElement.matches('.xterm-helper-textarea') && !!document.querySelector('.paneAgent'))"),'刷新打断鼠标选区')
       }
       fs.writeFileSync(shot,Buffer.from((await request('Page.captureScreenshot')).data,'base64'))
+      if(name==='htmlDemoSmall'&&status==='CHECK_OK'){
+        const evaluate=async expression=>(await request('Runtime.evaluate',{expression,returnByValue:true})).result.value
+        for(const width of [821,820]){
+          await request('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false})
+          await request('Runtime.evaluate',{expression:'wait()',awaitPromise:true})
+          assert.equal(await evaluate("document.querySelector('.workspace').inert"),width<=820)
+        }
+        for(const type of ['keyDown','keyUp'])await request('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9})
+        assert.equal(await evaluate("document.activeElement.getAttribute('aria-label')"),'关闭交互预览')
+        for(const type of ['keyDown','keyUp'])await request('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
+        assert.equal(await evaluate("!document.querySelector('.demoPane')&&document.activeElement.textContent.trim()==='打开完整交互演示'"),true)
+      }
       if(name==='replySmall'&&status==='CHECK_OK'){
         for(let i=0;i<9;i++){
           for(const type of ['keyDown','keyUp'])await request('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',modifiers:i===8?8:0,windowsVirtualKeyCode:9})

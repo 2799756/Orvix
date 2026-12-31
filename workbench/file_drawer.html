@@ -1,6 +1,6 @@
 <!-- ========== 右侧按需文件浏览抽屉 ========== -->
 <Transition name="drawerRight">
-<aside class="fileDrawer" v-if="fileDrawerOpen && project" :style="{ '--file-width': fileDrawerWidth ? fileDrawerWidth + 'px' : undefined }">
+<aside class="fileDrawer" v-if="fileDrawerOpen && project" :inert="demoOverlay" :style="{ '--file-width': fileDrawerWidth ? fileDrawerWidth + 'px' : undefined }">
   <div class="fileGrip" title="拖动调整项目文件宽度" @pointerdown.prevent="resizeFileDrawer"></div>
   <div class="fileDrawerHead">
     <div class="paneHeaderActions fileDrawerActions" role="group" aria-label="项目文件操作">

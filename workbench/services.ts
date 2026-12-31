@@ -1565,7 +1565,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
 
   // 点击和右键共用同一个项目、工作树及路径，防止切换会话后打开同名文件。
   function chatFileActions(e: MouseEvent,session=active.value) {
-    const data = (e.target as Element | null)?.closest?.<HTMLElement>('[data-local-file],[data-project-file]')?.dataset
+    const link = (e.target as Element | null)?.closest?.<HTMLElement>('[data-local-file],[data-project-file]')
+    const data = link?.dataset
     const path = data?.localFile || data?.projectFile
     if (!path) return
     const inDocument = (e.currentTarget as Element | null)?.classList?.contains('fileMarkdown')
@@ -1588,7 +1589,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     return {
       source: demo && id ? source : undefined,
       open: async () => {
-        if (demo && session && demoOpener) return demoOpener(session.ID, path)
+        if (demo && session && demoOpener) return demoOpener(session.ID, path, link ?? undefined)
         if (id && previewableChatFile(path)) return source()
         // 文档中的路径可能来自任意仓库，无法预览时只定位文件。
         try { await apiRequest(inDocument ? '/api/chat/reveal-local' : '/api/chat/open-local', 'POST', {path:await absolutePath()}) }
@@ -2362,7 +2363,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   }
 
   let browserOpener: ((url: string) => void) | null = null
-  let demoOpener: ((session: number, path: string) => void) | undefined
+  let demoOpener: ((session: number, path: string, origin?: HTMLElement) => void) | undefined
   // 注册桌面壳内置浏览器打开回调，点击本地服务端口时直接分屏预览。
   function setBrowserOpener(fn: ((url: string) => void) | null, preview?: typeof demoOpener) {
     browserOpener = fn

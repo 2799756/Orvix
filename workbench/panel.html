@@ -146,7 +146,7 @@
   </Transition>
   <div class="layoutSplit" :inert="!!lightbox || filePreviewOpen || globalSettingsOpen || agentHubOpen || palette || dashboard || !!review || settingsOpen">
     <!-- ============ 左侧通高侧边栏（Codex / Claude 极简风） ============ -->
-    <aside v-show="sidebarOpen" class="sidebar">
+    <aside v-show="sidebarOpen" class="sidebar" :inert="demoOverlay">
       <!-- 侧栏顶部品牌与快捷动作 -->
       <div class="sideTop">
         <div class="brandMark">
@@ -321,7 +321,7 @@
     </aside>
 
     <!-- ============ 右侧主区（平级对话/服务工作面 + 跨视图统一观测区） ============ -->
-    <div class="workspace" ref="workspaceEl" :class="{ dockRight: dockVisible && effectiveDockPlacement === 'right' && !expanded, dockMaximized: dockVisible && expanded }" :style="{ '--dock-right-w': dockRightSize + 'px' }">
+    <div class="workspace" ref="workspaceEl" :inert="demoOverlay" :class="{ dockRight: dockVisible && effectiveDockPlacement === 'right' && !expanded, dockMaximized: dockVisible && expanded }" :style="{ '--dock-right-w': dockRightSize + 'px' }">
       <div class="workspaceStage" :class="{deskSplit:desk.split,deskDragging:desk.dragging}" @dragover="desk.dragOver" @drop="desk.dropSplit" :style="{'--desk-width':desk.width+'%'}">
       <div v-if="serviceError && !servicesOpen" class="inlineAlert warn">
         <span>{{ serviceError }}</span>
@@ -993,7 +993,7 @@
     <!-- include:browser_pane.html -->
   </div>
   <!-- 软件全局底部状态栏（全宽 26px）：左侧承接当前仓库分支与会话上下文，右侧承接全机用量与当前账号额度 -->
-  <footer class="appStatusBar" :inert="filePreviewOpen || globalSettingsOpen || agentHubOpen || palette || dashboard || !!review || settingsOpen" aria-label="状态栏">
+  <footer class="appStatusBar" :inert="demoOverlay || filePreviewOpen || globalSettingsOpen || agentHubOpen || palette || dashboard || !!review || settingsOpen" aria-label="状态栏">
     <div class="statusBarLeft">
       <button v-if="project && active && !active.Detached && !servicesOpen && gitQuickStatus?.IsRepo"
               type="button" class="statusGit" :aria-label="gitEntry.title" :class="{ warn: gitEntry.dot === 'warn', err: gitEntry.dot === 'err' }"

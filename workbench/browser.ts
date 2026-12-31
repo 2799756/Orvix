@@ -34,11 +34,28 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
 
   const browserOpen = ref(false)
   const htmlDemo = ref<{path:string; name:string; url:string; version:number}>()
-  function openDemo(session:number, path:string) {
+  const demoTitle = ref<HTMLButtonElement>()
+  const demoMedia = isBrowser ? window.matchMedia?.('(max-width: 820px)') : undefined
+  const narrowDemo = ref(!!demoMedia?.matches)
+  const demoOverlay = computed(() => !!htmlDemo.value && narrowDemo.value)
+  let demoOrigin: HTMLElement | undefined
+  function openDemo(session:number, path:string, origin?:HTMLElement) {
     const url = '/api/chat-demo?session=' + session + '&path=' + encodeURIComponent(path)
     if (htmlDemo.value?.url === url) return
+    demoOrigin = origin
     htmlDemo.value = {path, name:path.split(/[\\/]/).pop() || path, url, version:0}
   }
+  function closeDemo() {
+    const origin = demoOrigin
+    htmlDemo.value = undefined
+    void nextTick(() => {
+      if (!htmlDemo.value) (origin?.isConnected ? origin : editor.value)?.focus()
+    })
+  }
+  watch(htmlDemo, value => { if (!value) demoOrigin = undefined }, {flush:'sync'})
+  watch(demoOverlay, overlay => {
+    if (overlay) demoTitle.value?.focus({preventScroll:true})
+  }, {flush:'post'})
   watch(state.current, () => { htmlDemo.value = undefined }, {flush:'sync'})
   const browserWidth = ref(540)
   const browserResizing = ref(false)
@@ -153,7 +170,10 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
 
   let ro: ResizeObserver | null = null
   let shifts: PerformanceObserver | undefined
-  const onWindowResize = () => syncBrowserLayout()
+  const onWindowResize = () => {
+    narrowDemo.value = !!demoMedia?.matches
+    syncBrowserLayout()
+  }
   const onPageHide = () => { pageHidden = true; syncBrowserLayout(true) }
   const onPageShow = () => { pageHidden = false; syncBrowserLayout(true) }
   if (isBrowser) {
@@ -624,7 +644,7 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
 
   return {
     BrowserPane,
-    htmlDemo, openDemo,
+    htmlDemo, openDemo, closeDemo, demoOverlay, demoTitle,
     browserOpen,
     browserWidth,
     browserResizing,
