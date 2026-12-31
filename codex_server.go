@@ -11,7 +11,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
-
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +21,8 @@ type codexTurnError struct {
 	Message        string
 	CodexErrorInfo json.RawMessage
 }
+
+var codexAuthFailure = regexp.MustCompile(`(?i)\b(401|unauthorized|unauthenticated|invalid api key|token_revoked)\b`)
 
 // 兼容字符串错误码和带 HTTP 状态的对象，只提取公开字段。
 func (e codexTurnError) detail() string {
@@ -38,6 +40,10 @@ func (e codexTurnError) detail() string {
 		}
 	}
 	code = activityText(code, 100)
+	// 认证错误可能附带未标注的账号或令牌内容，只返回固定提示。
+	if codexAuthFailure.MatchString(e.Message) || codexAuthFailure.MatchString(code) {
+		return agentDiagnosis("", "401")
+	}
 	if msg == "" && code == "" {
 		return "服务未返回错误详情。"
 	}

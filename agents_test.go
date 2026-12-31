@@ -12,6 +12,19 @@ import (
 	"time"
 )
 
+func TestModelProviderDiagnosis(t *testing.T) {
+	raw := "Codex：Unknown provider for model fixture-model"
+	for _, body := range []string{raw, diagnosticTail(raw).summary()} {
+		got := agentDiagnosis("失败", body)
+		if !strings.Contains(got, "服务商") || strings.Contains(got, "推理") || strings.Contains(got, "fixture-model") {
+			t.Errorf("模型路由错误提示不准确 %q", got)
+		}
+	}
+	if !strings.Contains(agentDiagnosis("失败", "unsupported reasoning effort"), "推理") {
+		t.Fatal("推理等级错误应单独提示")
+	}
+}
+
 // TestAgentDelegation 验证双向委派、材料传递与错误短路。
 func TestAgentDelegation(t *testing.T) {
 	for _, lead := range []string{"Codex", "Claude Code"} {

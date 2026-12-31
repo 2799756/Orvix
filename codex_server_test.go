@@ -5,6 +5,7 @@ import (
 
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -658,6 +659,14 @@ func TestRunningAttachments(t *testing.T) {
 }
 
 func TestCodexTurnFailureDetail(t *testing.T) {
+	for _, failure := range []codexTurnError{
+		{Message: "Unauthorized: synthetic-private"},
+		{Message: "synthetic-private", CodexErrorInfo: json.RawMessage(`{"httpConnectionFailed":{"httpStatusCode":401}}`)},
+	} {
+		if detail := failure.detail(); strings.Contains(detail, "synthetic-private") || !quotaAuthHint(detail) {
+			t.Error("认证失败应隐藏服务端原文并允许识别登录状态")
+		}
+	}
 	for _, info := range []string{`"other"`, `{"httpConnectionFailed":{"httpStatusCode":502}}`} {
 		frames := `{"id":1,"result":{}}
 {"id":4,"result":{"config":{}}}

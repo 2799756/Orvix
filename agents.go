@@ -734,6 +734,8 @@ func agentDiagnosis(stage, body string) string {
 		return "授权或沙箱校验失败。请确认项目访问权限与 CLI 策略。"
 	case has("thread/resume", "thread not found", "no rollout found", "原会话", "conversation not found", "session not found"):
 		return missingThreadDiagnosis
+	case has("unknown provider for model", missingModelProvider):
+		return missingModelProvider
 	case has("模型", "model", "effort"):
 		return "模型或推理设置不可用。请检查当前账号支持的模型和强度。"
 	case has("目录", "路径"):

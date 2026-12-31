@@ -4,6 +4,8 @@ import "strings"
 
 type diagnosticTail []byte
 
+const missingModelProvider = "当前服务未找到可处理此模型的服务商。请检查服务端的模型映射，或在当前账号中选择其他模型。"
+
 // Write 只保留标准错误最后 16 KiB，持续排空管道以免阻塞 CLI。
 func (t *diagnosticTail) Write(data []byte) (int, error) {
 	const limit = 16 << 10
@@ -25,6 +27,7 @@ func (t diagnosticTail) summary() string {
 	for _, group := range [][]string{
 		{"CLI 参数不兼容，请检查版本", "unexpected argument", "unknown option", "unrecognized option"},
 		{"请检查 CLI 登录状态", "unauthorized", "not logged", "401", "authentication", "invalid api key"},
+		{missingModelProvider, "unknown provider for model"},
 		{"模型不可用，请切换模型", "model not found", "unsupported model", "model_not_found"},
 		{"请求受限，请检查额度或稍后重试", "429", "rate limit", "quota"},
 		{"配置文件无法读取或解析", "config.toml", "invalid config", "failed to load config"},
