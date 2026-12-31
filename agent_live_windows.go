@@ -1,6 +1,8 @@
 package main
 
 import (
+	"orvix/internal/claudeinput"
+
 	"bufio"
 	"context"
 	"crypto/sha256"
@@ -553,9 +555,6 @@ func (p *liveAgent) exchange(ctx context.Context, q agentRequest, dir, prompt st
 		return p.codex.runTurn(ctx, p.meta, q, dir, prompt, decisions, emit)
 	case "Antigravity":
 		start := time.Now()
-		if len(q.images()) > 0 && !p.acp.caps.PromptCapabilities.Image {
-			return "", fmt.Errorf("当前 Antigravity ACP 未声明图片支持")
-		}
 		if p.thread == "" {
 			p.session, err = p.acp.openSession(dir, q)
 			if err != nil {
@@ -583,8 +582,7 @@ func (p *liveAgent) exchange(ctx context.Context, q agentRequest, dir, prompt st
 		if err = q.awaitBaseline(ctx); err != nil {
 			return "", err
 		}
-		msg := rpcFields{"type": "user", "message": rpcFields{"role": "user", "content": prompt}, "parent_tool_use_id": nil, "session_id": q.Thread}
-		if err = json.NewEncoder(p.writer).Encode(msg); err != nil {
+		if err = claudeinput.Write(p.writer, q.Thread, prompt, q.images()); err != nil {
 			return "", fmt.Errorf("发送 Claude Code 消息失败：%w", err)
 		}
 		emit(turnStarted(q.ID, "Claude Code"))

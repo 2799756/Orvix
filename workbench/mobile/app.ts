@@ -294,7 +294,7 @@ function setup() {
       }
     } catch {}
   }
-  const supportsPhotos = computed(() => (demo || !!tools.caps.value.images) && ['Codex', 'Antigravity'].includes(pick.current?.agent || ''))
+  const supportsPhotos = computed(() => demo || !!tools.caps.value.images)
   const attachment = usePhotos(draftKey, () => supportsPhotos.value && !tools.busy.value && !tools.pending.value, notice)
   const readyToSend = computed(() => !attachment.processing.value && (attachment.photos.value.length ? supportsPhotos.value : !!draft.value.trim()))
   function hasDraft(session: string) {

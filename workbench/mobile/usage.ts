@@ -1,3 +1,4 @@
+import { formatCompactTokens as formatTokens } from '../tokens'
 import { computed, onUnmounted, reactive, ref, type Ref } from 'vue'
 
 export type UsageLimit = {
@@ -112,14 +113,7 @@ function demoUsage(projectId: string): { limits: UsageLimit[]; days: UsageDay[] 
   }
 }
 
-export function formatTokens(value: number): string {
-  const n = nonNeg(value)
-  if (n < 1000) return String(Math.round(n))
-  if (n < 100_000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K'
-  if (n < 1_000_000) return Math.round(n / 1000) + 'K'
-  if (n < 100_000_000) return (n / 1_000_000).toFixed(2).replace(/\.?0+$/, '') + 'M'
-  return (n / 1_000_000_000).toFixed(2).replace(/\.?0+$/, '') + 'B'
-}
+export { formatTokens }
 
 export function formatRemaining(value: number): string {
   const n = clampPct(value)

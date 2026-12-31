@@ -16,6 +16,14 @@ func TestUsageWeek(t *testing.T) {
 	}
 }
 
+func TestWindowUnitBoundary(t *testing.T) {
+	for _, label := range []string{"1 month", "100 ms", "2 models"} {
+		if got := WindowMinutes(label); got != 0 {
+			t.Errorf("%s: %d", label, got)
+		}
+	}
+}
+
 func TestUsageWindowLabels(t *testing.T) {
 	for window, want := range map[string]string{"5h": "5 小时", "daily": "1 天", "weekly": "每周", "secret@example.com": "额度", "30 分钟": "30 分钟"} {
 		if got := WindowName(WindowMinutes(window), "额度"); got != want {

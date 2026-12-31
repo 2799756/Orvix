@@ -76,7 +76,7 @@ func WindowName(mins int64, fallback string) string {
 	}
 }
 
-var quotaWindowUnitRe = regexp.MustCompile(`(?i)(\d+)\s*(weeks?|wks?|w|days?|d|hours?|hrs?|h|mins?|minutes?|m|周|天|小时|分钟)`)
+var quotaWindowUnitRe = regexp.MustCompile(`(?i)(\d+)\s*(weeks?|wks?|w|days?|d|hours?|hrs?|h|mins?|minutes?|m|周|天|小时|分钟)(?:[^a-z]|$)`)
 
 // WindowMinutes 从窗口标签提取周期时长（分钟），无法识别时返回 0。
 func WindowMinutes(label string) int64 {

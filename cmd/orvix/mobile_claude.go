@@ -1,6 +1,9 @@
 package main
 
 import (
+	"orvix/internal/claudeinput"
+
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,7 +26,7 @@ func (c claudeRunner) RunTurn(ctx context.Context, r codexTurnRequest) (codexTur
 	if err != nil {
 		return zero, errors.New("Claude Code 不可用")
 	}
-	args := []string{"-p", "--output-format", "json", "--model", r.Model, "--setting-sources", "user", "--strict-mcp-config"}
+	args := []string{"-p", "--model", r.Model, "--setting-sources", "user", "--strict-mcp-config"}
 	switch {
 	case r.Mode == "full" && r.Sandbox == "workspace-write":
 		args = append(args, "--dangerously-skip-permissions")
@@ -38,6 +41,17 @@ func (c claudeRunner) RunTurn(ctx context.Context, r codexTurnRequest) (codexTur
 		}
 		args = append(args, "--resume", r.Thread)
 	}
+	var stdin io.Reader = strings.NewReader(r.Prompt)
+	if len(r.Images) > 0 {
+		var msg bytes.Buffer
+		if err := claudeinput.Write(&msg, r.Thread, r.Prompt, r.Images); err != nil {
+			return zero, err
+		}
+		stdin = &msg
+		args = append(args, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose")
+	} else {
+		args = append(args, "--output-format", "json")
+	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = r.Project.Dir
 	for _, k := range []string{"HOME", "PATH", "USER", "LANG", "TMPDIR", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"} {
@@ -45,7 +59,7 @@ func (c claudeRunner) RunTurn(ctx context.Context, r codexTurnRequest) (codexTur
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}
 	}
-	cmd.Stdin = strings.NewReader(r.Prompt)
+	cmd.Stdin = stdin
 	configureChildProcess(cmd)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -64,6 +78,14 @@ func (c claudeRunner) RunTurn(ctx context.Context, r codexTurnRequest) (codexTur
 	if ctx.Err() != nil {
 		return zero, ctx.Err()
 	}
+	if readErr != nil || len(b) > maxCodexOutputBytes {
+		return zero, errors.New("Claude Code 输出异常")
+	}
+	if len(r.Images) > 0 {
+		// stream-json 最后一行是最终结果，之前的进度事件不写入回复。
+		b = bytes.TrimSpace(b)
+		b = b[bytes.LastIndexByte(b, '\n')+1:]
+	}
 	var reply struct {
 		Usage struct {
 			Input  int64 `json:"input_tokens"`
@@ -75,7 +97,7 @@ func (c claudeRunner) RunTurn(ctx context.Context, r codexTurnRequest) (codexTur
 		ID     string `json:"session_id"`
 		Failed bool   `json:"is_error"`
 	}
-	if err != nil || readErr != nil || len(b) > maxCodexOutputBytes || json.Unmarshal(b, &reply) != nil || reply.Failed || !validRequestID(reply.ID) || r.Thread != "" && reply.ID != r.Thread {
+	if err != nil || json.Unmarshal(b, &reply) != nil || reply.Failed || !validRequestID(reply.ID) || r.Thread != "" && reply.ID != r.Thread {
 		return zero, errors.New("Claude Code 执行失败，请检查登录与模型配置")
 	}
 	u := reply.Usage

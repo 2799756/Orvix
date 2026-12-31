@@ -205,7 +205,7 @@ test('正式手机入口按主机授权发送模型选择，模型下线时保�
   const mock=()=>{
     window.pairRequests=[]
     const agy=window.agyCase=location.search==='?agy'
-    window.catalog={default:'a',models:['a','b'].map(id=>({id,agent:'Codex',name:id,account:'测试',efforts:['low','high'],default:'low'}))}
+    window.catalog={default:'a',models:['a','b'].map(id=>({id,agent:location.search==='?claude'?'Claude Code':'Codex',name:id,account:'测试',efforts:['low','high'],default:'low'}))}
     if(agy)window.catalog.models=[{id:'a',agent:'Antigravity',name:'gemini-helium',account:'anti1',efforts:['high'],default:'high',modes:['read','review','accept-edits','full']}]
     window.fetch=async(url,init)=>{
       if(url.endsWith('/pair')){
@@ -306,7 +306,7 @@ test('正式手机入口按主机授权发送模型选择，模型下线时保�
   }
   const preview=path.join(dir,'pick.html')
   fs.writeFileSync(preview,'<!doctype html><meta charset="utf-8"><div id="app"></div><script>('+mock+')()</script><script src="mobile.js"></script><script>window.addEventListener("pageshow",()=>('+check+')().catch(e=>document.title=String(e)))</script>')
-  for(const query of ['', '?agy']){
+  for(const query of ['', '?agy','?claude']){
     const html=execFileSync(browser,['--headless=new','--virtual-time-budget=5000','--disable-gpu','--no-first-run','--disable-background-networking','--user-data-dir='+path.join(dir,'profile'),'--dump-dom',pathToFileURL(preview).href+query+'#invite=test-invite'],{windowsHide:true,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']})
     assert.equal(html.match(/<title>(.*?)<\/title>/)?.[1],'PICK_OK')
   }

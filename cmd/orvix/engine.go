@@ -492,7 +492,7 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			return "", 403, "此会话需要原设备授权"
 		}
 		m, ok := e.cfg.modelCatalog().Resolve(pick)
-		if ok && m.Agent == "Claude Code" && (!e.full(dev) || len(req.Images) != 0 || pick.Write && pick.Mode != "full") {
+		if ok && m.Agent == "Claude Code" && (!e.full(dev) || pick.Write && pick.Mode != "full") {
 			e.mu.Unlock()
 			return "", 403, "Claude Code 需要已授权设备和支持的权限"
 		}
