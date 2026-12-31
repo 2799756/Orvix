@@ -127,7 +127,11 @@ func (p agentProfile) capacity() int {
 func (s *chatStore) running(name string) int {
 	count := 0
 	for _, job := range s.jobs {
-		if job.profile == name || job.claude == name {
+		if job.profile == name || job.peer == name || job.claude == name {
+			count++
+		}
+		// 工具派单期间主进程仍在线，同账号的子进程另占一个名额。
+		if job.delegating && job.profile == name && job.peer == name {
 			count++
 		}
 	}
@@ -187,7 +191,7 @@ func (s *chatStore) profileChange(action string, p agentProfile) (result error) 
 		p.ConfigHome = filepath.Clean(p.ConfigHome)
 	}
 	for _, q := range s.queue {
-		if (q.codex.Name == p.Name || q.claude.Name == p.Name) && (action == "removeProfile" || p.Disabled || binding) {
+		if (q.codex.Name == p.Name || q.peer.Name == p.Name || q.claude.Name == p.Name) && (action == "removeProfile" || p.Disabled || binding) {
 			return fmt.Errorf("请先结束排队任务")
 		}
 	}
@@ -330,9 +334,9 @@ func (store *chatStore) loadInstances() error {
 	return profileErr
 }
 
-// bindInstances 将本轮参与的每个提供方绑定到已校验的配置目录，显式允许切换时重绑非 API 的 CLI 账号。
+// bindInstances 将本轮参与的每个提供方绑定到已校验的配置目录，显式允许切换时重绑CLI 账号。
 func (store *chatStore) bindInstances(q *agentRequest, s *chatSession) error {
-	canSwitch := s != nil && q.AllowSwitch && !q.Compact && s.Lead != "API" && q.Lead != "API"
+	canSwitch := s != nil && q.AllowSwitch && !q.Compact
 	if q.usesAgy() && s != nil && s.AgyProfile != "" {
 		if !canSwitch {
 			if err := matchAgyAccount(s.AgyProfile, q.agyProfile); err != nil {
@@ -347,7 +351,22 @@ func (store *chatStore) bindInstances(q *agentRequest, s *chatSession) error {
 		return nil
 	}
 	q.timeout = 240
-	for _, agent := range []string{q.Lead, q.Helper, q.Second} {
+	if q.hasCodexPeer() {
+		p, err := store.profiles.resolve(q.PeerProfile)
+		if err != nil || p.Claude {
+			return fmt.Errorf("Codex 子代理账号不可用，请重新选择")
+		}
+		q.peer = p
+		timeout := p.Timeout
+		if timeout == 0 {
+			timeout = defaultIdleMinutes
+		}
+		q.timeout = min(q.timeout, timeout)
+	}
+	for i, agent := range []string{q.Lead, q.Helper, q.Second} {
+		if i > 0 && agent == q.Lead {
+			continue
+		}
 		if agent != "Codex" && agent != "Claude Code" {
 			continue
 		}

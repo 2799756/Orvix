@@ -13,6 +13,47 @@ const subtaskIDFloor = 4_000_000_000_000 // 与前端 Date.now() 编号空间完
 
 type subtaskTargetKey struct{}
 
+// childTurn 继承本轮授权。跨 CLI 缺少等价模式时不提升权限。
+func (q agentRequest) childTurn(name string) agentRequest {
+	q = q.forHelper(name)
+	q.Lead, q.Helper, q.Second, q.Thread = name, "", "", ""
+	q.PeerProfile, q.PeerModel, q.peer = "", "", agentProfile{}
+	q.steer = nil
+	if q.Permission == "accept-edits" && name != "Antigravity" {
+		q.Permission, q.Review = "", true
+	}
+	if name == "Claude Code" && q.Review {
+		q.Write, q.Review = false, false
+	}
+	if q.Write && !q.Review && q.Permission == "" {
+		q.Permission = "auto"
+	}
+	return q
+}
+
+func (q agentRequest) childMode() string {
+	if !q.Write || q.Plan {
+		return "read"
+	}
+	if q.Review {
+		return "review"
+	}
+	return q.Permission
+}
+
+func (q agentRequest) hasCodexPeer() bool {
+	return q.Lead == "Codex" && (q.Helper == "Codex" || q.Second == "Codex")
+}
+
+// forHelper 仅替换子调用副本，主线程分派和汇总沿用原账号及原生线程。
+func (q agentRequest) forHelper(name string) agentRequest {
+	if name == "Codex" && q.hasCodexPeer() {
+		q.Profile, q.codex, q.Model, q.Effort = q.PeerProfile, q.peer, q.PeerModel, ""
+		q.Thread, q.summaryThread, q.baseline = "", "", nil
+	}
+	return q
+}
+
 // subtaskSpec 描述协作分派阶段为单个协作者生成的持久子线程规格。
 type subtaskSpec struct {
 	Agent   string
@@ -165,29 +206,33 @@ func (store *chatStore) createSubtasks(parentID int, q agentRequest, specs []sub
 	now := time.Now().UnixMilli()
 	ids := make([]int, 0, len(specs))
 	for i, spec := range specs {
+		q := q.childTurn(spec.Agent)
 		childID := store.nextSubtaskID()
 		status, progress := "等待中", "等待前序子线程"
 		if q.parallel || i == 0 {
 			status, progress = "进行中", "正在启动"
 		}
 		child := &chatSession{
-			ID:           childID,
-			ParentID:     parent.ID,
-			SubTask:      spec.SubTask,
-			Project:      parent.Project,
-			Dir:          parent.Dir,
-			WorktreeDir:  parent.WorktreeDir,
-			ProjectRoot:  parent.ProjectRoot,
-			Title:        spec.Agent + " · " + spec.SubTask,
-			Lead:         spec.Agent,
-			Status:       status,
-			Progress:     progress,
-			Model:        q.Model,
-			Effort:       q.Effort,
-			ClaudeModel:  q.ClaudeModel,
-			ClaudeEffort: q.ClaudeEffort,
-			AgyModel:     q.AgyModel,
-			AgyEffort:    q.AgyEffort,
+			ID:              childID,
+			ParentID:        parent.ID,
+			Write:           q.Write,
+			fullAccess:      q.Permission == "full",
+			childPermission: q.childMode(),
+			SubTask:         spec.SubTask,
+			Project:         parent.Project,
+			Dir:             parent.Dir,
+			WorktreeDir:     parent.WorktreeDir,
+			ProjectRoot:     parent.ProjectRoot,
+			Title:           spec.Agent + " · " + spec.SubTask,
+			Lead:            spec.Agent,
+			Status:          status,
+			Progress:        progress,
+			Model:           q.Model,
+			Effort:          q.Effort,
+			ClaudeModel:     q.ClaudeModel,
+			ClaudeEffort:    q.ClaudeEffort,
+			AgyModel:        q.AgyModel,
+			AgyEffort:       q.AgyEffort,
 		}
 		switch spec.Agent {
 		case "Codex":

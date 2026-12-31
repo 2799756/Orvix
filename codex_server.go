@@ -52,9 +52,10 @@ func (e codexTurnError) detail() string {
 
 type rpcFields map[string]any
 type codexRPC struct {
-	lastTurn string
-	scan     *bufio.Scanner
-	out      *json.Encoder
+	rolloutPath string
+	lastTurn    string
+	scan        *bufio.Scanner
+	out         *json.Encoder
 }
 type codexFrame struct {
 	ID             json.RawMessage
@@ -222,6 +223,19 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 	return c.runTurn(ctx, meta, q, dir, prompt, decisions, emit)
 }
 
+func (q agentRequest) codexInstructions() string {
+	role := q.codex.Role
+	if q.browserMCP != nil && q.browserMCP.Peers {
+		role += "\n" + peerGuidance
+	}
+	if !q.Plan && !q.Compact && q.Lead == "Codex" {
+		if hint := browserMCPInstruction(q.browserMCP); hint != "" {
+			role = strings.TrimSpace(role + "\n" + hint)
+		}
+	}
+	return role
+}
+
 // openCodexThread 完成握手和权限校验，仅在新建连接时执行。
 func openCodexThread(r io.Reader, w io.Writer, q agentRequest, dir string) (*codexRPC, agentEvent, error) {
 	c, err := initializeCodex(r, w, q.predict)
@@ -237,13 +251,7 @@ func openCodexThread(r io.Reader, w io.Writer, q agentRequest, dir string) (*cod
 	}
 	config := rpcFields{"features": features}
 	params["config"] = config
-	role := q.codex.Role
-	if !q.Plan && !q.Compact && q.Lead == "Codex" {
-		if hint := browserMCPInstruction(q.browserMCP); hint != "" {
-			role = strings.TrimSpace(role + "\n" + hint)
-		}
-	}
-	if role != "" {
+	if role := q.codexInstructions(); role != "" {
 		params["developerInstructions"] = role
 	}
 	if q.Helper != "" {
@@ -277,7 +285,7 @@ func openCodexThread(r io.Reader, w io.Writer, q agentRequest, dir string) (*cod
 		params["model"] = q.Model
 	}
 	var started struct {
-		Thread                 struct{ ID, Cwd string }
+		Thread                 struct{ ID, Cwd, Path string }
 		Model, ReasoningEffort string
 		Sandbox                struct{ Type string }
 		ApprovalPolicy         json.RawMessage
@@ -317,12 +325,16 @@ func openCodexThread(r io.Reader, w io.Writer, q agentRequest, dir string) (*cod
 	}
 	meta := agentEvent{ID: q.ID, Agent: "Codex", Model: started.Model, Effort: started.ReasoningEffort}
 	meta.Thread = thread
+	c.rolloutPath = started.Thread.Path
 	return c, meta, nil
 }
 
 // runTurn 复用已校验的线程，每轮单独收集审批、用量和输出。
 func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest, dir, prompt string, decisions <-chan string, emit func(agentEvent)) (string, error) {
 	thread := meta.Thread
+	if q.contextParts != nil {
+		defer q.contextParts.readCodexPrefix(q.codex.Home, c.rolloutPath, thread, q.codexInstructions())
+	}
 	if q.Helper != "" {
 		meta.Thread = ""
 	}
@@ -411,7 +423,7 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 				ExitCode                                                                                 *int
 				DurationMs                                                                               *int64
 				Changes                                                                                  []reportedChange
-				Result                                                                                   json.RawMessage
+				Result, Arguments                                                                        json.RawMessage
 			}
 			Turn struct {
 				ID, Status string
@@ -513,9 +525,26 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 			if parts := q.contextParts; parts != nil && f.Method == "item/completed" {
 				switch it.Type {
 				case "commandExecution":
+					parts.Calls += estimateContextTokens(it.Command)
 					parts.addToolText(builtinTool, it.AggregatedOutput)
 				case "mcpToolCall":
+					parts.Calls += estimateContextTokens(it.Tool)
+					if string(it.Arguments) != "null" {
+						parts.Calls += estimateContextTokens(string(it.Arguments))
+					}
 					parts.addMCP(it.Server, it.Tool, it.Result)
+				case "agentMessage":
+					if it.Phase == "commentary" {
+						parts.Chat += estimateContextTokens(it.Text)
+					}
+				case "fileChange":
+					for _, change := range it.Changes {
+						parts.Calls += estimateContextTokens(change.Path) + estimateContextTokens(change.Diff)
+					}
+				case "webSearch":
+					parts.Calls += estimateContextTokens(it.Query)
+				case "imageView":
+					parts.Calls += estimateContextTokens(it.Path)
 				case "contextCompaction":
 					if it.Status != "failed" {
 						*parts = contextParts{System: parts.System, reset: true}
@@ -634,7 +663,11 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 					if cwd == "" {
 						cwd = pending.cwd
 					}
-					tests.verify(&event, dir, cwd, cmd, it.Status, a.Detail, it.ExitCode)
+					output := a.Detail
+					if it.AggregatedOutput != "" {
+						output = it.AggregatedOutput
+					}
+					tests.verify(&event, dir, cwd, cmd, it.Status, output, it.ExitCode)
 				}
 				emit(event)
 			}
@@ -791,15 +824,12 @@ func checkAttachment(url string) error {
 
 // checkModelOptions 仅使用当前 CLI 报告的能力；自定义目录外模型放行合法基础推理强度，仍拦截未声明的 Fast 档位。
 func checkModelOptions(q agentRequest, models []codexModel) error {
-	if q.FastTier == "" && len(q.images()) == 0 && q.Effort == "" {
+	if q.FastTier == "" && q.Effort == "" {
 		return nil
 	}
 	for _, m := range models {
 		if m.Model != q.Model {
 			continue
-		}
-		if len(q.images()) > 0 && !slices.Contains(m.InputModalities, "image") {
-			return fmt.Errorf("此模型未声明图片支持")
 		}
 		if q.Effort != "" && !slices.ContainsFunc(m.SupportedReasoningEfforts, func(v struct{ ReasoningEffort string }) bool { return v.ReasoningEffort == q.Effort }) {
 			return fmt.Errorf("请重新选择思考等级")

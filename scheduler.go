@@ -95,9 +95,10 @@ func (store *chatStore) schedule(dirs map[string]string, start func(agentRequest
 				free--
 			}
 		}
-		q.parallel = q.Second != "" && free >= 2
+		// 可写子线程共享项目目录、审批通道和撤销快照，必须串行执行。
+		q.parallel = !q.Write && q.Second != "" && free >= 2
 		limited := false
-		for _, p := range []agentProfile{q.codex, q.claude} {
+		for _, p := range []agentProfile{q.codex, q.peer, q.claude} {
 			if p.Name != "" && store.running(p.Name) >= p.capacity() {
 				limited = true
 			}
@@ -127,7 +128,7 @@ func (store *chatStore) schedule(dirs map[string]string, start func(agentRequest
 		}
 		// CLI 等待协议就绪再计时，API、压缩和协作流程保留任务级计时。
 		s.Started = 0
-		if q.Lead == "API" || q.Compact || q.Helper != "" {
+		if q.Compact || q.Helper != "" {
 			s.Started = time.Now().UnixMilli()
 		}
 		s.Status, s.Progress = "进行中", "正在工作中"

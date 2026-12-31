@@ -4,7 +4,6 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -35,8 +34,9 @@ type workspaceState struct {
 
 // instanceCatalog 仅缓存当前账号可用的模型或读取错误。
 type instanceCatalog struct {
-	Models []codexModel
-	Error  string
+	KeyError bool `json:",omitempty"`
+	Models   []codexModel
+	Error    string
 }
 type profileStatus struct {
 	agentHealth
@@ -87,6 +87,18 @@ func (p *workspacePacket) setProfileLimits(name string, windows []accountQuota) 
 
 // checkAgentAccounts 按实际参与者验证登录状态和模型能力，未切换时续聊优先使用原账号。
 func (p *workspacePacket) checkAgentAccounts(q agentRequest, session *chatSession) error {
+	if q.hasCodexPeer() {
+		if p.Health[q.PeerProfile].Authenticating {
+			return fmt.Errorf("请等待子代理账号登录或退出完成")
+		}
+		models := p.Catalogs[q.PeerProfile].Models
+		if len(p.Profiles) > 0 && q.PeerProfile == p.Profiles[0] && len(models) == 0 {
+			models = p.Models
+		}
+		if !slices.ContainsFunc(models, func(m codexModel) bool { return m.Model == q.PeerModel }) {
+			return fmt.Errorf("请刷新子代理账号的模型列表并重新选择")
+		}
+	}
 	var codex string
 	for _, agent := range []string{q.Lead, q.Helper, q.Second} {
 		if agent != "Codex" && agent != "Claude Code" {
@@ -139,11 +151,6 @@ type workspacePacket struct {
 	SecretNames                 []string
 	SecretError                 string
 	SecretSeq                   int64
-	Relays                      []relayInfo
-	RelayError, RelayNotice     string
-	RelaySeq                    int64
-	RelayModels                 []string
-	RelayBusy                   bool
 	CodexProviderBusy           bool
 	CodexProviderSeq            int64
 	CodexProviderNotice         string
@@ -310,12 +317,6 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		defer store.db.Close()
 	}
 	var packet workspacePacket
-	if store.file != "" {
-		if store.loadRelays() != nil {
-			packet.RelayError = "无法解密 API 账号，请检查当前 Windows 用户。已禁止覆盖。"
-		}
-		packet.Relays = store.relayList()
-	}
 	if modelsForWindow == nil {
 		if e := store.loadInstances(); e != nil {
 			packet.ProfileError = e.Error()
@@ -324,41 +325,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	packet.InstanceReady = store.managed
 	packet.ClaudeError = store.claudeError
 	health := map[string]profileStatus{}
-	cliDefaults := map[string]cliDefault{}
-	syncProfiles := func() {
-		packet.Configs = store.profiles
-		packet.Profiles = nil
-		nextDefaults := make(map[string]cliDefault, len(store.profiles))
-		for _, p := range store.profiles {
-			if !p.Claude && !p.Disabled {
-				packet.Profiles = append(packet.Profiles, p.Name)
-			}
-			if p.Disabled {
-				continue
-			}
-			var def cliDefault
-			if p.Claude {
-				def.Model, def.Effort = readClaudeConfigDefaults(p.Home)
-			} else {
-				pub := readCodexConfigPublic(p.Home)
-				def.Model, def.Effort, def.Fast = pub.DefaultModel, pub.DefaultEffort, pub.DefaultFast
-			}
-			if def.Model == "" {
-				def.Model = health[p.Name].DefaultModel
-			}
-			if def.Effort == "" {
-				def.Effort = health[p.Name].DefaultEffort
-			}
-			if !def.Fast {
-				def.Fast = health[p.Name].DefaultFast
-			}
-			if def.Model != "" || def.Effort != "" || def.Fast {
-				nextDefaults[p.Name] = def
-			}
-		}
-		cliDefaults = nextDefaults
-	}
-	syncProfiles()
+	cliDefaults := packet.syncProfiles(store.profiles, health)
 
 	dir := filepath.Dir(store.file)
 	// 保险箱与账号配置隔离，快照仅包含名称。
@@ -385,7 +352,12 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	}
 	favorites := filepath.Join(dir, "model-stars.json")
 	if raw, e := os.ReadFile(favorites); e == nil {
-		_ = json.Unmarshal(raw, &packet.Stars)
+		if json.Unmarshal(raw, &packet.Stars) == nil && packet.scopeCodexStars() {
+			data, _ := json.Marshal(packet.Stars)
+			if err := atomicWrite(favorites, data); err != nil {
+				go warn(err)
+			}
+		}
 	}
 	reporting := false
 	if err != nil {
@@ -397,22 +369,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	writable := err == nil
 	restoreSelection := writable && store.db != nil
 	rememberedID := 0
-	homes := func() instanceHomes {
-		var homes instanceHomes
-		for _, p := range store.profiles {
-			if !p.Disabled {
-				if p.Claude && homes.claude == "" {
-					homes.claude = p.Home
-				}
-				if !p.Claude && homes.codex == "" {
-					homes.codex = p.Home
-					homes.config = p.ConfigHome
-				}
-			}
-		}
-		return homes
-	}
-	base := homes()
+	base := store.profiles.homes()
 	loopCtx, cancelLoop := context.WithCancel(context.Background())
 	var cancelAgyLogin context.CancelFunc
 	var agyLoginDone chan struct{}
@@ -645,6 +602,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			return
 		}
 		ttl := modelFreshness
+		if isManagedCodexHome(dir, home) {
+			ttl = time.Minute
+		}
 		if item := catalogs[name]; len(item.Models) == 0 || item.Error != "" {
 			ttl = 15 * time.Second
 		}
@@ -658,14 +618,22 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		seq := versions[name]
 		go func() {
 			defer cancel()
-			models, err := fetch(ctx)
+			authError := codexCatalogAuthError(ctx, dir, home)
+			var models []codexModel
+			var err error
+			if authError == "" {
+				models, err = fetch(ctx)
+			}
 			dispatch(func() {
 				if versions[name] != seq {
 					return
 				}
 				delete(queries, name)
 				result := catalogs[name]
-				if err != nil {
+				result.KeyError = authError != ""
+				if result.KeyError {
+					result.Error = authError
+				} else if err != nil {
 					result.Error = err.Error()
 				} else if len(models) == 0 {
 					result.Error = "Codex 未返回可用模型"
@@ -690,116 +658,12 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	defer reviewer.close(&packet)
 	var commands <-chan chatCommand
 	var done <-chan struct{}
-	var lastAgy time.Time
+	agyLoader := agyModelLoader{packet: &packet, cache: cache, dir: dir, ctx: loopCtx, dispatch: dispatch, updateQuotaStatus: updateQuotaStatus}
 	var mentionSeq int
 	var stopMentions context.CancelFunc
 
 	// 按当前账号确认独立登录后加载模型，区分未登录、检测中与网络错误；仅明确未登录时清空既有账号与模型缓存。
-	queryModels := func(force bool) {
-		freshSince := lastAgy
-		if entry := cache.Entries[packet.AgyCurrent]; entry.Google != nil {
-			freshSince = entry.Saved
-		}
-		if !force && packet.AgyCurrent != "" && packet.AgyCatalog != nil && packet.AgyError == "" && time.Since(freshSince) < modelFreshness {
-			return
-		}
-		if packet.AgyChecking || isAgyAccountAction(packet.CLIBusy) || !force && time.Since(lastAgy) < 15*time.Second || slices.Contains(packet.MissingCLI, "Antigravity") {
-			return
-		}
-		lastAgy = time.Now()
-		packet.AgyChecking = true
-		current := lastAgy
-		identity := packet.AgyCurrent
-		entries := maps.Clone(cache.Entries)
-		if packet.AgyCurrent != "" && packet.AgyCatalog == nil {
-			packet.AgyCatalog = entries[packet.AgyCurrent].Google
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(loopCtx, 30*time.Second)
-			defer cancel()
-			ctx = withAgyHome(ctx, agyProfileHome(dir, identity))
-			account, verified := verifiedAgyAccount(agyContextHome(ctx))
-			var e error
-			if force || !verified {
-				account, e = checkAgyLogin(ctx, dir)
-			}
-			if e == nil && isAgyGoogleID(identity) && account != identity {
-				e = errAgyLogin
-			}
-			loginErr := e
-			var catalog *agyCatalog
-			if e == nil {
-				// 身份确认后先发布缓存，实时查询仍在后台继续。
-				entry := entries[account]
-				cached := entry.Google
-				dispatch(func() {
-					if current != lastAgy {
-						return
-					}
-					if packet.AgyCurrent != account {
-						packet.AgyCatalog = nil
-					}
-					if packet.AgyCurrent != "" && packet.AgyCurrent != account || account == "gemini" || account == "custom" {
-						packet.Limits = replaceAgentLimits(packet.Limits, "Antigravity", nil)
-						updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.UpdatedAt, s.Error = 0, "" })
-					}
-					packet.AgyCurrent, packet.AgyNeedsLogin = account, false
-					if cache.LastGoogle != account && (cache.LastGoogle != "" || cached != nil) {
-						cache.LastGoogle = account
-						cache.save()
-					}
-					if packet.AgyCatalog == nil && cached != nil {
-						packet.AgyCatalog = cached
-						packet.Stars = cached.favorites(packet.Stars)
-						packet.AgyError = ""
-					}
-				})
-				if force || cached == nil || time.Since(entry.Saved) >= modelFreshness {
-					catalog, e = agyModels(ctx)
-				}
-			}
-			dispatch(func() {
-				if current != lastAgy {
-					return
-				}
-				packet.AgyChecking = false
-				if errors.Is(e, errAgyLogin) {
-					packet.AgyNeedsLogin = true
-					packet.markAgySignedOut(identity)
-					cache.LastGoogle = ""
-					cache.save()
-					packet.AgyCurrent = ""
-					packet.AgyCatalog = nil
-					packet.Limits = replaceAgentLimits(packet.Limits, "Antigravity", nil)
-					updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.UpdatedAt, s.Error = 0, "" })
-					packet.AgyError = e.Error()
-					return
-				}
-				packet.AgyNeedsLogin = false
-				if isAgyGoogleID(identity) {
-					packet.finishAgyCheck(identity, account, loginErr)
-				}
-				if catalog != nil {
-					packet.AgyCatalog = catalog
-					packet.Stars = catalog.favorites(packet.Stars)
-					if isAgyGoogleID(account) && e == nil {
-						cache.LastGoogle = account
-						cache.Entries[account] = modelSnapshot{Saved: time.Now(), Google: catalog}
-						cache.save()
-					}
-				}
-				packet.AgyError = ""
-				if e != nil {
-					packet.AgyError = "暂时无法获取 Antigravity 模型，请重试"
-					if identity != "" && loginErr != nil {
-						packet.AgyError = "暂时无法确认登录状态，请检查网络后刷新"
-					} else if packet.AgyCurrent == "" {
-						packet.AgyError = e.Error()
-					}
-				}
-			})
-		}()
-	}
+	queryModels := agyLoader.query
 	checkCLI := func() {
 		packet.MissingCLI = nil
 		for _, agent := range []string{"Codex", "Claude Code", "Antigravity"} {
@@ -835,10 +699,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			switch {
 			case slices.Contains(packet.MissingCLI, "Codex"):
 				updateQuotaStatus("Codex", func(s *quotaProviderStatus) { s.Checking, s.Error = false, "" })
-			case packet.InstanceReady && len(packet.Profiles) == 0:
-				packet.Limits = replaceAgentLimits(packet.Limits, "Codex", nil)
-				updateQuotaStatus("Codex", func(s *quotaProviderStatus) { s.Checking, s.UpdatedAt, s.Error = false, 0, "" })
-			case defaultCodex != "" && (authMode == "apikey" || authMode == "custom"):
+			case packet.InstanceReady && len(packet.Profiles) == 0, defaultCodex != "" && (authMode == "apikey" || authMode == "custom"):
 				packet.Limits = replaceAgentLimits(packet.Limits, "Codex", nil)
 				updateQuotaStatus("Codex", func(s *quotaProviderStatus) { s.Checking, s.UpdatedAt, s.Error = false, 0, "" })
 			case codexChecking:
@@ -861,45 +722,11 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 							return
 						}
 						codexChecking = false
-						if probedDefault {
-							// 逐账号探测已直接替换默认账号窗口，丢弃慢查询旧结果，仅补合实时通知。
-							probedDefault = false
-							if len(pendingCodexLimits) > 0 {
-								packet.Limits = mergeCodexLimits(packet.Limits, pendingCodexLimits)
-							}
-							pendingCodexLimits = nil
-							updateQuotaStatus("Codex", func(s *quotaProviderStatus) { s.Checking = false })
-						} else if err != nil {
-							if quotaAuthHint(err.Error()) {
-								// 明确认证失效或令牌被撤销时立即清空旧额度缓存，避免继续展示过期数值。
-								packet.Limits = replaceAgentLimits(packet.Limits, "Codex", nil)
-								pendingCodexLimits = nil
-								updateQuotaStatus("Codex", func(s *quotaProviderStatus) {
-									s.Checking = false
-									s.UpdatedAt = 0
-									s.Error = err.Error()
-								})
-							} else {
-								// 临时网络或超时失败保留上次成功缓存，仅合并期间收到的实时推送。
-								if len(pendingCodexLimits) > 0 {
-									packet.Limits = mergeCodexLimits(packet.Limits, pendingCodexLimits)
-								}
-								pendingCodexLimits = nil
-								updateQuotaStatus("Codex", func(s *quotaProviderStatus) {
-									s.Checking = false
-									s.Error = err.Error()
-								})
-							}
-						} else {
-							next := replaceAgentLimits(packet.Limits, "Codex", limits)
-							packet.Limits = mergeCodexLimits(next, pendingCodexLimits)
-							pendingCodexLimits = nil
-							updateQuotaStatus("Codex", func(s *quotaProviderStatus) {
-								s.Checking = false
-								s.UpdatedAt = time.Now().UnixMilli()
-								s.Error = ""
-							})
-						}
+						updateQuotaStatus("Codex", func(status *quotaProviderStatus) {
+							packet.finishCodexQuota(status, limits, pendingCodexLimits, probedDefault, err)
+						})
+						probedDefault = false
+						pendingCodexLimits = nil
 						if codexRetry {
 							codexRetry = false
 							refreshUsage("Codex", false)
@@ -915,11 +742,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			case packet.AgyCurrent == "gemini" || packet.AgyCurrent == "custom":
 				packet.Limits = replaceAgentLimits(packet.Limits, "Antigravity", nil)
 				updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.Checking, s.UpdatedAt, s.Error = false, 0, "" })
-			case isAgyAccountAction(packet.CLIBusy):
-				if retryIfBusy {
-					agyRetry = true
-				}
-			case agyChecking:
+			case isAgyAccountAction(packet.CLIBusy), agyChecking:
 				if retryIfBusy {
 					agyRetry = true
 				}
@@ -964,7 +787,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	// 切换默认目录或登录身份后，旧连接的模型、诊断和额度不再适用。
 	resetDefault := func() {
 		cancelProfiles()
-		base = homes()
+		base = store.profiles.homes()
 		profileCtx, cancelProfiles = profileContext(base)
 		helper = newCodexHelper(profileCtx, 30*time.Second, startCodexProbe(dir))
 		modelsForWindow = helper.models
@@ -985,7 +808,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		if reset {
 			resetDefault()
 			packet.AgyCatalog, packet.AgyError = nil, ""
-			lastAgy = time.Time{}
+			agyLoader.last = time.Time{}
 			packet.AgyChecking, packet.AgyNeedsLogin = false, false
 			for name := range catalogs {
 				clearCatalog(name)
@@ -1025,10 +848,14 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			if job == nil {
 				return
 			}
-			if !store.profiles.matchesCodex(job.profile, base.codex) {
+			profile := job.profile
+			if e.limitProfile != "" && e.limitProfile == job.peer {
+				profile = job.peer
+			}
+			if !store.profiles.matchesCodex(profile, base.codex) {
 				// 非默认实例的额度单独交给会话状态栏，保持已发布快照不变。
 				for _, p := range store.profiles {
-					if !p.Claude && !p.Disabled && p.Name == job.profile {
+					if !p.Claude && !p.Disabled && p.Name == profile {
 						next := make(map[string][]allowance)
 						maps.Copy(next, packet.ProfileLimits)
 						next[p.Name] = mergeCodexLimits(next[p.Name], e.limits)
@@ -1127,7 +954,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		packet.AgyCatalog, packet.AgyError = nil, ""
 		packet.Limits = replaceAgentLimits(packet.Limits, "Antigravity", nil)
 		updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.UpdatedAt, s.Error = 0, "" })
-		lastAgy, packet.AgyChecking = time.Time{}, false
+		agyLoader.last, packet.AgyChecking = time.Time{}, false
 		queryModels(false)
 		refreshUsage("Antigravity", true)
 	}
@@ -1385,33 +1212,6 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					packet.SecretError = ""
 					packet.SecretNames = secrets.names()
 				}
-			case "saveRelay", "deleteRelay", "probeRelay", "listRelayModels", "testRelay":
-				if packet.RelayBusy {
-					break
-				}
-				packet.RelaySeq = cmd.SendID
-				packet.RelayNotice = packet.RelayError
-				if packet.RelayError != "" {
-					break
-				}
-				packet.RelayModels = nil
-				if cmd.Action == "probeRelay" || cmd.Action == "listRelayModels" || cmd.Action == "testRelay" {
-					a, err := store.probeAccount(cmd.Relay)
-					if err != nil {
-						packet.RelayNotice = err.Error()
-						break
-					}
-					packet.RelayBusy = true
-					packet.RelayNotice = "正在连接…"
-					go func(action string) {
-						models, msg := a.probe(loopCtx, action)
-						dispatch(func() { packet.RelayBusy = false; packet.RelayNotice = msg; packet.RelayModels = models })
-					}(cmd.Action)
-				} else if e := store.changeRelay(cmd.Action, cmd.Relay); e != nil {
-					packet.RelayNotice = e.Error()
-				} else {
-					packet.Relays = store.relayList()
-				}
 			case "instanceModels":
 				loadInstance(cmd.Request.Profile, cmd.Force)
 			case "loginProfile", "logoutProfile":
@@ -1421,7 +1221,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					packet.Notice = "请等待安装或更新完成"
 					break
 				}
-				if e != nil || health[name].Checking || store.running(name) > 0 || slices.ContainsFunc(store.queue, func(q agentRequest) bool { return q.codex.Name == name || q.claude.Name == name }) {
+				if e != nil || health[name].Checking || store.running(name) > 0 || slices.ContainsFunc(store.queue, func(q agentRequest) bool { return q.codex.Name == name || q.peer.Name == name || q.claude.Name == name }) {
 					packet.Notice = "请确认账号可用，并等待该账号的任务结束"
 					break
 				}
@@ -1545,8 +1345,8 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				probeSeq[saved.Name]++
 				delete(health, saved.Name)
 				packet.setProfileLimits(saved.Name, nil)
-				syncProfiles()
-				if homes() != base || base.codex == saved.Home {
+				cliDefaults = packet.syncProfiles(store.profiles, health)
+				if store.profiles.homes() != base || base.codex == saved.Home {
 					resetDefault()
 					if base.codex != "" && !slices.Contains(packet.MissingCLI, "Codex") {
 						refresh()
@@ -1564,6 +1364,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					check(saved.Name)
 				}
 			case "probeProfile":
+				if catalogs[cmd.Request.Profile].KeyError {
+					loadInstance(cmd.Request.Profile, true)
+				}
 				check(cmd.Request.Profile)
 			case "saveProfile", "addProfile", "addLoginProfile", "removeProfile", "defaultProfile":
 				packet.Changed = cmd.SendID
@@ -1589,8 +1392,8 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 								packet.setProfileLimits(cmd.Config.Name, nil)
 							}
 						}
-						syncProfiles()
-						if homes() != base {
+						cliDefaults = packet.syncProfiles(store.profiles, health)
+						if store.profiles.homes() != base {
 							resetDefault()
 						}
 					}
@@ -1652,7 +1455,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				if packet.AgyCurrent == id {
 					packet.AgyCurrent, packet.AgyCatalog, packet.AgyError = "", nil, ""
 					packet.Limits = replaceAgentLimits(packet.Limits, "Antigravity", nil)
-					lastAgy, packet.AgyChecking = time.Time{}, false
+					agyLoader.last, packet.AgyChecking = time.Time{}, false
 					for _, a := range packet.AgyAccounts {
 						if a.SignedIn {
 							packet.AgyCurrent = a.ID
@@ -1869,7 +1672,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 							packet.AgyCatalog, packet.AgyError = nil, ""
 							packet.Limits = replaceAgentLimits(packet.Limits, "Antigravity", nil)
 							updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.UpdatedAt, s.Error = 0, "" })
-							lastAgy, packet.AgyChecking, packet.AgyNeedsLogin = time.Time{}, false, false
+							agyLoader.last, packet.AgyChecking, packet.AgyNeedsLogin = time.Time{}, false, false
 							queryModels(false)
 						}
 						if action == "updateCLI" {
@@ -1940,7 +1743,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				queryModels(cmd.Force)
 			case "refreshAgyModels":
 				if !packet.AgyChecking {
-					lastAgy = time.Time{}
+					agyLoader.last = time.Time{}
 					queryModels(true)
 				}
 				if packet.CLIAgent == "Antigravity" {
@@ -2126,6 +1929,11 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					return errAgyLogin
 				}
 			}
+			if s != nil && s.ParentID == 0 && q.Lead == "Codex" && q.Helper == "" && !q.Plan && !q.Compact && !q.remote && !q.side {
+				q.peerAccess = func(job *agentJob, in peerInput) peerReply {
+					return store.preparePeer(q, job, in, catalogs, health, loadInstance, &packet)
+				}
+			}
 			return store.jobs.start(q, dir, dispatch, publish)
 		}) || saveAfterSchedule {
 			save()
@@ -2187,6 +1995,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 			if job.profile != "" {
 				packet.Running[job.profile]++
+				if job.peer != "" && job.peer != job.profile {
+					packet.Running[job.peer]++
+				}
 			}
 			if job.claude != "" {
 				packet.Running[job.claude]++

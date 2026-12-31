@@ -15,7 +15,7 @@ import (
 
 // 仅在开发版自身仓库和已登记的工作树运行固定入口，其他项目不能借同名脚本启动命令。
 func developmentRegression(q agentRequest, dir, exe string) *roundRegression {
-	if !q.Write || q.Compact || q.Plan || q.remote || q.Lead == "API" || q.Project == standaloneChat {
+	if !q.Write || q.Compact || q.Plan || q.remote || q.Project == standaloneChat {
 		return nil
 	}
 	build, err := localBuildPath(exe)

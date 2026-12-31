@@ -7,7 +7,39 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestCompletionPromptScope(t *testing.T) {
+	for _, tc := range []struct {
+		q    agentRequest
+		skip bool
+	}{
+		{agentRequest{firstTurn: true, Prompt: "测试" + titleInstruction}, true},
+		{agentRequest{firstTurn: true, Prompt: "你好"}, true},
+		{agentRequest{firstTurn: true, Prompt: "测试登录"}, false},
+		{agentRequest{firstTurn: true, Prompt: "测试", ImageURL: "image"}, false},
+		{agentRequest{firstTurn: true, Prompt: "测试", AttachedFiles: []string{"a"}}, false},
+		{agentRequest{firstTurn: true, Prompt: "测试", Helper: "Codex"}, false},
+		{agentRequest{Prompt: "测试"}, false},
+	} {
+		q := tc.q
+		var changes *roundChanges
+		_, err := q.newCompletionCheck().run(t.Context(), q, "", func(_ context.Context, _, _, prompt string) (string, error) {
+			want := q.Prompt
+			if !tc.skip {
+				want += completionInstruction
+			}
+			if prompt != want {
+				t.Errorf("验收提示范围错误 %q", q.Prompt)
+			}
+			return "ok", nil
+		}, &changes, func(agentEvent) {}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 func TestCompletionCheckRound(t *testing.T) {
 	for _, tc := range []struct {
@@ -54,7 +86,7 @@ func TestCompletionCheckRound(t *testing.T) {
 			s := &chatSession{ID: 5, Project: "demo", Dir: dir, Lead: q.Lead, Status: "进行中"}
 			store := &chatStore{file: filepath.Join(t.TempDir(), "agent-sessions.json"), items: []*chatSession{s}}
 			calls := 0
-			emit := func(e agentEvent) { c.observe(e); e.incomplete = c.incomplete; store.update(e) }
+			emit := func(e agentEvent) { store.update(c.observe(e)) }
 			call := func(ctx context.Context, name, dir, prompt string) (string, error) {
 				i := calls
 				calls++
@@ -86,6 +118,14 @@ func TestCompletionCheckRound(t *testing.T) {
 					thread = "new"
 				}
 				emit(agentEvent{ID: 5, Agent: q.Lead, Thread: thread})
+				if tc.name == "fresh" {
+					emit(agentEvent{ID: 5, workStart: time.UnixMilli(1000 + int64(i)*10000)})
+					if s.Started != 1000 {
+						t.Errorf("续做重置开始时间 %d", s.Started)
+					}
+					emit(agentEvent{ID: 5, finish: &turnFinish{At: 11000 + int64(i)*10000, Millis: 10000}})
+					emit(agentEvent{ID: 5, Stat: &callStat{Agent: q.Lead, Millis: 10000}})
+				}
 				if tc.name == "tasks" {
 					status := "pending"
 					if i > 0 {
@@ -148,8 +188,25 @@ func TestCompletionCheckRound(t *testing.T) {
 				if got == nil || got.Thread != "new" || reloaded.ensureBody(got) != nil || len(got.Messages) != 1 || len(got.Messages[0].Activities) != 2 {
 					t.Fatalf("bad restore %+v", got)
 				}
+				m := got.Messages[0]
+				if m.Millis != 30000 || !strings.Contains(m.Body, "旧回复0") || !strings.Contains(m.Body, "旧回复2") || got.Stats[2].Millis != 10000 {
+					t.Errorf("重载后交付或耗时丢失 %d %s", m.Millis, m.Body)
+				}
 			}
 		})
+	}
+}
+
+func TestCompletionCheckInterrupted(t *testing.T) {
+	for _, stage := range []string{"超时", "已停止", "失败"} {
+		c := completionCheck{replies: []string{"原交付"}, title: "原任务", elapsed: 970000}
+		s := &chatSession{ID: 1, Status: "进行中", Lead: "Codex", turnMillis: 10000}
+		store := &chatStore{items: []*chatSession{s}}
+		e := c.observe(agentEvent{ID: 1, Stage: stage, Done: true, Failed: stage != "已停止", title: "复测"})
+		store.update(e)
+		if len(s.Messages) != 1 || s.Messages[0].Millis != 970000 || !strings.Contains(s.Messages[0].Body, "原交付") || !strings.Contains(s.Messages[0].Body, stage) || s.Status == "已完成" || e.title != "原任务" {
+			t.Fatalf("%s: %+v", stage, s.Messages)
+		}
 	}
 }
 

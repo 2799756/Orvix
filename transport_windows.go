@@ -1,6 +1,8 @@
 package main
 
 import (
+	"orvix/internal/claudeinput"
+
 	"context"
 	"fmt"
 	"golang.org/x/sys/windows"
@@ -220,7 +222,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	}
 	// 发出首个模型请求前确认所选团队程序齐全，避免协作中途因缺少 CLI 失败。
 	for _, name := range []string{q.Lead, q.Helper, q.Second} {
-		if name == "" || name == "API" {
+		if name == "" {
 			continue
 		}
 		if _, err := resolveAgentCLI(agentArgs(name)[0]); err != nil {
@@ -232,7 +234,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	}
 	ctx, cancelCause := context.WithCancelCause(withInstances(context.Background(), q.codex.Home, q.claude.Home, q.codex.ConfigHome))
 	cancel := func() { cancelCause(context.Canceled) }
-	job := &agentJob{profile: q.codex.Name, claude: q.claude.Name, parallel: q.parallel, project: q.Project, dir: dir, cancel: cancel, decisions: make(chan string, 1)}
+	job := &agentJob{profile: q.codex.Name, peer: q.peer.Name, claude: q.claude.Name, parallel: q.parallel, project: q.Project, dir: dir, cancel: cancel, decisions: make(chan string, 1)}
 	if (q.Lead == "Codex" || q.Lead == "Antigravity") && q.Helper == "" && !q.Compact {
 		job.steer = make(chan steerInput, 1)
 		q.steer = job.steer
@@ -287,11 +289,11 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		var pendingHint string
 		var mask secretMask
 		emit := func(event agentEvent) {
+			if context.Cause(ctx) == context.DeadlineExceeded && event.Done {
+				event = agentEvent{ID: event.ID, Agent: event.Agent, Stage: "超时", Body: fmt.Sprintf("连续 %d 分钟无活动，任务已停止", q.timeout), Done: true, Failed: true}
+			}
 			if quality != nil && event.ID == q.ID {
-				quality.observe(event)
-				if event.Done {
-					event.incomplete = quality.incomplete
-				}
+				event = quality.observe(event)
 			}
 			if event.Done && event.ID == q.ID {
 				q.idle.stop()
@@ -339,15 +341,12 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			if q.parallel && event.ID == q.ID && event.Agent != q.Lead && (event.Delta != "" || event.Activity != "" && event.ActivityItem == nil) {
 				return
 			}
-			if context.Cause(ctx) == context.DeadlineExceeded && event.Done {
-				event = agentEvent{ID: event.ID, Agent: event.Agent, Stage: "超时", Body: fmt.Sprintf("连续 %d 分钟无活动，任务已停止", q.timeout), Done: true, Failed: true}
-			}
 			dispatch(func() {
 				if sessions[q.ID] != job || job.stopping && !event.Done && event.Stat == nil {
 					return
 				}
 				if event.Done && event.ID == q.ID {
-					if job.stopping {
+					if job.stopping && event.Stage != "已停止" {
 						event = agentEvent{ID: q.ID, Agent: event.Agent, Stage: "已停止", Done: true}
 					}
 					event.predict = q.predict && !mask.active()
@@ -359,7 +358,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				publish(event)
 			})
 		}
-		// 每个阶段独立记账，协作时只有最终汇总的主 Agent 继承写入权限。
+		// 每个阶段独立记账，可写协作者与汇总共用本轮变更快照。
 		assigned := false
 		// 同一会话只允许一个待处理请求，取消时回收对应的空闲计时。
 		askSecret := func(r *secretRequest) {
@@ -380,9 +379,14 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			})
 		}
 		// 在协议返回时截断模型耗时，进程回收和文件核对仍占用原任务槽位。
-		call := func(ctx context.Context, name, dir, prompt string) (answer string, callErr error) {
+		var call agentCall
+		call = func(ctx context.Context, name, dir, prompt string) (answer string, callErr error) {
 			q := q
-			if quality != nil {
+			peer, dynamic := ctx.Value(peerCallKey{}).(agentRequest)
+			if dynamic {
+				peer.idle = q.idle
+				q = peer
+			} else if quality != nil {
 				q.Thread, q.baseline, q.roundTests = quality.thread, quality.baseline, &quality.tests
 				q.agyProfile = quality.agyProfile
 				if q.Helper != "" {
@@ -395,6 +399,13 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			targetID := q.ID
 			if childMode {
 				targetID = childID
+				if dynamic && name == "Claude Code" {
+					ctx = withInstances(ctx, q.codex.Home, q.claude.Home, q.codex.ConfigHome)
+				}
+				if name == "Codex" && q.hasCodexPeer() {
+					q = q.forHelper(name)
+					ctx = withInstances(ctx, q.codex.Home, q.claude.Home, q.codex.ConfigHome)
+				}
 			}
 			stage := "回答"
 			if q.Compact {
@@ -430,6 +441,14 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					logSlowAgentStep(targetID, name+" 请求发出至首段文本", firstText)
 					firstText = time.Time{}
 				}
+				// 子调用共用父任务的审批通道，审核提示必须发往持有该通道的会话。
+				if childMode && e.Approval != "" && q.Write {
+					e.ID = q.ID
+					e.Approval = name + " 子线程 · " + e.Approval
+				}
+				if stage == "分派" {
+					e.Delta = ""
+				}
 				forward(e)
 			}
 			var ended time.Time
@@ -461,10 +480,6 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				stat.Millis = workMillis()
 				stat.Failed = callErr != nil
 				if meter != nil {
-					stat.ContextSize = meter.ModelContextWindow
-					if meter.Last != nil {
-						stat.ContextUsed = meter.Last.Total
-					}
 					if meter.Total != nil {
 						if !stat.resumed {
 							stat.Tokens = meter.Total.difference(tokenCount{})
@@ -478,33 +493,19 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				}
 				emit(agentEvent{ID: targetID, Agent: name, Stat: &stat, Meter: meter, Model: stat.Model})
 			}()
-			// 分派和协作阶段一律只读，持久子线程以独立只读会话运行并保留原生线程供后续直接追问。
+			// 分派只读，持久子线程单独绑定原生线程并继承本轮权限。
 			turn := q
 			turn.ID = targetID
 			turn.timing = &timing
 			input := prompt
 			prompt = turn.prepareReply(stage, prompt)
-			if !turn.Compact && name == q.Lead && (name == "Codex" || name == "Antigravity") && (stage == "回答" || stage == "汇总") {
-				role := turn.codex.Role
-				if name == "Antigravity" {
-					role = prompt[len(input):]
-				}
-				turn.contextParts = newContextParts(role, input, turn.attachmentTokens)
-				stat.ContextParts = turn.contextParts
-			}
 			turn.verifyTests = !childMode && name == q.Lead && (stage == "回答" || stage == "汇总")
 			decisions := job.decisions
 			if childMode {
-				turn.Lead = name
-				turn.Helper = ""
-				turn.Second = ""
-				turn.Thread = ""
-				turn.steer = nil
-				turn.Write = false
-				turn.Review = false
-				turn.Permission = ""
-				turn.Plan = false
-				decisions = nil
+				turn = turn.childTurn(name)
+				if !turn.Write {
+					decisions = nil
+				}
 			} else {
 				if stage == "汇总" {
 					// 汇总与独立回答共用主线程，分派和无子线程的协作者始终临时运行。
@@ -519,11 +520,16 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				if !turn.Write {
 					turn.Permission = ""
 				}
-				if name != "API" && !q.remote && (stage == "汇总" || q.Helper == "") && !q.Compact && !q.Plan && name == q.Lead {
+				if !q.remote && (stage == "汇总" || q.Helper == "") && !q.Compact && !q.Plan && name == q.Lead {
 					turn.browserMCP = currentBrowserMCP(q.Project)
 					if turn.browserMCP != nil {
 						if !childMode {
 							scope := &secretScope{resources: q.resources, history: q.history, historyOnly: stage == "汇总", readOnly: !turn.Write, ctx: ctx, mask: &mask, ask: askSecret}
+							if q.peerAccess != nil && stage == "回答" {
+								turn.browserMCP.Peers = true
+								scope.peers = newPeerTools(ctx, q, job, dir, dispatch, call, forward, mask.clean)
+								defer scope.peers.close()
+							}
 							defer bindSecretScope(turn.browserMCP, q.ID, scope)()
 						}
 						if turn.Write {
@@ -532,11 +538,21 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					}
 				}
 			}
+			if !turn.Compact && name == q.Lead && (name == "Codex" || name == "Antigravity") && (stage == "回答" || stage == "汇总") {
+				var role string
+				if name == "Antigravity" {
+					role = prompt[len(input):]
+				} else {
+					role = turn.codexInstructions()
+				}
+				turn.contextParts = newContextParts(role, input, turn.attachmentTokens)
+				stat.ContextParts = turn.contextParts
+			}
 			args, err := sessionArgs(name, turn)
 			if err != nil {
 				return "", err
 			}
-			if turn.Helper == "" && name != "API" && name != "Codex" {
+			if turn.Helper == "" && name != "Codex" {
 				defer func() {
 					if callErr != nil {
 						stat.USD = nil
@@ -554,8 +570,8 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					}
 				}()
 			}
-			keep := name != "API" && turn.Helper == "" && !turn.Compact
-			if turn.Write {
+			keep := turn.Helper == "" && !turn.Compact
+			if turn.Write && !dynamic {
 				// 原生工具回执只用于核实来源，整轮预览和撤销仍以本地快照为准。
 				if snapshot == nil && initial == nil {
 					snapshot = startSnapshot(ctx, dir, targetID)
@@ -602,27 +618,6 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					}
 				}()
 			}
-			if name == "API" {
-				relay := q.relay
-				if quality != nil && quality.retrying {
-					relay.backup = nil
-				}
-				relay.idle = q.idle
-				if turn.Write {
-					relay.project = &relayProject{q: turn, dir: dir, emit: emit, decisions: decisions, mask: &mask}
-					relay.backup = nil
-				}
-				if q.resources != nil || len(q.images()) > 0 {
-					relay.images = q.images()
-					relay.resources = q.resources
-					relay.backup = nil
-				}
-				if q.secretAPI {
-					relay.grant = (&secretScope{ctx: ctx, ask: askSecret, api: true}).request
-					relay.backup = nil
-				}
-				return finish(relay.turn(ctx, prompt, &stat))
-			}
 			if keep {
 				started = time.Time{}
 			}
@@ -633,7 +628,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			switch name {
 			case "Antigravity":
 				ctx := withAgyHome(ctx, q.agyHome)
-				if stage == "汇总" || quality != nil && quality.retrying {
+				if dynamic || stage == "汇总" || quality != nil && quality.retrying {
 					// 协作或自动续做前重新确认账号，避免交接到其他身份。
 					current, err := agyTurnAccount(ctx, dir)
 					if err != nil {
@@ -700,9 +695,10 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				if release != nil {
 					defer release()
 				}
+				args = append(args, "--input-format", "stream-json")
 				return agentTransport(ctx, args, dir, false, func(r, w *os.File) (string, error) {
 					sent := make(chan error, 1)
-					go func() { _, err := io.WriteString(w, prompt); w.Close(); sent <- err }()
+					go func() { err := claudeinput.Write(w, turn.Thread, prompt, turn.images()); w.Close(); sent <- err }()
 					answer, err := finish(claudeTaskStream(r, turn, &stat, emit))
 					if err != nil {
 						return "", err
@@ -722,9 +718,11 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					if e.Meter != nil {
 						q.idle.observe(e)
 						meter = e.Meter
+						stat.recordCodexContext(meter)
 						return
 					}
 					if len(e.limits) > 0 {
+						e.limitProfile = q.codex.Name
 						e.ID = q.ID
 					}
 					if e.Model != "" {

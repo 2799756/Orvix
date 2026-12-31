@@ -1,6 +1,8 @@
 package main
 
 import (
+	"orvix/internal/claudeinput"
+
 	"context"
 	"encoding/base64"
 	"os"
@@ -26,11 +28,15 @@ func TestCodexTurn(t *testing.T) {
 {"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"turn","delta":"继"}}
 {"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"turn","delta":"续"}}
 {"method":"item/completed","params":{"threadId":"other","turnId":"turn","item":{"type":"agentMessage","text":"别的会话"}}}
+{"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"agentMessage","phase":"commentary","text":"进度"}}}
+{"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"commandExecution","command":"echo","aggregatedOutput":"abcd"}}}
+{"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"mcpToolCall","server":"other","tool":"read","arguments":{"n":1},"result":{"content":[{"type":"text","text":"文件"}]}}}}
 {"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"agentMessage","text":"完成","phase":"final_answer"}}}
 {"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"completed"}}}
 `
 	var out strings.Builder
 	q := agentRequest{ID: 1, Lead: "Codex", Model: "model-a", Effort: "high", Thread: "thread", Write: true}
+	q.contextParts = &contextParts{}
 	var got []reportedChange
 	var previews []activityFile
 	q.report = func(items []reportedChange) { got = append(got, items...) }
@@ -61,6 +67,9 @@ func TestCodexTurn(t *testing.T) {
 	}
 	if len(previews) != 1 || previews[0].Patch != "+ok\n" {
 		t.Fatal(previews)
+	}
+	if p := q.contextParts; p.Chat != 2 || p.Calls != 7 || p.Tools != 3 {
+		t.Fatalf("unexpected context parts %+v", p)
 	}
 	if len(got) != 1 || got[0].Path != "a" || got[0].Kind.Type != "add" {
 		t.Fatal(got)
@@ -400,7 +409,7 @@ func TestImageByteLimits(t *testing.T) {
 func TestImageTier(t *testing.T) {
 	pic := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7sAAAAASUVORK5CYII="
 	q := agentRequest{ID: 1, Project: "p", Lead: "Codex", Model: "m", ImageURL: pic, FastTier: "priority"}
-	m := codexModel{Model: "m", InputModalities: []string{"image"}, AdditionalSpeedTiers: []string{"fast"}}
+	m := codexModel{Model: "m", InputModalities: []string{"text"}, AdditionalSpeedTiers: []string{"fast"}}
 	dir := t.TempDir()
 	if err := q.validate(dir); err != nil {
 		t.Fatal(err)
@@ -452,8 +461,27 @@ func TestImageTier(t *testing.T) {
 		t.Fatal("未发送指定选项", err)
 	}
 	q.Helper = "Claude Code"
-	if q.validate(dir) == nil {
-		t.Fatal("图片不应发送给协作组")
+	q.FastTier = ""
+	if err := q.validate(dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClaudeImageInput(t *testing.T) {
+	pic := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7sAAAAASUVORK5CYII="
+	q := agentRequest{ID: 1, Project: "p", Lead: "Claude Code", ImageURL: pic}
+	if err := q.validate(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	for _, prompt := range []string{"", "描述图片"} {
+		var out strings.Builder
+		if err := claudeinput.Write(&out, q.Thread, prompt, q.images()); err != nil {
+			t.Fatal(err)
+		}
+		raw := out.String()
+		if !strings.Contains(raw, strings.TrimPrefix(pic, "data:image/png;base64,")) || !strings.Contains(raw, `"media_type":"image/png"`) || strings.Contains(raw, `"type":"text"`) != (prompt != "") {
+			t.Fatal(raw)
+		}
 	}
 }
 

@@ -336,16 +336,12 @@ func TestInPlaceSwitchSafetyGuardrails(t *testing.T) {
 	store := &chatStore{
 		managed:  true,
 		profiles: agentProfiles{pDefault, pWork, cMain},
-		relays: []relayAccount{
-			{relayInfo: relayInfo{ID: "r1", Name: "R1", Base: "https://example.invalid/v1", Model: "m1", Protocol: "chat"}, Key: "k1"},
-			{relayInfo: relayInfo{ID: "r2", Name: "R2", Base: "https://example.invalid/v1", Model: "m2", Protocol: "chat"}, Key: "k2"},
-		},
-		jobs: agentSessions{},
+		jobs:     agentSessions{},
 	}
 
-	// 1. API <-> CLI 与 API 换 RelayID，即便 AllowSwitch=true 也必须拦截。
+	// 1. API <-> CLI 与 旧会话续聊，即便 AllowSwitch=true 也必须拦截。
 	sAPI := &chatSession{
-		ID: 1, Project: "p", Dir: dir, Lead: "API", RelayID: "r1", Status: "已完成",
+		ID: 1, Project: "p", Dir: dir, Lead: "API", Status: "已完成",
 		Messages: []chatMessage{{Label: "你", Body: "hello", User: true, Context: true}},
 	}
 	sCLI := &chatSession{
@@ -359,10 +355,9 @@ func TestInPlaceSwitchSafetyGuardrails(t *testing.T) {
 		name string
 		cmd  chatCommand
 	}{
-		{"API转CLI无RelayID", chatCommand{Action: "send", ID: 1, SendID: 1, AllowSwitch: true, Request: agentRequest{Project: "p", Lead: "Codex", Profile: "default", Prompt: "x"}}},
-		{"API转CLI带RelayID", chatCommand{Action: "send", ID: 1, SendID: 1, AllowSwitch: true, Request: agentRequest{Project: "p", Lead: "Codex", RelayID: "r1", Prompt: "x"}}},
-		{"API换RelayID", chatCommand{Action: "send", ID: 1, SendID: 1, AllowSwitch: true, Request: agentRequest{Project: "p", Lead: "API", RelayID: "r2", Prompt: "x"}}},
-		{"CLI转API", chatCommand{Action: "send", ID: 2, SendID: 1, AllowSwitch: true, Request: agentRequest{Project: "p", Lead: "API", RelayID: "r1", Prompt: "x"}}},
+		{"旧API转CLI", chatCommand{Action: "send", ID: 1, SendID: 1, AllowSwitch: true, Request: agentRequest{Project: "p", Lead: "Codex", Profile: "default", Prompt: "x"}}},
+		{"旧API续聊", chatCommand{Action: "send", ID: 1, SendID: 1, AllowSwitch: true, Request: agentRequest{Project: "p", Lead: "API", Prompt: "x"}}},
+		{"CLI转API", chatCommand{Action: "send", ID: 2, SendID: 1, AllowSwitch: true, Request: agentRequest{Project: "p", Lead: "API", Prompt: "x"}}},
 		{"Compact切Lead", chatCommand{Action: "send", ID: 2, SendID: 1, AllowSwitch: true, Request: agentRequest{Project: "p", Lead: "Antigravity", Compact: true}}},
 		{"Compact换账号", chatCommand{Action: "send", ID: 2, SendID: 1, AllowSwitch: true, Request: agentRequest{Project: "p", Lead: "Codex", Profile: "work", Compact: true}}},
 		{"未授权切Lead", chatCommand{Action: "send", ID: 2, SendID: 1, AllowSwitch: false, Request: agentRequest{Project: "p", Lead: "Claude Code", ClaudeProfile: "claude-a", Prompt: "x"}}},
@@ -374,18 +369,6 @@ func TestInPlaceSwitchSafetyGuardrails(t *testing.T) {
 	if sAPI.Lead != "API" || sCLI.Lead != "Codex" || sCLI.Thread != "t-cli" || len(sCLI.Messages) != 1 {
 		t.Fatal("被拒绝的请求意外修改了会话状态")
 	}
-
-	// 验证 API 正常续聊绝不注入本地 Git 或项目活动摘要。
-	if err := store.handle(chatCommand{
-		Action: "send", ID: 1, SendID: 2,
-		Request: agentRequest{Project: "p", Lead: "API", RelayID: "r1", Prompt: "继续聊天"},
-	}, dirs); err != nil {
-		t.Fatal("API 正常续聊失败:", err)
-	}
-	if strings.Contains(store.queue[0].Prompt, "Git") || strings.Contains(store.queue[0].Prompt, "前序操作") || strings.Contains(store.queue[0].Prompt, "main.go") {
-		t.Fatalf("API 提示词泄露了工作区信息:\n%s", store.queue[0].Prompt)
-	}
-	store.queue = nil
 
 	// 2. 存在待发队列 Follows、运行中或已归档会话禁止原地切换。
 	sCLI.Follows = []followEntry{{ID: 10, Prompt: "queued", Paused: true}}

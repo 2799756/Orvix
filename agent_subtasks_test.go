@@ -9,6 +9,109 @@ import (
 	"testing"
 )
 
+func TestCodexPeerDispatch(t *testing.T) {
+	dir := t.TempDir()
+	dirs := map[string]string{"p": dir}
+	main := agentProfile{Name: "Codex", Home: t.TempDir()}
+	peer := agentProfile{Name: "Codex4", Home: t.TempDir()}
+	store := &chatStore{file: filepath.Join(t.TempDir(), "peer.db"), profiles: agentProfiles{main, peer}, managed: true, jobs: agentSessions{}, limit: 4}
+	q := agentRequest{ID: 10, Project: "p", Lead: "Codex", Helper: "Codex", Profile: main.Name, PeerProfile: peer.Name, Model: "gpt", Effort: "high", PeerModel: "deepseek", Prompt: "修复", Write: true, Permission: "full"}
+	packet := workspacePacket{Profiles: []string{main.Name, peer.Name}, Catalogs: map[string]instanceCatalog{peer.Name: {Models: []codexModel{{Model: "deepseek"}}}}}
+	if err := packet.checkAgentAccounts(q, nil); err != nil {
+		t.Fatal(err)
+	}
+	invalid := q
+	invalid.PeerModel = "unknown"
+	if packet.checkAgentAccounts(invalid, nil) == nil {
+		t.Fatal("接受了目标账号不存在的模型")
+	}
+	invalid = q
+	invalid.PeerProfile = "removed"
+	if store.bindInstances(&invalid, nil) == nil {
+		t.Fatal("子代理账号失效后不能回落主账号")
+	}
+	if err := store.handle(chatCommand{Action: "send", ID: 10, SendID: 1, Request: q}, dirs); err != nil {
+		t.Fatal(err)
+	}
+	store.schedule(dirs, func(req agentRequest, _ string) error { q = req; return nil })
+	if q.createSubtasks == nil {
+		t.Fatal("未派发")
+	}
+	var cid int
+	q.spawnSubtasks = func(_ context.Context, specs []subtaskSpec) []int {
+		ids := q.createSubtasks(specs)
+		cid = ids[0]
+		return ids
+	}
+	thread := "11111111-1111-1111-1111-111111111111"
+	runAgentFlow(context.Background(), q, dir, func(ctx context.Context, name, dir, prompt string) (string, error) {
+		if subtaskTarget(ctx) > 0 {
+			child := q.childTurn(name)
+			if !child.Write || child.Permission != "full" || child.codex.Home != peer.Home || child.Model != "deepseek" || child.Effort != "" || strings.Contains(prompt, "只读完成") {
+				t.Fatal("子线程授权或账号模型错误")
+			}
+			store.update(agentEvent{ID: cid, Agent: name, Thread: thread})
+			return "已修复", nil
+		}
+		if strings.Contains(prompt, "编写独立") {
+			if !strings.Contains(prompt, "Codex4") || !strings.Contains(prompt, "deepseek") {
+				t.Fatal("主模型不知道 Orvix 已选账号和模型")
+			}
+			return "Codex：修复", nil
+		}
+		return "已验收", nil
+	}, func(e agentEvent) { store.update(e) })
+	if cid == 0 || store.find(10).Profile != main.Name || store.find(10).Model != "gpt" || store.find(cid).childPermission != "full" {
+		t.Fatal("主子线程串号或授权丢失")
+	}
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadChats(store.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := loaded.find(cid)
+	if c == nil || c.Thread != thread || c.Profile != peer.Name || c.Model != "deepseek" || c.ProfileKey != peer.binding() || c.childPermission != "" {
+		t.Fatal("重载后丢失子线程绑定或恢复了临时授权")
+	}
+	loaded.managed, loaded.profiles = true, store.profiles
+	if err = loaded.handle(chatCommand{Action: "send", ID: cid, SendID: 2, Request: agentRequest{Lead: "Codex", Project: "p", Model: c.Model, Prompt: "继续"}}, dirs); err != nil {
+		t.Fatal(err)
+	}
+	if next := loaded.queue[0]; next.Thread != thread || next.codex.Home != peer.Home || next.Write {
+		t.Fatal("追问未恢复独立子线程")
+	}
+}
+
+func TestCodexPeerPermissions(t *testing.T) {
+	for _, mode := range []string{"read", "review", "auto", "full"} {
+		q := agentRequest{Lead: "Codex", Helper: "Claude Code", Second: "Codex", PeerProfile: "Codex", Profile: "Codex", PeerModel: "deepseek", Thread: "parent", Write: mode != "read", Review: mode == "review"}
+		if mode == "full" || mode == "auto" {
+			q.Permission = mode
+		}
+		child := q.childTurn("Codex")
+		if child.childMode() != mode || child.Thread != "" || child.Helper != "" || child.Second != "" || child.Model != "deepseek" || child.Profile != "Codex" {
+			t.Fatal(mode)
+		}
+	}
+}
+
+func TestCodexPeerProtocol(t *testing.T) {
+	q := agentRequest{Lead: "Codex", Model: "gpt", Helper: "Codex", PeerModel: "vendor/custom-v1", PeerProfile: "Codex4", Thread: "main", Write: true, Permission: "full"}
+	frames := `{"id":1,"result":{}}
+{"id":2,"result":{"thread":{"id":"peer"},"model":"vendor/custom-v1","approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}}}
+`
+	var out strings.Builder
+	_, meta, err := openCodexThread(strings.NewReader(frames), &out, q.childTurn("Codex"), t.TempDir())
+	if err != nil || meta.Thread != "peer" || !strings.Contains(out.String(), `"model":"vendor/custom-v1"`) || !strings.Contains(out.String(), "danger-full-access") || strings.Contains(out.String(), "thread/resume") {
+		t.Fatalf("子线程协议错误: %v", err)
+	}
+	if _, _, err = openCodexThread(strings.NewReader(strings.ReplaceAll(frames, "vendor/custom-v1", "gpt")), &out, q.childTurn("Codex"), t.TempDir()); err == nil {
+		t.Fatal("未拦截错误的实际模型")
+	}
+}
+
 // TestSubtaskCollaborationSpawnAndPersist 验证多模型协作派生真实持久子线程、实时视图、原生线程落盘及失败收尾。
 func TestSubtaskCollaborationSpawnAndPersist(t *testing.T) {
 	dir := t.TempDir()
@@ -107,6 +210,11 @@ func TestSubtaskCollaborationSpawnAndPersist(t *testing.T) {
 	if len(parent.ActiveSubtasks) != 0 {
 		t.Fatalf("主会话完成后未清空 ActiveSubtasks: %v", parent.ActiveSubtasks)
 	}
+	for _, m := range parent.Messages {
+		if !m.User && (strings.Contains(m.Label, "分派") || strings.Contains(m.Label, "协作")) {
+			t.Fatal("主线程重复显示中间结果", m.Label)
+		}
+	}
 	lastParentMsg := parent.Messages[len(parent.Messages)-1]
 	if !slices.Equal(lastParentMsg.Subtasks, spawnedIDs) {
 		t.Fatalf("主会话最终回复未挂载 Subtasks: got=%v want=%v", lastParentMsg.Subtasks, spawnedIDs)
@@ -122,6 +230,9 @@ func TestSubtaskCollaborationSpawnAndPersist(t *testing.T) {
 	}
 	if c1.Lead != "Antigravity" || c1.SubTask != "检查前端交互与空态" || c1.Thread != "agy-child-session-1" || c1.AgyProfile != agyID || c1.Parallel != nil {
 		t.Fatalf("Antigravity 子线程状态异常: %+v", c1)
+	}
+	if c0.Messages[0].Body != c0.SubTask {
+		t.Fatal("子线程展示了内部指令")
 	}
 	if c0.Status != "已完成" || len(c0.Messages) != 2 || !c0.Messages[0].User || !c0.Messages[1].Context {
 		t.Fatalf("子线程消息持久化异常: status=%s msgs=%+v", c0.Status, c0.Messages)
