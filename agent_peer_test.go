@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -117,6 +118,7 @@ func TestCodexPeerMCP(t *testing.T) {
 	if delegate(scoped, args) == nil || calls != 1 || job.peer != "" || job.parallel {
 		t.Fatal("失败未释放名额")
 	}
+	first := cid
 	result, err = m.callTool(scoped, "orvix_delegate", []byte(args))
 	data, _ = json.Marshal(result)
 	if err != nil || calls != 2 || !strings.Contains(string(data), "检查完成") || store.find(10).Model != "gpt" {
@@ -126,12 +128,28 @@ func TestCodexPeerMCP(t *testing.T) {
 	if delegate(scoped, args) == nil || calls != 2 {
 		t.Fatal("过期会话派单")
 	}
+	want := []int{first, cid}
+	if first == cid || !slices.Equal(store.find(10).ActiveSubtasks, want) {
+		t.Fatal("连续派单未保留失败和成功的两张卡片")
+	}
+	store.update(agentEvent{ID: 10, Agent: q.Lead, Stage: "回答", Body: "已汇总", Done: true})
+	defer func() {
+		if store.db != nil {
+			store.db.Close()
+		}
+	}()
 	if err = store.save(); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := loadChats(store.file)
 	if err != nil {
 		t.Fatal(err)
+	}
+	defer loaded.db.Close()
+	parent := loaded.find(10)
+	if parent == nil || loaded.ensureBody(parent) != nil || len(parent.Messages) == 0 ||
+		!slices.Equal(parent.Messages[len(parent.Messages)-1].Subtasks, want) || len(parent.ActiveSubtasks) != 0 {
+		t.Fatal("重载后汇总消息未按派发顺序保留两张卡片")
 	}
 	if c := loaded.find(cid); c == nil || c.Profile != peer.Name || c.Model != "deepseek-v4.1-flash" || c.ParentID != 10 || c.Write {
 		t.Fatal("重载后子线程丢失")

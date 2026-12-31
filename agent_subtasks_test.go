@@ -9,6 +9,23 @@ import (
 	"testing"
 )
 
+func TestSubtaskLateStop(t *testing.T) {
+	parent := &chatSession{ID: 1, Status: "进行中", ActiveSubtasks: []int{2, 3}}
+	first := &chatSession{ID: 2, ParentID: 1, Status: "已完成"}
+	second := &chatSession{ID: 3, ParentID: 1, Status: "进行中"}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	store := chatStore{items: []*chatSession{parent, first, second}, jobs: agentSessions{1: {cancel: cancel}}}
+	store.stop(first)
+	if ctx.Err() != nil {
+		t.Fatal("已完成子线程的迟到停止操作中断了其他任务")
+	}
+	store.stop(second)
+	if ctx.Err() == nil {
+		t.Fatal("运行中的协作任务未停止")
+	}
+}
+
 func TestCodexPeerDispatch(t *testing.T) {
 	dir := t.TempDir()
 	dirs := map[string]string{"p": dir}

@@ -34,7 +34,8 @@ func (store *chatStore) stop(s *chatSession) {
 			return
 		}
 	}
-	if s.ParentID > 0 {
+	// 已结束的子线程仍保留在本轮卡片中，迟到的停止请求不能取消后续派单。
+	if s.ParentID > 0 && s.interrupted() {
 		if parent := store.find(s.ParentID); parent != nil && slices.Contains(parent.ActiveSubtasks, s.ID) && store.jobs[parent.ID] != nil {
 			store.stop(parent)
 		}

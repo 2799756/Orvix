@@ -265,7 +265,8 @@ func (store *chatStore) createSubtasks(parentID int, q agentRequest, specs []sub
 		store.items = append([]*chatSession{child}, store.items...)
 		ids = append(ids, childID)
 	}
-	parent.ActiveSubtasks = slices.Clone(ids)
+	// 同一轮可以串行派单多次，保留此前各批的任务卡片。
+	parent.ActiveSubtasks = append(parent.ActiveSubtasks, ids...)
 	parent.saved = false
 	return ids
 }
