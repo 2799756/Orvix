@@ -10,6 +10,12 @@
 | 旧 API 会话误续发或切换账号 | 用 TestInPlaceSwitchSafetyGuardrails 和工作台旧会话回归确认历史可读、禁止续发、不会把旧内容交给其他提供商。 |
 | 上下文未归类差额过大或缺报后归零 | 用 TestContextParts 核对 Codex 原生指令去重、项目规则、工具定义及线程隔离，验证 ACP 工具参数、输出快照和进展消息只计一次。工作台核对上次上报标记及分项与差额之和等于上报总量。 |
 
+## Git 面板
+
+| 模块 / 症状 | 修改后怎么验证 |
+| --- | --- |
+| 按行暂存成功但重复行位置错误、换行变化或覆盖其他暂存 | 用 TestGitLineBoundaries 在 diff.context=0 下双向核对重复行、CRLF、空文件和文件末尾换行。Git 可能偏移匹配，须对照原行号重放结果逐字节检查隔离索引。用 TestGitIndexPublishConflict 和 TestGitLinesLinkedWorktree 检查并发、取消、分离索引及主目录隔离。 |
+
 ## 账号与模型
 
 | 模块 / 症状 | 修改后怎么验证 |
@@ -25,6 +31,11 @@
 | 模块 / 症状 | 修改后怎么验证 |
 | --- | --- |
 | 双击选词后侧聊按钮闪退、引用丢失 | 在真实浏览器双击正文，确认原生弹层在 click 后保留。用 desk.browser.test.cjs 的 sideChat、sideChatSmall 检查浮动按钮和右键入口、引用移除、草稿保留及失败恢复。首轮引用应紧邻输入框，焦点可直接输入，发送后检查输入框归底且未遮挡回答。 |
+| 断线后附件重复发送、漏收追加回执卡住输入框 | 用 `TestChatStreamReconnect` 压满慢订阅，重连后比对两路长正文和中断记录。用 `panel.test.cjs` 的断线迟到、漏收追加用例检查编辑中的新草稿及附件不被误删、旧附件不残留，轮次推进后解锁且不自动重发。 |
+| 停止或断线时缺少最后几个字 | 用 `TestACPInterruptedTail` 验证定时刷新前断线、取消、达到上限时只补齐正文，排除执行器错误。用 `TestSingleChatStopPendingDelta` 核对停止后仅保留当前任务在途正文，旧任务不得写入新轮次。 |
+| 中断重载后无法确认原生线程是否延续 | 用 `TestSingleChatResumeAfterStop` 检查三种助手的两轮完成、第三轮停止和第四轮续聊。界面快照只检查 Native，线程编号用重载后的会话和实际出队请求核对。未完成的用户输入仅作历史参考，中断残稿不进入新提示。分别设置 `ORVIX_TEST_CODEX=1` 和 `ORVIX_TEST_AGY_ACP=1` 运行 `TestLocalCodexStopResume` 和 `TestLocalACPStopResume`，用真实 CLI 连接本地模拟服务，核对每轮请求次数及残稿原文。 |
+| Codex 认证失败回显原始错误 | 用 `TestTurnTerminalFrames` 和 `TestCodexTurnFailureDetail` 验证文本和结构化 401 均隐藏原文，仍能识别登录失效，普通配置错误保留变量名。 |
+| 单对话中断丢正文、重复排队变引导、路径回填误执行 | 用 `TestSingleChat` 核对中断重载、进展与正文分段、队列转引导只解码一次。用 `panel.test.cjs` 检查重复 Ctrl+Enter、历史隔离与超时重试，用 `chatStream.browser.test.cjs` 的 singleChat、nativeCommands、timeout 检查窄窗按钮、失败回填和原生命令。 |
 | Codex 引导被旧回复挤出视口、分段耗时联动展开 | 引导确认不代表回复结束。用 TestSteerQueuedFollow 核对失败保留原文、同一消息续写、新消息分段及重载。用 chatStream.browser.test.cjs 的 steer、steerOnlyBefore 检查引导前后正文各显示一次，运行和完成时各段独立折叠，纯正文段无空按钮。 |
 | 对话长代码折叠时卡顿、流式追加后自动收起 | 用 `chatStream.browser.test.cjs` 的 `fold` 场景检查第 19 行不跳高、千行 JSON 只渲染前 18 行、追加不重建预览，展开后焦点和内容保持，收起释放全文节点。对比更新耗时并核对复制原文、历史消息展开和切换会话。 |
 
@@ -39,6 +50,7 @@
 
 | 模块 / 症状 | 修改后怎么验证 |
 | --- | --- |
+| 同一轮连续派单缺少早期任务卡，迟到的停止操作误停后续任务 | 用 `TestCodexPeerMCP` 核对首单失败、第二单成功后，进行中及重载后的汇总消息都按顺序保留两张卡片。用 `TestSubtaskLateStop` 核对只有仍在执行或等待的协作子线程才向主任务传递停止操作。 |
 | 主 Agent 长时间无进展、自动派发的子线程不可见 | 主线程只按自身可见事件计时。Codex 按实例和父线程从 thread_spawn_edges 查直接子线程，不能用 open 判断仍在执行。Claude Code 通过 Agent/Task 的工具编号关联子消息和后台通知。用 TestCodexChildren、TestClaudeChildren 和 desk.browser.test.cjs 的 codexChild、codexChildSmall、claudeChild、claudeChildSmall 检查状态、消息、切回和恢复。窄屏收起分栏时 visibility 过渡会阻止输入框聚焦，用 childrenSmall 验证。 |
 | 协作者误带到下一轮、子代理切换时丢草稿 | 用「点名协作者」用例验证发送后立即清空选择、拒发恢复、旧回执保留新选择。用 geminiHY、geminiPreview 检查模型缩写、歧义拦截与发送前固定目标，避免清空草稿后回退默认模型。TestGeminiPing、TestCrossPlatformPeer 和 TestSubtaskCollaborationSpawnAndPersist 覆盖单次测试、跨平台派发、父线程只留最终回复和卡片。用 peerCodex、peerCodexSmall 检查账号与模型点名、焦点和发送参数。模型显示名可能以其他 CLI 别名开头，匹配后跳过该段的二次派发。用 TestCodexPeer 检查子线程独立绑定、本轮权限与重载续聊。自然语言未命中前端时，检查主线程实际收到的 orvix_list_agents、orvix_delegate 及开发者指令，验证非默认模型执行回执和失败后释放名额。用 desk.browser.test.cjs 的 children 和 childrenSmall 验证分屏内直接切换、独立草稿、窄屏覆盖时后台控件不可聚焦及关闭后恢复。用 childrenSingle 检查深色输入栏内的协作者，配合 childrenList 确认宽屏任务靠正文右上侧、不遮挡消息，分屏时标题只显示一次。 |
 | 自动化任务、巡检续聊变审核或丢失模型设置 | 核对任务重载、首轮入队与打开工作树续聊时的模型、强度、Fast 和权限。切换到不支持 Fast 的模型时清空速度，普通工作树不继承巡检写入权限。 |
@@ -49,6 +61,7 @@
 
 | 模块 / 症状 | 修改后怎么验证 |
 | --- | --- |
+| 窄窗交互预览遮挡后台按钮，Tab 焦点落入后台 | 用 `desk.browser.test.cjs` 的 htmlDemo、htmlDemoSmall 检查打开、刷新、关闭及 820/821 像素切换。覆盖时侧栏、工作区、文件抽屉和状态栏均应禁用交互，预览标题可按 Tab 移到关闭按钮，Esc 后焦点回到原链接。 |
 | 内置浏览器提示当前对话已切换、标签页一直初始化 | 用 desk.browser.test.cjs 的 browserChats、browserChatsSmall 核对正常及延迟 1.2 秒的聚焦回执收到后只重试一次。用 TestBrowserChatFocusOrder 核对跨通道乱序及后台请求不能抢焦点。用 panel.test.cjs 核对 WebMessage 或 SSE 丢失时由 HTTP 直接确认对话、同步超时、投递失败和切走后不重发，迟到回执不重复操作。用 TestBrowserControllerTimeout 和 TestBrowserControllerTimeoutSlowFirst 核对并行重试失败时首次创建仍有效、总超时释放标签、迟到回调、删除和再次打开。实机让同一标签发起两次控制器创建，核对只导航一次、关闭后能重开。 |
 | 内置浏览器快照重复整页、遗漏操作反馈或输出密码值 | 用 `node --test browser_snapshot.test.cjs` 核对表格行与按钮对应、弹窗隔离、增量恢复、截断后反馈、局部读取和密码框脱敏。用 TestBrowserMCPSnapshotOptions 和 TestBrowserSemanticOptions 检查参数传递。用同一 Edge 用例核对同名按钮、行定位、重绘恢复、长页滚动和字符预算，用 TestBrowserBatch 验证整批预检、标签隔离、并发拒绝和失败停步。比较 Token 时区分默认、增量和已知选择器三种条件。 |
 | 内置浏览器首次收起后网页残留 | 用 TestBrowserClosePaneDuringTabRelease 检查标签释放时原生窗口隐藏、迟到布局、对话隔离和再次开关。隐藏与收起须校验对话归属，但不能依赖活动标签仍可访问。 |
@@ -59,13 +72,18 @@
 
 | 模块 / 症状 | 修改后怎么验证 |
 | --- | --- |
-| 工作台卡死、鼠标保持手形且点击无效 | 查 CrashLogs 的 lifecycle 日志中 shell_health。window_timeout 表示原生消息未应答，page_timeout 表示窗口仍应答但页面回执超时。LastPage 是最后一次回执，不能当作卡住后的实时状态。用 TestShellHealth 验证超时、恢复、去重与日志字段。临时 WebView2 窗口中阻塞页面 10 秒，确认可见但未获前台焦点时仍记录超时和恢复，最小化时暂停。 |
+| 工作台卡死、鼠标保持手形且点击无效 | 查 CrashLogs 的 lifecycle 日志中 shell_health。window_timeout 表示原生消息未应答，按 StackFile 查壳进程 Go 堆栈。page_timeout 表示窗口仍应答但页面回执超时。LastPage 是最后一次回执，不能当作卡住后的实时状态。用 TestShellHealth 验证超时、恢复、去重与日志字段。临时 WebView2 窗口中阻塞页面 10 秒，确认可见但未获前台焦点时仍记录超时和恢复，最小化时暂停。 |
+| 点击对话外链后工作台冻结 | WebView2 新窗口会等待原生 UI 线程。桌面端在默认跳转前拦截 HTTP(S) 外链，走主进程 openExternal，避免浏览器继承壳的 Job。用 chatStream 的 external 场景验证失败重试与草稿焦点，用 TestShellDeferredActivationAndReload 确认 WM_ACTIVATE 内不调用 WebView2。 |
+| 连续缩放工作台时出现卡顿 | WM_SIZE、WM_SHOWWINDOW 和 DPI 变化会嵌套。用 TestShellResizeBurst 确认同批消息合并后按最终客户区布局，隐藏时暂停、恢复时重排。最大化状态未变时避免重复执行脚本，页面主动同步时仍需回传。 |
 | 桌面端闪退、崩溃日志缺少错误首行 | 按进程号核对 `%LOCALAPPDATA%\Orvix\CrashLogs` 中的 `lifecycle-*.log` 和崩溃堆栈，区分手动重开与更新。对照关闭来源、`main_return` 和独立监控写入的 `main_exit`，空堆栈或退出码 0 都不能单独证明正常退出。用 Windows GUI 参数运行 `TestLifecycleExit`、`TestLifecycleRetention` 和 `TestCrashLog`，覆盖主进程强制终止、重开保留、后台 panic、致命错误首行、界面退出码及正常退出清理。仅用 Go 的 `SetCrashOutput` 可能漏掉 fatal error 首行。 |
 
 ## 服务与进程
 
 | 模块 / 症状 | 修改后怎么验证 |
 | --- | --- |
+| Vim 终端测试偶发未保存或未退出 | 用 `TestTerminalVim -count=50` 检查 VimEnter 和 VimResized 确认就绪后再输入，等待命令行确认退出并核对落盘内容。起始画面或固定延时无法确认 Vim 已处理窗口变化。 |
+| 隐藏桌面内测试交互登录失败 | 用 `TestUsageDesktop` 比较调用方和交互子进程的实际桌面，默认受管 CLI 应另建隐藏桌面。宿主可能已在隐藏桌面运行。 |
+| Antigravity 并行测试结束后临时数据库仍被占用 | 设置 `ORVIX_TEST_AGY_ACP=1`，用 `TestLocalACPParallel -count=5` 验证一路停止、另一路引导续写和临时目录清理。任务完成后进程可能仍等待复用，清理前按测试会话 ID 取回进程、取消并等待退出。 |
 | 交互终端黑边、闪烁或抢焦点 | 用 desk.browser.test.cjs 的 shortTerminal 核对视口与面板同色，同项目快照刷新不重连、不打断输入和拖选，切换标签与手动重连仍可用。Vue 多源 watch 直接包含 shallowRef 时会强制触发回调。 |
 | 服务名被端口挤掉、日志错误提示重复 | 用 500px 宽卡片同时展示双端口、运行指标和多条日志错误，确认名称与启停按钮完整，侧栏和服务行不重复显示错误数。日志区验证单处定位、多处循环跳转、筛选与恢复。 |
 | Windows 后台进程、闪黑窗 | 检查直接启动和脚本派生的子进程。在桌面端启动、停止、重启服务，确认全程无控制台闪现。 |
