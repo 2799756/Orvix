@@ -6,6 +6,7 @@ const runBrowser = require('node:util').promisify(require('node:child_process').
 const {pathToFileURL} = require('node:url')
 
 const scenarios = {
+  external: '对话外链取消原生新窗口，打开失败后可重试且不阻塞输入',
   nativeCommands: 'Antigravity 原生命令补全、参数透传和重复发送保护',
   completion: '自动验收后显示累计耗时，展开步骤保留原交付和复测结果',
   followSmall: '深色窄窗排队消息回滚、重复点击防护和输入上限提示',
@@ -619,6 +620,32 @@ async function checkStream(scenario) {
         if(document.activeElement!==editor || editor.selectionStart!==1 || editor.selectionEnd!==3 || editor.value!=='下一条草稿')throw Error('输入被打断')
       }
       if(errors.length)throw Error(errors[0])
+      document.title='OK'
+      return
+    }
+    if (${scenario==='external'}) {
+      receiveDelta(21,'[外部链接](https://example.org/a?x=1&y=2#here)')
+      await wait()
+      const link=reachable(body().querySelector('a[target="_blank"]'),'对话外链')
+      const opens=[]
+      window.fetch=async (url,opts)=>{
+        if(url!=='/api/browser/action')return new Response('{}')
+        const req=JSON.parse(opts.body)
+        if(req.op!=='openExternal')return new Response('{}')
+        opens.push(req.url)
+        return opens.length===1?new Response('{}',{status:500}):new Promise(()=>{})
+      }
+      for(const type of ['click','auxclick']){
+        const event=new MouseEvent(type,{button:type==='click'?0:1,bubbles:true,cancelable:true})
+        let cancelled=false
+        link.addEventListener(type,e=>{cancelled=e.defaultPrevented;e.preventDefault()},{once:true})
+        link.dispatchEvent(event)
+        if(!cancelled)throw Error('未拦截原生新窗口 '+type)
+        await wait()
+      }
+      editor.focus()
+      if(opens.length!==2||opens.some(url=>url!=='https://example.org/a?x=1&y=2#here')||
+        document.activeElement!==editor||editor.value!=='下一条草稿')throw Error('外链重试或草稿焦点异常')
       document.title='OK'
       return
     }

@@ -107,6 +107,21 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   }
   if (shellBridge) {
     frameAction('sync')
+    // WebView2 默认新窗口会同步等待原生壳，直接交给主进程打开。
+    function openExternalLink(e: MouseEvent) {
+      if (e.defaultPrevented || e.button !== (e.type === 'auxclick' ? 1 : 0)) return
+      const link = (e.target as Element | null)?.closest?.<HTMLAnchorElement>('a[target="_blank"][href]')
+      if (!link || !/^https?:$/.test(link.protocol) || link.hasAttribute('download')) return
+      e.preventDefault()
+      void apiRequest('/api/browser/action', 'POST', { op: 'openExternal', url: link.href })
+        .catch(() => showToast('无法打开外部链接，请重试'))
+    }
+    window.addEventListener('click', openExternalLink, true)
+    window.addEventListener('auxclick', openExternalLink, true)
+    if (getCurrentScope()) onScopeDispose(() => {
+      window.removeEventListener('click', openExternalLink, true)
+      window.removeEventListener('auxclick', openExternalLink, true)
+    })
   }
 
   // 排除可交互元素，仅允许在顶栏、侧栏顶、文件栏顶、观测栏顶、浏览器标签栏、分屏顶栏与覆盖页顶栏空白区拖动或双击最大化。

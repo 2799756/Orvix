@@ -585,7 +585,9 @@ func onNewWindowRequested(this *shellHandler, sender uintptr, args *shellComObj)
 	uri := shellEventURI(args)
 	syscall.SyscallN(args.vtbl[6], argsPtr, 1) // put_Handled(true)
 	if strings.HasPrefix(uri, "http://") || strings.HasPrefix(uri, "https://") {
-		go func() { _ = openURL(uri) }()
+		// 兜底处理脚本打开的新窗口，避免外部浏览器继承壳进程的 Job。
+		data, _ := json.Marshal(uri)
+		go writeShellOutbound(shellOutbound{Kind: "open-external", Result: data})
 	}
 	return 0
 }

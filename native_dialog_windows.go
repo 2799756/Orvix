@@ -419,6 +419,17 @@ func handleShellOutboundLine(line []byte) {
 		hostShellRPC.resolve(msg)
 		return
 	}
+	if msg.Kind == "open-external" {
+		var uri string
+		if json.Unmarshal(msg.Result, &uri) == nil {
+			go func() {
+				if openURL(uri) != nil {
+					lifecycle("shell_open_external_failed")
+				}
+			}()
+		}
+		return
+	}
 	if msg.Kind == "shell-health" {
 		var report shellHealthReport
 		if json.Unmarshal(msg.Result, &report) == nil {
