@@ -2,6 +2,8 @@ import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
 import {
   compileLogSearch,
   createAnsiState,
+  lineAnsiState,
+  type AnsiState,
   formatJsonLogPretty,
   highlightCode,
   parseJsonLogLine,
@@ -26,6 +28,7 @@ export type StructuredLogRow = {
   stream: 'stdout' | 'stderr' | 'system'
   level: '' | 'err' | 'warn'
   continuation: boolean
+  ansi?: AnsiState
   raw: string
   clean: string
   repeat: number
@@ -213,9 +216,14 @@ export function createOutputPane(id: 1 | 2 | 3) {
     let errorCount = 0
     let warnCount = 0
     let prevAtMs = 0
+    const states = new Map<string, AnsiState>()
 
     for (let i = 0; i < list.length; i++) {
       const e = list[i]
+      const key = JSON.stringify([e.projectId, e.taskId, e.stream])
+      let state = states.get(key)
+      if (!state) states.set(key, state = createAnsiState())
+      const ansi = lineAnsiState(e.raw, state)
       const parsed = getParsed(e)
       const clean = parsed.clean
       const lvl: '' | 'err' | 'warn' = e.level === 'error' ? 'err' : e.level === 'warn' ? 'warn' : ''
@@ -274,6 +282,7 @@ export function createOutputPane(id: 1 | 2 | 3) {
         stream: e.stream,
         level: lvl,
         continuation: cont,
+        ansi,
         raw: e.raw,
         clean,
         repeat: 1,
@@ -337,12 +346,11 @@ export function createOutputPane(id: 1 | 2 | 3) {
     const m = matcher.value
     const dir = projectDir.value
     const items: StructuredLogRow[] = new Array(end - start)
-    const ansiState = createAnsiState()
     for (let i = start; i < end; i++) {
       const r = rows[i]
       items[i - start] = {
         ...r,
-        html: renderAnsiLineHtml(r.raw, r.clean, m, true, dir, ansiState),
+        html: renderAnsiLineHtml(r.raw, r.clean, m, true, dir, r.ansi && {...r.ansi}),
       }
     }
     return { items, start, end, topSpacer, bottomSpacer }

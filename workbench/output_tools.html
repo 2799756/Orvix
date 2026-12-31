@@ -175,11 +175,11 @@
         </div>
       </template>
 
-      <div v-else-if="currentTask && dockProject" class="runSplitPill dockRunPill active" :class="{ running: !!currentTask.Info.pid, single: (taskMap[dockProject.ID]?.length || 0) <= 1 }" @click.stop @contextmenu.prevent.stop="openLogTaskMenu($event, dockProject.ID, currentTask.ID)">
+      <div v-else-if="currentTask && dockProject && (activeLogTabId || (taskMap[dockProject.ID]?.length || 0) > 1)" class="runSplitPill dockRunPill active" :class="{ running: !!currentTask.Info.pid, single: (taskMap[dockProject.ID]?.length || 0) <= 1 }" @click.stop @contextmenu.prevent.stop="openLogTaskMenu($event, dockProject.ID, currentTask.ID)">
         <button v-if="(taskMap[dockProject.ID]?.length || 0) > 1" class="dockRunLabel dockTaskAddBtn"
           :title="currentTask.Name + ' · 切换或启动任务'" aria-haspopup="menu"
           :aria-expanded="dockPickerPane === 1" @click="toggleDockTaskPicker(1)">
-          <span class="runSplitName">{{ currentTask.Name }}</span>
+          <span class="runSplitName">{{ activeLogTabId ? currentTask.Name : '选择任务' }}</span>
           <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
         </button>
         <span v-else class="dockRunLabel" :title="currentTask.Name"><span class="runSplitName">{{ currentTask.Name }}</span></span>
@@ -266,10 +266,10 @@
     <button v-if="pane.terminal" class="iconBtn xs" title="查找与筛选 (Ctrl+F)" :aria-label="'查找' + pane.label" :aria-expanded="pane.searchOpen" :class="{ on: pane.searchOpen || pane.filtered }" @click="pane.find(!pane.searchOpen)">
       <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.7"/><path d="m10.5 10.5 3.3 3.3"/></svg>
     </button>
-    <button v-if="!pane.terminal || pane.hasContent" class="iconBtn xs paneClear" :title="pane.terminal ? '清屏' : pane.id === 1 && isAllLogs ? '清空当前视图' : '清空日志'" :aria-label="pane.terminal ? '清屏' : pane.id === 1 && isAllLogs ? '清空当前视图' : '清空日志'" :disabled="!canClearOutput(pane)" @click="clearOutput(pane)">
+    <button v-if="!pane.terminal || interactive || pane.hasContent" class="iconBtn xs paneClear" :title="pane.terminal ? '清屏' : pane.id === 1 && isAllLogs ? '清空当前视图' : '清空日志'" :aria-label="pane.terminal ? '清屏' : pane.id === 1 && isAllLogs ? '清空当前视图' : '清空日志'" :disabled="!canClearOutput(pane)" @click="clearOutput(pane)">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M6 4V2h4v2M4 4l.7 9a1 1 0 0 0 1 1h4.6a1 1 0 0 0 1-1l.7-9M6.7 7l.2 4m2.4-4-.2 4"/></svg>
     </button>
-    <button v-if="pane.plain" class="textBtn paneAgent" :title="pane.terminal ? '选中输出后脱敏交给 Agent' : '将当前结果脱敏后交给 Agent 排查'" @mousedown.prevent @click="pane.terminal ? explainShell() : explainLog(pane.id === 2 ? 2 : 1)">交给 Agent</button>
+    <button v-if="pane.plain || (pane.terminal && interactive && ptySelection)" class="textBtn paneAgent" :title="pane.terminal ? '选中输出后脱敏交给 Agent' : '将当前结果脱敏后交给 Agent 排查'" @mousedown.prevent @click="pane.terminal ? explainShell() : explainLog(pane.id === 2 ? 2 : 1)">交给 Agent</button>
     <button v-if="pane.terminal && dockProject" class="iconBtn xs paneExternal" title="打开外部终端" aria-label="打开外部终端" @click="desktop('terminal', dockProject.ID)">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2h5v5M14 2 7.5 8.5M6 3H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3"/></svg>
     </button>

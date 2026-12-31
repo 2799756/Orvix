@@ -1,20 +1,49 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { readFileSync } = require('node:fs')
 const { Script } = require('node:vm')
-const { transformSync } = require('esbuild')
+const { buildSync } = require('esbuild')
 
 // 加载纯前端 format.ts 模块用于独立单元测试。
 let formatScript
 function loadFormat() {
   if (!formatScript) {
-    const source = readFileSync(require.resolve('./format.ts'), 'utf8')
-    formatScript = new Script(transformSync(source, { loader: 'ts', format: 'cjs' }).code, { filename: 'format.ts' })
+    const {outputFiles}=buildSync({entryPoints:[require.resolve('./format.ts')],bundle:true,write:false,platform:'node',packages:'external'})
+    formatScript = new Script(outputFiles[0].text, { filename: 'format.ts' })
   }
   const mod = { exports: {} }
   formatScript.runInNewContext({ exports: mod.exports, module: mod, require })
   return mod.exports
 }
+
+test('日志级别补色保留 ANSI 原色和纯文本',()=>{
+  const {renderAnsiLogs}=loadFormat()
+  const lines=['INFO  | restartedMain | org.example.App --> <启动>', 'WARN | slow', 'ERROR | failed', '{"level":"info"}', 'level=debug ok']
+  const result=renderAnsiLogs(lines.join('\n'))
+  assert.equal(result.plain,lines.join('\n'))
+  for(const color of ['green','yellow','red','cyan']) assert.ok(result.html.includes('ansi-'+color))
+  assert.ok(result.html.includes('&lt;启动&gt;'))
+  const original=renderAnsiLogs('\x1b[35mINFO\x1b[0m ready').html
+  assert.ok(original.includes('ansi-magenta'))
+  assert.ok(!original.includes('ansi-green'))
+  assert.ok(!renderAnsiLogs('not INFO here').html.includes('ansi-green'))
+})
+
+test('结构化日志级别必须完整匹配',()=>{
+  const {classifyLogText}=loadFormat()
+  for(const line of ['{"level":500}','{"level":"warningExtra"}','{"level":40.5}']){
+    assert.equal(classifyLogText(line).explicit,false,line)
+    assert.equal(classifyLogText(line).level,'',line)
+  }
+  assert.equal(classifyLogText('{"level":50,"msg":"test"}').level,'err')
+})
+
+test('Markdown 纯文本复制保留列表、表格列、链接和代码内的字面符号', () => {
+  const {markdownText} = loadFormat()
+  assert.equal(markdownText('# **计划**\n\n3. [文档](https://example.org/a)\n4. `a > b ** c`'),
+    '计划\n\n3. 文档 (https://example.org/a)\n4. a > b ** c')
+  assert.equal(markdownText('| A | B |\n| --- | --- |\n| **1** | 2 |'), 'A\tB\n1\t2')
+  assert.equal(markdownText('> $250\r\n>\r\n> Best regards,\r\n> Kai'), '$250\n\nBest regards,\nKai')
+})
 
 test('LaTeX 公式支持流式、多行和行内排版，保留代码、金额和无效输入', () => {
   const {renderMarkdown, createMarkdownStream} = loadFormat()
@@ -556,4 +585,18 @@ test('终端仅将未换行的末行作为行内提示符，保留转义和搜�
   assert.ok(!render('done\n').promptHtml)
   assert.ok(!render('done\nPS > ','done').promptHtml)
   assert.doesNotMatch(render('<img onerror=x>').promptHtml,/<img/)
+})
+
+test('Spring 混合 ANSI、堆栈和过滤后的跨行颜色',()=>{
+  const {renderAnsiLogs}=loadFormat()
+  const text='\x1b[0mINFO | restartedMain | org.example.App --> ready\n\x1b[35mWARN\x1b[m 123 --- [main] org.example.App : slow\nCaused by: java.lang.IllegalStateException: <bad>\n\tat cn.demo.App$Inner.run(App.java:42)\n\tat java.base/java.lang.Thread.run(Thread.java:12)'
+  const {html,plain}=renderAnsiLogs(text,'',false,100,{linkFiles:true})
+  assert.match(html,/ansi-green">INFO/)
+  assert.match(html,/ansi-magenta">WARN.*ansi-bright-black">main.*ansi-cyan">org.example.App/)
+  assert.match(html,/ansi-red.*IllegalStateException.*&lt;bad&gt;/)
+  assert.match(html,/data-open-file="cn\/demo\/App.java" data-open-line="42"/)
+  assert.doesNotMatch(html,/data-open-file="Thread.java"/)
+  assert.ok(plain.includes('App.java:42'))
+  assert.match(renderAnsiLogs('\x1b[35mfirst\nINFO ready','ready').html,/ansi-magenta/)
+  assert.doesNotMatch(renderAnsiLogs('\x1b[35mfirst\n\x1b[0m\nINFO ready').html,/ansi-magenta">INFO/)
 })

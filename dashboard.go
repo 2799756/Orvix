@@ -315,148 +315,6 @@ func (d *dashboard) events(out http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// parseLogStreamTasks 解析 tasks 参数，支持单个/多个任务编号或 all 聚合流。
-func parseLogStreamTasks(raw string) ([]string, bool) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.EqualFold(raw, "all") {
-		return nil, true
-	}
-	var ids []string
-	for part := range strings.SplitSeq(raw, ",") {
-		if id := strings.TrimSpace(part); id != "" {
-			if strings.EqualFold(id, "all") {
-				return nil, true
-			}
-			ids = append(ids, id)
-		}
-	}
-	return ids, len(ids) == 0
-}
-
-// serveLogStream 以 120ms 合帧 SSE 增量推送结构化日志，不争抢任何业务写锁。
-func (d *dashboard) serveLogStream(out http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	taskIDs, all := parseLogStreamTasks(q.Get("tasks"))
-	since, _ := strconv.ParseUint(strings.TrimSpace(q.Get("since")), 10, 64)
-	prev := q.Get("prev") == "1" || strings.EqualFold(q.Get("prev"), "true")
-
-	send := eventSender(out)
-
-	var sub *logSubscriber
-	if !prev {
-		var unsub func()
-		sub, unsub = d.app.SubscribeLogs(taskIDs, all)
-		defer unsub()
-	}
-
-	entries, hasPrev, truncated, lastID, highWater, hasMore := d.app.logEntriesSnapshotBounded(taskIDs, all, since, prev)
-	if !prev {
-		if since > 0 {
-			for _, id := range sub.takeResetsUpTo(highWater) {
-				if !send(eventBytes("log-reset", object{"taskId": id})) {
-					return
-				}
-			}
-		} else {
-			sub.discardResetsUpTo(highWater)
-		}
-	}
-	if entries == nil {
-		entries = []LogEntry{}
-	}
-	if !send(eventBytes("log-snapshot", object{
-		"entries":   entries,
-		"hasPrev":   hasPrev,
-		"truncated": truncated,
-		"lastId":    lastID,
-	})) {
-		return
-	}
-
-	ping := time.NewTicker(25 * time.Second)
-	defer ping.Stop()
-
-	// 历史快照只保留心跳，nil 通道不会唤醒订阅循环。
-	var subCh <-chan struct{}
-	if sub != nil {
-		subCh = sub.ch
-	}
-	var flushTimer *time.Timer
-	var flushCh <-chan time.Time
-	armFlush := func() {
-		if flushTimer == nil {
-			flushTimer = time.NewTimer(120 * time.Millisecond)
-			flushCh = flushTimer.C
-		}
-		// 合帧窗口激活期间暂挂订阅监听，避免高频日志写入空转唤醒 SSE 协程。
-		subCh = nil
-	}
-	defer func() {
-		if flushTimer != nil {
-			flushTimer.Stop()
-		}
-	}()
-	if sub != nil && hasMore {
-		armFlush()
-	}
-
-	for {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-subCh:
-			armFlush()
-		case <-flushCh:
-			flushTimer = nil
-			flushCh = nil
-			select {
-			case <-sub.ch:
-			default:
-			}
-			subCh = sub.ch
-			for _, id := range sub.takeResets() {
-				if !send(eventBytes("log-reset", object{"taskId": id})) {
-					return
-				}
-			}
-			batch, _, _, nextID, _, more := d.app.logEntriesSnapshotBounded(taskIDs, all, lastID, false)
-			if len(batch) > 0 {
-				lastID = nextID
-				if !send(eventBytes("log-append", object{
-					"entries": batch,
-					"lastId":  lastID,
-				})) {
-					return
-				}
-			}
-			if more {
-				armFlush()
-			}
-		case <-ping.C:
-			if !send([]byte(": ping\n\n")) {
-				return
-			}
-		}
-	}
-}
-
-// serveLogExport 导出指定任务当前或上次运行的纯文本日志文件。
-func (d *dashboard) serveLogExport(out http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	taskID := strings.TrimSpace(q.Get("task"))
-	prev := q.Get("prev") == "1" || strings.EqualFold(q.Get("prev"), "true")
-	name, content, ok := d.app.ExportLogs(taskID, prev)
-	if !ok {
-		out.WriteHeader(http.StatusNotFound)
-		_ = json.NewEncoder(out).Encode(object{"error": "暂无可导出的日志"})
-		return
-	}
-	h := out.Header()
-	h.Set("Content-Type", "text/plain; charset=utf-8")
-	h.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
-	_, _ = io.WriteString(out, content)
-}
-
 // matches 使用固定时间比较验证会话。
 func (d *dashboard) matches(token string) bool {
 	return token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(d.sessionToken)) == 1
@@ -552,6 +410,14 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		} else {
 			fail(401, "会话已失效")
 		}
+		return
+	}
+	if path == "/api/terminal" {
+		if len(origins) != 1 || origins[0] != "http://"+r.Host {
+			fail(403, "来源无效")
+			return
+		}
+		d.serveTerminal(out, r)
 		return
 	}
 	if path == "/api/local-update" || path == "/api/quit" || path == "/api/frame" {
@@ -1137,12 +1003,13 @@ func (d *dashboard) projectResource(r *http.Request) (any, error) {
 		Result                                                               *string
 		Resolution                                                           *treeResolution
 		Line                                                                 int
-		NewBranch, Draft                                                     bool
+		NewBranch, Draft, JVM                                                bool
 	}
 	if r.Method == "GET" {
 		q.Project = r.URL.Query().Get("project")
 		q.Path = r.URL.Query().Get("path")
 		q.WorktreeDir = r.URL.Query().Get("worktreeDir")
+		q.JVM = r.URL.Query().Get("jvm") == "1"
 	} else if err := decodeBody(r, &q); err != nil {
 		return nil, err
 	}
@@ -1161,6 +1028,12 @@ func (d *dashboard) projectResource(r *http.Request) (any, error) {
 	defer cancel()
 	if q.WorktreeDir != "" && r.URL.Path != "/api/git/worktrees" {
 		p.Dir, err = registeredWorktree(p.Dir, q.WorktreeDir)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if q.JVM && (r.URL.Path == "/api/files/read" || r.URL.Path == "/api/projects/open-file") {
+		q.Path, err = resolveJVMSource(ctx, p.Dir, q.Path)
 		if err != nil {
 			return nil, err
 		}

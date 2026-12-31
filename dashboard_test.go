@@ -207,6 +207,31 @@ func TestDashboardProjects(t *testing.T) {
 	callDashboard(t, d, path, nil, 400)
 }
 
+func TestLogStreamUniqueTasks(t *testing.T) {
+	ids, all := parseLogStreamTasks(" t1, t1, ,t1 ")
+	if all || len(ids) != 1 || ids[0] != "t1" {
+		t.Fatalf("duplicate IDs break previous-run lookup: %v", ids)
+	}
+	ids, all = parseLogStreamTasks("t2,t1,t2")
+	if all || strings.Join(ids, ",") != "t2,t1" {
+		t.Fatal(ids)
+	}
+	if _, all = parseLogStreamTasks("t2, ALL"); !all {
+		t.Fatal("aggregate stream")
+	}
+}
+
+func TestLogLevelBoundaries(t *testing.T) {
+	for _, line := range []string{`{"level":500}`, `{"level":"warningExtra"}`, `{"level":40.5}`} {
+		if level, explicit := classifyLogLevel(line, "stdout"); explicit || level != "info" {
+			t.Errorf("%s: %s explicit=%v", line, level, explicit)
+		}
+	}
+	if level, explicit := classifyLogLevel(`{"level":50,"msg":"test"}`, "stdout"); !explicit || level != "error" {
+		t.Fatal(level)
+	}
+}
+
 // TestDashboardLogs 验证两个分栏独立刷新，其他客户端不受影响。
 func TestDashboardLogs(t *testing.T) {
 	d := testDashboard(t)
@@ -410,6 +435,23 @@ func TestDashboardFiles(t *testing.T) {
 	}
 	callDashboard(t, d, "/api/projects/p/rules", nil, 200)
 	callDashboard(t, d, "/api/projects/open-file", object{"project": "p", "path": "../private"}, 400)
+}
+
+func TestDashboardJVMSource(t *testing.T) {
+	d := testDashboard(t)
+	dir := t.TempDir()
+	d.app.projects = []Project{{ID: "p", Dir: dir}}
+	const query = "/api/files/read?project=p&jvm=1&path="
+	const name = "cn/demo/App.java"
+	callDashboard(t, d, query+name, nil, 400)
+	writePreviewFixture(t, dir, "api/src/main/java/"+name, "class App {}")
+	if raw := callDashboard(t, d, query+name, nil, 200); !bytes.Contains(raw, []byte("api/src/main/java/"+name)) {
+		t.Fatal(string(raw))
+	}
+	callDashboard(t, d, query+"../"+name, nil, 400)
+	writePreviewFixture(t, dir, "other/src/main/java/"+name, "class App {}")
+	callDashboard(t, d, query+name, nil, 400)
+	callDashboard(t, d, "/api/projects/open-file", object{"project": "p", "path": name, "jvm": true}, 400)
 }
 
 // TestDashboardGit 仅在临时仓库核验状态和批量暂存。

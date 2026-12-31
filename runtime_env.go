@@ -528,6 +528,9 @@ func buildChildEnvironment(base []string, p Project, plan runtimePlan, extraEnv 
 			}
 		}
 	}
+	if values["SPRING_OUTPUT_ANSI_ENABLED"] == "" && values["NO_COLOR"] == "" && values["FORCE_COLOR"] != "FORCE_COLOR=0" {
+		set("SPRING_OUTPUT_ANSI_ENABLED=always")
+	}
 	out := make([]string, 0, len(order))
 	for _, k := range order {
 		out = append(out, values[k])

@@ -70,7 +70,7 @@
       </div>
     </div>
     <div class="serviceToolbarRight">
-      <button type="button" class="iconBtn sm" :class="{active:serviceFindOpen}" :aria-expanded="serviceFindOpen" aria-label="查找服务" title="按项目、命令或端口查找 (Ctrl+F)" @click="findService(!serviceFindOpen)">
+      <button ref="serviceFindTrigger" type="button" class="iconBtn sm" :class="{active:serviceFindOpen}" :aria-expanded="serviceFindOpen" aria-label="查找服务" title="按项目、命令或端口查找 (Ctrl+F)" @click="findService(!serviceFindOpen)">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="m10.8 10.8 3 3"/></svg>
       </button>
       <select v-if="projects.length > 1" class="projSortSelect serviceSortSelect" v-model="projectSort" aria-label="项目排序" title="项目排序方式">
@@ -86,6 +86,7 @@
     </div>
     <div v-if="serviceFindOpen" class="serviceFind">
       <input ref="serviceSearch" v-model="serviceQuery" type="search" placeholder="项目、分组、命令或端口" aria-label="查找服务和脚本" autocomplete="off">
+      <button v-if="serviceQuery" type="button" class="textBtn" aria-label="清空服务关键词" @click="serviceQuery=''; serviceSearch?.focus()">清空</button>
       <span role="status">{{serviceOverview.cards.length}} 个项目 · {{serviceOverview.flatRows.length}} 条命令</span>
       <button class="iconBtn xs" aria-label="关闭服务查找" title="关闭查找 (Esc)" @click="findService(false)">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>

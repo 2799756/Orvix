@@ -27,7 +27,7 @@
       <button role="tab" :class="{ active: dockMode === 'log' }" :aria-selected="dockMode === 'log'" @click="dockMode = 'log'; syncLogStreams(); desktop()">日志</button>
       <button v-if="dockProject" role="tab" :class="{ active: dockMode === 'terminal' }" :aria-selected="dockMode === 'terminal'" @click="inspectProject(dockProject.ID, '', 'console')">终端</button>
     </div>
-    <span v-if="servicesOpen && dockProject && !isAllLogs" class="dockProjectName" :title="dockProject.Name">{{ dockProject.Name }}</span>
+    <span v-if="dockProject && !isAllLogs && (servicesOpen || dockProject.ID !== project?.ID) && (consoleOpen || activeLogTabId)" class="dockProjectName" :title="dockProject.Name">{{ dockProject.Name }}</span>
     <button v-if="termSplit" class="dockActiveChip" title="退出日志与终端并排" @click="toggleTermSplit">并排 ×</button>
     <button v-else-if="dockMode === 'log' && logSplit" class="dockActiveChip" title="退出双栏日志对比" @click="toggleLogSplit">双栏 ×</button>
     <template v-if="outputPanes.length === 1 && effectiveDockPlacement === 'bottom' && !expanded">
@@ -66,6 +66,32 @@
     <button class="favCmdChip" v-for="c in favoriteCommands" :key="c.id" :disabled="isShellPending()" :title="'执行 ' + c.command" @click="runFavorite(c.command)">{{ c.label || c.command }}</button>
   </div>
 
+  <div v-if="(consoleOpen || termSplit) && dockProject" class="shellBar" @contextmenu.prevent.stop="openOutputMenu($event, shellPane, true)">
+    <div class="shellKind" :class="{ running: shellRunning }" :title="shellRunning ? '切换 Shell 将新建终端，保留当前进程' : '选择 Shell'">
+      <select class="softSelect xs" :value="shellKind" @change="changeShell($event)" :disabled="isShellPending() || ptyStatus === '正在连接…'" aria-label="Shell 类型">
+        <option v-for="s in shellOptions" :key="s.Key" :value="s.Key" :disabled="!s.Available">{{ s.Label }}{{ s.Available ? '' : '（未安装）' }}</option>
+      </select>
+    </div>
+    <template v-if="interactive">
+      <span v-if="ptyStatus" class="ptyStatus" role="status" :title="ptyStatus">{{ ptyStatus }}</span>
+      <button v-if="ptyStatus && ptyStatus!=='正在连接…'" class="subtleBtn xs" @click="reconnectTerminal(true)">重新连接</button>
+      <button v-if="ptyStatus && !shellRunning && ptyStatus!=='正在连接…'" class="textBtn" @click="compatibility[shellKey]=true">单行模式</button>
+      <input v-if="commandOpen" :ref="bindShellField" class="shellInputField ptyCommand" v-model="shellInput[shellKey]" autocomplete="off" spellcheck="false" placeholder="输入或收藏命令" aria-label="终端命令" @keydown="commandKeydown" @paste="pasteShell" @input="editCommand">
+    </template>
+    <button v-else-if="compatibility[shellKey] && !shellRunning" class="textBtn" @click="compatibility[shellKey]=false">交互模式</button>
+    <Transition name="popUp">
+    <div v-if="historyOpen" class="shellHistory" @click.stop>
+      <div class="historyHeader">
+        <input ref="historyField" v-model="historyQuery" aria-label="搜索命令历史" placeholder="搜索历史，Enter 回填" autocomplete="off" @keydown.stop="historyKeydown">
+        <button type="button" class="textBtn" @click="clearHistory()">清空本终端历史</button>
+      </div>
+      <div ref="historyList" class="historyList">
+        <button v-for="(line, i) in commandRows" :key="line" type="button" :class="{ chosen: i === historyIndex }" :title="line" @click="recallCommand(line)">{{ line }}</button>
+        <span v-if="!commandRows.length">{{ historyQuery ? '没有匹配的命令' : '暂无命令历史' }}</span>
+      </div>
+    </div>
+    </Transition>
+  </div>
   <div class="logGrid" :class="{ split: outputPanes.length > 1 }">
     <div v-for="pane in outputPanes" :key="pane.id" class="logPane" :class="{ secondPane: pane.id === 2 && !pane.terminal, shellPane: pane.terminal }" @contextmenu.prevent.stop="openOutputMenu($event, pane)">
       <template v-if="outputPanes.length > 1">
@@ -96,13 +122,14 @@
         <div class="logSearchField" :class="{ invalid: !!pane.regexError }">
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.7"/><path d="m10.5 10.5 3.3 3.3"/></svg>
           <input :ref="pane.bindSearch" v-model="pane.query" class="logFilterField" :placeholder="pane.terminal ? '搜索输出' : '筛选日志（支持 -排除词）'" :aria-label="'筛选' + pane.label" autocomplete="off" spellcheck="false"
-                 @keydown.enter.stop.prevent="!$event.isComposing && pane.jump($event.shiftKey ? -1 : 1)">
+                 @keydown.enter.stop.prevent="!$event.isComposing && (pane.terminal ? terminalSearch($event.shiftKey) : pane.jump($event.shiftKey ? -1 : 1))">
           <button class="logOptBtn" :class="{ on: pane.caseSensitive }" :aria-pressed="pane.caseSensitive" title="区分大小写" @click="pane.caseSensitive = !pane.caseSensitive">Aa</button>
           <button class="logOptBtn" :class="{ on: pane.regex }" :aria-pressed="pane.regex" title="正则表达式" @click="pane.regex = !pane.regex">.*</button>
-          <span class="logMetaNum" :title="'匹配 ' + pane.matchCount + ' 行，共 ' + pane.rendered.total + ' 行'">{{ pane.cursor ? pane.cursor + '/' + pane.matchCount : pane.matchCount + '/' + pane.rendered.total }}</span>
+          <span v-if="pane.terminal && interactive" class="logMetaNum">{{ ptyMatches }}</span>
+          <span v-else class="logMetaNum" :title="'匹配 ' + pane.matchCount + ' 行，共 ' + pane.rendered.total + ' 行'">{{ pane.cursor ? pane.cursor + '/' + pane.matchCount : pane.matchCount + '/' + pane.rendered.total }}</span>
           <template v-if="pane.query.trim()">
-            <button class="iconBtn xs" :disabled="!pane.matchCount" title="上一匹配行 (Shift+Enter)" aria-label="上一匹配行" @click="pane.jump(-1)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg></button>
-            <button class="iconBtn xs" :disabled="!pane.matchCount" title="下一匹配行 (Enter)" aria-label="下一匹配行" @click="pane.jump(1)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+            <button class="iconBtn xs" :disabled="!pane.matchCount && !(pane.terminal && interactive)" title="上一匹配行 (Shift+Enter)" aria-label="上一匹配行" @click="pane.terminal ? terminalSearch(true) : pane.jump(-1)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg></button>
+            <button class="iconBtn xs" :disabled="!pane.matchCount && !(pane.terminal && interactive)" title="下一匹配行 (Enter)" aria-label="下一匹配行" @click="pane.terminal ? terminalSearch() : pane.jump(1)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
           </template>
         </div>
         <button v-if="pane.level !== 'all'" class="textBtn on" title="恢复全部等级" @click="pane.level = 'all'">{{ pane.errorsOnly ? '仅错误' : '警告及错误' }} ×</button>
@@ -113,7 +140,7 @@
       <div v-if="pane.searchOpen && pane.regexError" class="logRegexErr" role="alert">{{ pane.regexError }}</div>
 
       <!-- 关闭查找条后若仍有非顶栏按钮可见的筛选条件，保留轻量提示以免误以为无输出 -->
-      <div v-if="!pane.searchOpen && pane.hasHiddenFilter" class="logActiveFilterStrip">
+      <div v-if="!pane.searchOpen && pane.hasHiddenFilter && !(pane.terminal && interactive)" class="logActiveFilterStrip">
         <span>{{ pane.level === 'warn' ? '警告及错误' : '已筛选' }}：{{ pane.rendered.matched }}/{{ pane.rendered.total }} 行</span>
         <div class="rowGapSm">
           <button class="textBtn" @click="pane.find(true)">查找</button>
@@ -122,7 +149,8 @@
       </div>
 
       <!-- 画布 + 右侧 Overview Ruler 错误热力条 -->
-      <div class="logCanvasWrap">
+      <div v-if="pane.terminal && interactive" :ref="bindTerminal" class="ptyCanvas" aria-label="交互终端"></div>
+      <div v-else class="logCanvasWrap">
         <div
           :ref="pane.bindBox"
           class="logCanvas"
@@ -217,31 +245,4 @@
     </div>
   </div>
 
-  <div v-if="(consoleOpen || termSplit) && dockProject" class="shellBar">
-    <div class="shellKind" :class="{ running: shellRunning }" :title="shellRunning ? '终端运行中，结束后可切换 Shell' : '选择 Shell，首次执行时启动'">
-      <select class="softSelect xs" v-model="shellKind" :disabled="shellRunning || isShellPending()" aria-label="Shell 类型">
-        <option v-for="s in shellOptions" :key="s.Key" :value="s.Key" :disabled="!s.Available">{{ s.Label }}{{ s.Available ? '' : '（未安装）' }}</option>
-      </select>
-    </div>
-    <button type="button" class="iconBtn xs" title="命令历史 (Ctrl+R)" aria-label="命令历史" :aria-expanded="historyOpen" :class="{ on: historyOpen }" @click.stop="toggleHistory()">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3v4h4M2.3 7A5.8 5.8 0 1 1 3 11M8 5v3l2 1.3"/></svg>
-    </button>
-    <button type="button" class="iconBtn xs" :disabled="!shellInput[shellKey]?.trim()" title="收藏当前命令" aria-label="收藏当前命令" @click="favoriteInput()">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z"/></svg>
-    </button>
-    <button type="button" @click="submitLine" class="subtleBtn xs" :disabled="isShellPending() || (!shellRunning && !shellInput[shellKey]?.trim())" title="执行命令 (Enter)">执行</button>
-    <button v-if="shellRunning" type="button" class="textBtn danger" :disabled="isShellPending()" title="结束此终端及其子进程，保留输出" @click="desktop('stopShell', dockProject.ID)">结束</button>
-    <Transition name="popUp">
-    <div v-if="historyOpen" class="shellHistory" @click.stop>
-      <div class="historyHeader">
-        <input ref="historyField" v-model="historyQuery" aria-label="搜索命令历史" placeholder="搜索历史，Enter 回填" autocomplete="off" @keydown.stop="historyKeydown">
-        <button type="button" class="textBtn" @click="clearHistory()">清空本终端历史</button>
-      </div>
-      <div ref="historyList" class="historyList">
-        <button v-for="(line, i) in commandRows" :key="line" type="button" :class="{ chosen: i === historyIndex }" :title="line" @click="recallCommand(line)">{{ line }}</button>
-        <span v-if="!commandRows.length">{{ historyQuery ? '没有匹配的命令' : '暂无命令历史' }}</span>
-      </div>
-    </div>
-    </Transition>
-  </div>
 </section>

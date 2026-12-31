@@ -450,11 +450,6 @@ button.dockRunLabel:hover:not(:disabled) { background: var(--surface-hover); }
   min-width: 0; flex: 1; height: 27px; gap: 3px; padding-left: 7px; white-space: nowrap;
   color: var(--dock-muted); border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--input-bg);
   box-shadow: var(--shadow-inset);
-  transition: border-color .13s ease, box-shadow .13s ease;
-}
-.logSearchField:focus-within { border-color: var(--line-bright); box-shadow: var(--focus-ring); }
-@media (forced-colors: none) {
-  .dockPanel input:is(:focus, :focus-visible) { outline: none; }
 }
 .logFilterField, .shellInputField, .historyHeader input {
   flex: 1; min-width: 0; border: none; background: transparent; font-size: var(--fs-sm); color: var(--dock-ink);
@@ -471,6 +466,18 @@ button.dockRunLabel:hover:not(:disabled) { background: var(--surface-hover); }
   background: var(--dock-bg); padding: 7px 8px; font: var(--fs-term, var(--fs-code))/1.65 var(--font-mono);
   color: var(--dock-ink); user-select: text; scrollbar-gutter: stable; tab-size: 4;
 }
+.logCanvas:not(.shellCanvas) {
+  --dock-bg: light-dark(#fff, #1e1f22);
+  --dock-ink: light-dark(#080808, #bcbec4);
+  --ansi-green: light-dark(#067d17, #6aab73);
+  --ansi-yellow: light-dark(#9a6700, #e8bf6a);
+  --ansi-red: light-dark(#c00000, #ff6b68);
+  --ansi-cyan: light-dark(#007e8a, #56b6c2);
+  --ansi-bright-black: light-dark(#656b73, #90959e);
+  font-family: var(--custom-mono, "JetBrains Mono"), var(--font-mono);
+}
+.logCanvas .logApplicationFrame { font-weight: 600; }
+.logCanvas .logFileLink { font: inherit; color: light-dark(#0056b3, #589df6); text-decoration-style: solid; }
 .logCanvas:focus-visible { outline: 1px solid var(--focus-outline); outline-offset: -1px; }
 .logPlaceholder, .logLimit {
   display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
@@ -478,11 +485,9 @@ button.dockRunLabel:hover:not(:disabled) { background: var(--surface-hover); }
 }
 .logPlaceholder { height: 100%; align-content: center; }
 .logLimit { margin-bottom: 5px; font-size: var(--fs-xs); }
-.logLine { position: relative; min-height: 1lh; white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 5px; border-left: 2px solid transparent; }
+.logLine { position: relative; min-height: 1lh; white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 5px 0 7px; }
 .logCanvas.nowrap .logLine { white-space: pre; min-width: 100%; width: max-content; }
 .logLine:hover { background-color: var(--surface-hover); }
-.logLine.log-err { border-left-color: var(--red); }
-.logLine.log-warn { border-left-color: var(--amber); }
 .logHit { color: inherit; background: color-mix(in srgb, var(--amber) 28%, transparent); border-radius: var(--radius-2xs); }
 .resumeOutput {
   position: absolute; bottom: 10px; right: 16px; display: flex; gap: 5px; align-items: center;
@@ -530,9 +535,18 @@ button.dockRunLabel:hover:not(:disabled) { background: var(--surface-hover); }
 .ansi-bg-bright-cyan { background: color-mix(in srgb, var(--ansi-bright-cyan) 20%, transparent); }
 .ansi-bg-bright-white { background: color-mix(in srgb, var(--ansi-bright-white) 18%, transparent); }
 
+.ptyCanvas {
+  flex: 1; min-height: 0; min-width: 0; overflow: hidden;
+  background: var(--dock-bg); color: var(--dock-ink); font-size: var(--fs-term,var(--fs-code));
+}
+.ptyCanvas .xterm { height: 100%; padding: 5px 7px; box-sizing: border-box; }
+.ptyCanvas .xterm-viewport { background-color: var(--dock-bg); }
+.ptyCanvas .xterm-helper-textarea { padding: 0; border: none; box-shadow: none; }
+.ptyStatus { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 36ch; color: var(--dock-muted); }
+.shellBar .ptyCommand { flex: 1; min-width: 74px; font-family: var(--font-mono); }
 .shellBar {
   position: relative; min-height: 32px; flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
-  padding: 3px 10px; background: var(--dock-bar); border-top: 1px solid var(--line);
+  padding: 3px 10px; background: var(--dock-bar); border-bottom: 1px solid var(--line);
 }
 .shellKind { margin-right: auto; display: flex; align-items: center; gap: 3px; }
 .shellKind::before { content: ''; border-radius: 50%; width: 6px; height: 6px; background: var(--dock-muted); }
@@ -550,9 +564,8 @@ button.dockRunLabel:hover:not(:disabled) { background: var(--surface-hover); }
   flex: 1 0 8ch; height: 1lh; font: inherit; padding: 0; outline: none; box-shadow: none; caret-color: currentColor;
 }
 .logCanvas, .shellInputField { font-variant-ligatures: none; }
-.shellBar .iconBtn { flex: none; }
 .shellHistory {
-  position: absolute; right: 10px; bottom: calc(100% + 4px); z-index: 3;
+  position: absolute; right: 10px; top: 100%; z-index: 21; max-height: min(40vh, 230px); overflow: auto;
   width: min(480px,100% - 20px); padding: 6px;
 }
 .historyHeader { display: flex; align-items: center; padding: 0 3px 4px 6px; border-bottom: 1px solid var(--line); }
@@ -573,12 +586,13 @@ button.dockRunLabel:hover:not(:disabled) { background: var(--surface-hover); }
   display: flex; align-items: center; gap: 8px; width: 100%; padding: 3px 6px 3px 11px;
   background: var(--input-bg); border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
 }
-.serviceFind:focus-within { border-color: var(--blue); box-shadow: var(--focus-ring); }
 .serviceFind input {
   flex: 1; min-width: 0; height: 26px; font-size: var(--fs-control);
-  color: var(--ink); background: transparent; border: 0; outline: none;
+  color: var(--ink); background: transparent; border: 0;
 }
 .serviceFind span { flex: none; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.serviceFind input::-webkit-search-cancel-button { appearance: none; }
+.serviceFind .textBtn { flex: none; font-size: var(--fs-xs); }
 .serviceGroupPills button span:first-child, .svcGroupToggle strong {
   min-width: 0; max-width: 10em; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
 }
@@ -851,10 +865,8 @@ button.dockRunLabel:hover:not(:disabled) { background: var(--surface-hover); }
 .logTs { color: var(--dock-muted); margin-right: 6px; font-size: var(--fs-2xs); opacity: .82; user-select: none; font-variant-numeric: tabular-nums; }
 .logDelta { margin-left: 3px; opacity: .72; font-size: calc(var(--fs-2xs) - 1px); font-variant-numeric: tabular-nums; }
 .logBody { white-space: inherit; }
-.logLine.log-stderr { border-left-color: color-mix(in srgb, var(--amber) 58%, transparent); }
-.logLine.log-err.log-stderr { border-left-color: var(--red); }
 .logLine.log-system { color: var(--dock-muted); }
-.logLine.log-cont { opacity: .94; border-left-style: dashed; }
+.logLine.log-cont { opacity: .94; }
 .logLine[data-current="1"] { outline: 1px solid var(--blue); outline-offset: -1px; background: var(--blue-soft); }
 .logUrlLink { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .logUrlLink:hover { opacity: .85; }
@@ -900,7 +912,12 @@ button.dockRunLabel:hover:not(:disabled) { background: var(--surface-hover); }
   font-size: var(--fs-xs); cursor: pointer;
 }
 .envImportItem:hover { background: var(--surface-hover); }
-.envImportKey { font-family: var(--font-mono); font-weight: 600; color: var(--ink); flex: none; }
+.envImportKey { font-family: var(--font-mono); font-weight: 600; color: var(--ink); max-width: 48%; overflow-wrap: anywhere; }
+.envImportBox .softTag, .envImportItem input { flex: none; }
+.envImportBox .softSelect { min-width: 0; max-width: 50%; }
+.envImportBox .rowGapSm { min-width: 0; }
+.envImportActions { gap: 8px; flex-wrap: wrap; }
+.envImportActions .rowGapSm:last-child { margin-left: auto; }
 .envImportVal {
   flex: 1; min-width: 0; font-family: var(--font-mono); color: var(--muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

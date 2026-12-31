@@ -54,6 +54,62 @@ func projectEntryInfo(root *os.Root, rel string) (os.FileInfo, error) {
 	return info, nil
 }
 
+// resolveJVMSource 只在点击时查找包路径，限制模块层数和目录预算。
+func resolveJVMSource(ctx context.Context, dir, suffix string) (string, error) {
+	if !reviewable(suffix) || len(suffix) > 512 || (path.Ext(suffix) != ".java" && path.Ext(suffix) != ".kt") {
+		return "", fmt.Errorf("无效的堆栈源码路径")
+	}
+	root, err := openProjectRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	queue := []string{""}
+	found := ""
+	for i := 0; i < len(queue); i++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		module := queue[i]
+		for _, prefix := range []string{"src/main/java", "src/main/kotlin", "src/test/java", "src/test/kotlin", "src", ""} {
+			candidate := path.Join(module, prefix, suffix)
+			if info, err := projectEntryInfo(root, candidate); err == nil && info.Mode().IsRegular() {
+				if found != "" && found != candidate {
+					return "", fmt.Errorf("多个模块匹配 %s，无法唯一定位", suffix)
+				}
+				found = candidate
+			}
+		}
+		if strings.Count(module, "/") >= 2 {
+			continue
+		}
+		entries, err := projectDirEntries(root, module, 513)
+		if err != nil {
+			return "", err
+		}
+		if len(entries) > 512 {
+			return "", fmt.Errorf("目录项过多，无法唯一定位源码")
+		}
+		for _, entry := range entries {
+			if !entry.IsDir || strings.HasPrefix(entry.Name, ".") {
+				continue
+			}
+			switch entry.Name {
+			case "src", "build", "target", "out", "node_modules", "vendor", "dist":
+				continue
+			}
+			if len(queue) >= 256 {
+				return "", fmt.Errorf("模块过多，无法唯一定位源码")
+			}
+			queue = append(queue, entry.Path)
+		}
+	}
+	if found == "" {
+		return "", fmt.Errorf("项目中未找到源码 %s", suffix)
+	}
+	return found, nil
+}
+
 // listProjectDir 按需读取单层目录，目录优先排列。
 func listProjectDir(dir, rel string) ([]projectFileEntry, error) {
 	root, err := openProjectRoot(dir)

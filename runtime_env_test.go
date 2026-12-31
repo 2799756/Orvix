@@ -8,6 +8,22 @@ import (
 	"testing"
 )
 
+func TestSpringOutputColor(t *testing.T) {
+	for _, tc := range []struct {
+		base        []string
+		extra, want string
+	}{
+		{nil, "", "SPRING_OUTPUT_ANSI_ENABLED=always"},
+		{[]string{"SPRING_OUTPUT_ANSI_ENABLED=detect"}, "", "SPRING_OUTPUT_ANSI_ENABLED=detect"},
+		{nil, "spring_output_ansi_enabled=never", "spring_output_ansi_enabled=never"},
+	} {
+		env, err := buildChildEnvironment(tc.base, Project{}, runtimePlan{}, tc.extra)
+		if err != nil || !slices.Contains(env, tc.want) {
+			t.Fatal("Spring ANSI precedence", err)
+		}
+	}
+}
+
 // TestJavaRuntimePriority 验证指定 17 时不会自动替换成系统的 20。
 func TestJavaRuntimePriority(t *testing.T) {
 	dir := t.TempDir()

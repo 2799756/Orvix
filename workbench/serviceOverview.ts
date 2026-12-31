@@ -216,13 +216,19 @@ export function createServiceOverview(
   action: Ref<ServiceAction | undefined>,
   desktop: (op: string, project?: string, task?: string, line?: string, extra?: DesktopExtra) => unknown,
   extras?: ServiceOverviewExtras,
+  showToast?: (message: string) => void,
 ) {
   const serviceSearch = ref<HTMLInputElement>()
+  const serviceFindTrigger = ref<HTMLButtonElement>()
   const serviceFindOpen = ref(false)
   const serviceQuery = ref('')
   function findService(open = true) {
+    const wasOpen = serviceFindOpen.value
     serviceFindOpen.value = open
-    if (!open) serviceQuery.value = ''
+    if (!open) {
+      serviceQuery.value = ''
+      if (wasOpen) serviceFindTrigger.value?.focus({ preventScroll: true })
+    }
     else nextTick(() => {
       serviceSearch.value?.focus()
       serviceSearch.value?.select()
@@ -537,58 +543,83 @@ export function createServiceOverview(
     serviceGroup.value = ''
   }
 
-  // 批量操作始终作用于完整项目，筛选隐藏了启动目标时先明确范围。
-  async function runServiceBatch(op: 'startAll' | 'stopAll', project?: Project) {
-    const blocked = project
-      ? (extras ? extras.isProjectPending(project.ID) : !!action.value)
-      : (extras ? extras.isGlobalPending.value || !!action.value : !!action.value)
-    if (blocked) return
-    const scope = project ? projects.value.filter(p => p.ID === project.ID) : projects.value
-    const starting = op === 'startAll'
-    const targets = scope.flatMap(p => taskMap.value[p.ID] || []).filter(t =>
-      starting ? isFavoriteService(t) && !t.Info.pid : t.Info.pid > 0 || waitingRestart(t))
-    if (!targets.length) return
-    const subject = project ? '项目「' + project.Name + '」' : '所有项目'
-    if (starting) {
-      const visible = new Set(serviceOverview.value.cards.flatMap(c => c.rows.map(r => r.task)))
-      if (targets.some(t => !visible.has(t)) && !await confirmAction('启动常用服务',
-        '将启动' + subject + '中尚未运行的 ' + targets.length + ' 个常用服务，包含当前筛选隐藏的服务。')) return
-    } else if (!await confirmAction(project ? '停止项目任务' : '全部停止',
-      '将停止' + subject + '中的 ' + targets.length + ' 个任务，包括正在执行的脚本和等待重启的服务。此操作不受筛选条件影响。', true)) return
-    const stillBlocked = project
-      ? (extras ? extras.isProjectPending(project.ID) : !!action.value)
-      : (extras ? extras.isGlobalPending.value || !!action.value : !!action.value)
-    if (!stillBlocked && (!project || projects.value.some(p => p.ID === project.ID))) desktop(op, project?.ID)
+  type BatchOperation = 'startAll' | 'stopAll' | 'startGroup' | 'stopGroup' | 'restartAll'
+
+  // 以完整任务集计算范围，搜索、筛选和折叠只影响展示。
+  function batchTargets(op: BatchOperation, project?: Project, group?: string) {
+    const starting = op === 'startAll' || op === 'startGroup'
+    const targets = []
+    for (const p of projects.value) {
+      if (project && p.ID !== project.ID) continue
+      if (group && (extras?.projectMeta.value?.[p.ID]?.Group ?? p.Group ?? '').trim() !== group) continue
+      for (const task of taskMap.value[p.ID] || []) {
+        const { pid, restartAt } = task.Info
+        const included = starting ? isFavoriteService(task) && !pid
+          : pid > 0 || (op !== 'restartAll' && waitingRestart(task))
+        if (!included) continue
+        targets.push({
+          task, projectID: p.ID, label: p.Name + ' · ' + task.Name + (waitingRestart(task) ? '（等待重启）' : ''),
+          key: JSON.stringify([p.ID, task.ID, task.Name, pid, restartAt, task.Command, task.Dir]),
+        })
+      }
+    }
+    return targets
   }
 
-  // 按分组批量启动常用服务或停止运行中任务。
-  async function runGroupBatch(op: 'startGroup' | 'stopGroup', groupName: string) {
-    const normalized = groupName.trim()
-    if (!normalized) return
-    if (extras ? extras.isGroupPending(normalized) : !!action.value) return
-    const metaMap = extras?.projectMeta.value || {}
-    const scope = projects.value.filter(p => ((metaMap[p.ID]?.Group ?? p.Group ?? '').trim()) === normalized)
-    const starting = op === 'startGroup'
-    const targets = scope.flatMap(p => taskMap.value[p.ID] || []).filter(t =>
-      starting ? isFavoriteService(t) && !t.Info.pid : t.Info.pid > 0 || waitingRestart(t))
+  async function runBatch(op: BatchOperation, project?: Project, group?: string) {
+    const blocked = () => {
+      if (!extras) return !!action.value
+      if (project) return extras.isProjectPending(project.ID)
+      if (group) return extras.isGroupPending(group)
+      return extras.pendingTasks.value.size > 0 || !!action.value
+    }
+    if (blocked()) return
+    const targets = batchTargets(op, project, group)
+    const pending = (items: typeof targets) => items.some(t => extras?.isTaskPending(t.task.ID, t.projectID))
     if (!targets.length) return
-    if (starting) {
-      const visible = new Set(serviceOverview.value.cards.flatMap(c => c.rows.map(r => r.task)))
-      if (targets.some(t => !visible.has(t)) && !await confirmAction('启动分组常用服务',
-        `将启动分组「${normalized}」中尚未运行的 ${targets.length} 个常用服务，包含当前筛选隐藏的服务。`)) return
-    } else if (!await confirmAction('停止分组任务',
-      `将停止分组「${normalized}」中的 ${targets.length} 个任务，包括等待重启的服务。`, true)) return
-    if (extras?.isGroupPending(normalized)) return
-    desktop(op, '', '', '', { Group: normalized })
+    if (pending(targets)) {
+      showToast?.('任务正在操作中，请稍后重试')
+      return
+    }
+
+    const starting = op === 'startAll' || op === 'startGroup'
+    const restarting = op === 'restartAll'
+    const visible = new Set(serviceOverview.value.cards.flatMap(card => card.rows.map(row => row.task)))
+    const hidden = targets.filter(t => !visible.has(t.task)).length
+    if (!starting || hidden) {
+      const scope = group ? '分组「' + group + '」' : project ? '项目「' + project.Name + '」' : '所有项目'
+      const title = restarting ? '重启运行中任务' : starting ? (group ? '启动分组常用服务' : '启动常用服务')
+        : group ? '停止分组任务' : project ? '停止项目任务' : '全部停止'
+      const verb = restarting ? '依次重启' : starting ? '启动' : '停止'
+      const summary = '将' + verb + scope + '中的 ' + targets.length + (starting ? ' 个常用服务' : ' 个任务')
+      const detail = targets.slice(0, 5).map(t => t.label)
+      if (targets.length > detail.length) detail.push('另有 ' + (targets.length - detail.length) + ' 项')
+      const message = summary + (hidden ? '，其中 ' + hidden + ' 项被当前筛选隐藏' : '') + '。\n\n' + detail.join('\n')
+      if (!await confirmAction(title, message, !starting && !restarting)) return
+
+      // 确认期间可能已收到新的服务快照。同数目的任务也可能已被替换。
+      const latest = batchTargets(op, project, group)
+      const expected = new Set(targets.map(t => t.key))
+      if (blocked() || pending(latest) || latest.length !== targets.length || latest.some(t => !expected.has(t.key))) {
+        showToast?.('任务状态已变化，本次操作未执行，请重新确认')
+        return
+      }
+    }
+    if (group) desktop(op, '', '', '', { Group: group })
+    else desktop(op, project?.ID)
   }
 
-  // 确认后一键重启所有正在运行的任务。
-  async function runRestartAll() {
-    if (extras ? extras.isGlobalPending.value : !!action.value) return
-    const targets = projects.value.flatMap(p => taskMap.value[p.ID] || []).filter(t => t.Info.pid > 0)
-    if (!targets.length) return
-    if (!await confirmAction('重启运行中任务', `将依次重启当前运行中的 ${targets.length} 个任务。`)) return
-    desktop('restartAll')
+  function runServiceBatch(op: 'startAll' | 'stopAll', project?: Project) {
+    return runBatch(op, project)
+  }
+
+  function runGroupBatch(op: 'startGroup' | 'stopGroup', groupName: string) {
+    const group = groupName.trim()
+    if (group) return runBatch(op, undefined, group)
+  }
+
+  function runRestartAll() {
+    return runBatch('restartAll')
   }
 
   // 定位或停止占用冲突端口的同应用受管服务。
@@ -645,6 +676,7 @@ export function createServiceOverview(
 
   return {
     serviceSearch,
+    serviceFindTrigger,
     serviceFindOpen,
     findService,
     revealProject,

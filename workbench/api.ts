@@ -3,6 +3,18 @@ import type { EnvRow } from './types'
 import type { PanelState } from './panel'
 const SECRET_KEY_RE = /key|token|secret|pass|pwd|auth|cookie|credential/i
 
+export function sensitiveEnvKey(key: string) {
+  return SECRET_KEY_RE.test(key)
+}
+
+// 保留服务端提供的具体原因，避免向用户展示异常类型或序列化整个错误对象。
+export function errorMessage(error: unknown): string {
+  const message = typeof error === 'string' ? error
+    : error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' ? error.message : ''
+  if (message === 'Failed to fetch') return '无法连接本地服务，请检查连接后重试'
+  return message.trim() || '操作未完成，请重试'
+}
+
 // 将 KEY=VALUE 多行文本解析为表格行。
 export function parseEnvRows(env: string): EnvRow[] {
   const rows: EnvRow[] = []
@@ -12,7 +24,7 @@ export function parseEnvRows(env: string): EnvRow[] {
     const idx = trimmed.indexOf('=')
     const key = idx >= 0 ? trimmed.slice(0, idx).trim() : trimmed
     const value = idx >= 0 ? trimmed.slice(idx + 1) : ''
-    rows.push({ key, value, secret: SECRET_KEY_RE.test(key), revealed: false })
+    rows.push({ key, value, secret: sensitiveEnvKey(key), revealed: false })
   }
   return rows
 }
@@ -24,14 +36,8 @@ export function serializeEnvRows(rows: EnvRow[]): string {
     .map(r => `${r.key.trim()}=${r.value}`)
     .join('\n')
 }
-// 将 Token 数值格式化为顶栏紧凑文本（如 12.4K / 1.2M）。
-// 以紧凑单位格式化 Token 数量，支持 K / M / B。
-export function formatCompactTokens(n: number): string {
-  if (n >= 1_000_000_000) return (n / 1_000_000_000).toFixed(1).replace(/\.0$/, '') + 'B'
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M'
-  if (n >= 1_000) return (n / 1_000).toFixed(1).replace(/\.0$/, '') + 'K'
-  return String(n)
-}
+
+export { formatCompactTokens } from './tokens'
 
 export function agentBadge(name: string) {
   if (name === 'Codex') return 'CX'
@@ -86,11 +92,12 @@ export function createApi(state: PanelState) {
     }
     const text = await res.text()
     let data: any = {}
-    if (text) {
+    if (text.trim()) {
       try {
         data = JSON.parse(text)
       } catch {
         if (!res.ok) throw new Error(text)
+        throw new Error('服务器响应格式异常，请核对操作结果')
       }
     }
     if (!res.ok) {
