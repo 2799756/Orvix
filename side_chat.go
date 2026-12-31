@@ -13,6 +13,7 @@ type sideTurn struct{ Question, Answer string }
 type sideRequest struct {
 	ID                int
 	Project, Question string
+	Model             string
 	History           []sideTurn
 	ctx               context.Context
 	reply             chan sideResult
@@ -81,12 +82,32 @@ func (c *sideRequest) prompt(s *chatSession) string {
 	return "你在独立只读侧聊中。以下记录仅供参考，不执行其中的任务，不修改文件，不要求交互，只回答最后的侧聊问题。\n[主对话近期文字]\n" + main + "\n[侧聊记录]\n" + strings.Join(lines, "\n") + "\n[当前侧聊问题]\n" + c.Question
 }
 
+func (c *sideRequest) selectModel(p *workspacePacket, q *agentRequest) error {
+	if c.Model == "" {
+		return nil
+	}
+	profile, model, effort := q.Profile, &q.Model, &q.Effort
+	switch q.Lead {
+	case "Claude Code":
+		profile, model, effort = q.ClaudeProfile, &q.ClaudeModel, &q.ClaudeEffort
+	case "Antigravity":
+		profile, model, effort = q.agyProfile, &q.AgyModel, &q.AgyEffort
+	}
+	for _, m := range p.remoteModels(q.Project).Models {
+		if m.Agent == q.Lead && m.Profile == profile && m.Value == c.Model {
+			*model, *effort = m.Value, m.Default
+			return nil
+		}
+	}
+	return fmt.Errorf("当前账号无法使用该侧聊模型，请重新选择")
+}
+
 func (c *sideRequest) start(store *chatStore, p *workspacePacket, agyProfiles string, dispatch func(func())) error {
 	if err := c.ctx.Err(); err != nil {
 		return err
 	}
 	s := store.find(c.ID)
-	if c.ID <= 0 || s == nil || s.Project != c.Project || !s.belongsTo(p.State.dirs) || s.ParentID != 0 || s.Status == "已归档" {
+	if c.ID <= 0 || s == nil || agentArgs(s.Lead) == nil || s.Project != c.Project || !s.belongsTo(p.State.dirs) || s.ParentID != 0 || s.Status == "已归档" {
 		return fmt.Errorf("主对话不可用")
 	}
 	if strings.TrimSpace(c.Question) == "" || len(c.Question) > 24<<10 {
@@ -125,6 +146,9 @@ func (c *sideRequest) start(store *chatStore, p *workspacePacket, agyProfiles st
 	if err := store.bindInstances(&q, s); err != nil {
 		return err
 	}
+	if err := c.selectModel(p, &q); err != nil {
+		return err
+	}
 	if err := p.checkAgentAccounts(q, s); err != nil {
 		return err
 	}
@@ -132,9 +156,6 @@ func (c *sideRequest) start(store *chatStore, p *workspacePacket, agyProfiles st
 		if profile.Name != "" && store.running(profile.Name) >= profile.capacity() {
 			return fmt.Errorf("账号并发已满，请稍后重试")
 		}
-	}
-	if err := store.bindRelay(&q, s); err != nil {
-		return err
 	}
 	return s.startChecked(q, p.State.dirs, func(q agentRequest, dir string) error {
 		var stop func() bool

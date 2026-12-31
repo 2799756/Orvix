@@ -575,7 +575,12 @@ function setup() {
     relink: id => { state.targetProject.value = id; chat.relink() },
   }
   const api = createApi(state)
-  const sideTools = createSideChat(state,api,()=>chat.closeSubtaskDrawer())
+  const sideTools = createSideChat(state, api, () => chat.closeSubtaskDrawer(), () => {
+    const s = state.active.value
+    if (!s) return ''
+    const explicit = s.Lead === 'Claude Code' ? s.ClaudeModel : s.Lead === 'Antigravity' ? s.AgyModel : s.Model
+    return explicit || chat.controls.effectiveModel(s.Lead)
+  })
   const settings = createSettings(state, api)
   const git = createGit(state, api, settings)
   const usage = createUsage(state, api, settings)
