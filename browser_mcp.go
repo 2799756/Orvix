@@ -304,6 +304,9 @@ func (m *browserMCPServer) dispatch(ctx context.Context, req mcpRPCRequest) mcpR
 			if scope.readOnly {
 				tools = nil
 			}
+			if scope.peers != nil && !scope.historyOnly && scope.ctx.Err() == nil {
+				tools = append(tools, peerToolDefs()...)
+			}
 			if !scope.historyOnly {
 				tools = append(tools, secretTool())
 			}
@@ -352,6 +355,17 @@ func (m *browserMCPServer) callTool(ctx context.Context, name string, argsRaw js
 	}
 	textResult := func(s string) map[string]any {
 		return map[string]any{"content": []map[string]any{{"type": "text", "text": s}}, "isError": false}
+	}
+	if name == "orvix_list_agents" || name == "orvix_delegate" {
+		scope, ok := ctx.Value(secretScopeKey{}).(*secretScope)
+		if !ok || scope.historyOnly || scope.peers == nil || scope.ctx.Err() != nil {
+			return nil, fmt.Errorf("当前会话不可派单")
+		}
+		body, err := scope.peers.invoke(ctx, name, argsRaw)
+		if err != nil {
+			return nil, err
+		}
+		return textResult(body), nil
 	}
 	if name == "attachment_read" || name == "attachment_frame" {
 		scope, ok := ctx.Value(secretScopeKey{}).(*secretScope)
@@ -709,6 +723,9 @@ func codexBrowserMCPArgs(cfg *browserMCPConfig, resources *attachmentSet) ([]str
 	args := []string{
 		"-c", "mcp_servers.orvix_browser.url=" + tomlString(cfg.URL),
 		"-c", `mcp_servers.orvix_browser.bearer_token_env_var="ORVIX_BROWSER_MCP_TOKEN"`,
+	}
+	if cfg.Peers {
+		args = append(args, "-c", "mcp_servers.orvix_browser.tool_timeout_sec=14400")
 	}
 	// 仅免除本轮内置只读附件工具的二次审批。调用时仍校验 scope 和附件编号。
 	if resources != nil {

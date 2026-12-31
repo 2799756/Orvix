@@ -256,11 +256,6 @@
   border: 1px solid var(--line-strong);
   background: var(--input-bg);
   box-shadow: var(--shadow-inset);
-  transition: border-color .13s ease, box-shadow .13s ease;
-}
-.browserUrlForm:focus-within {
-  border-color: var(--line-bright);
-  box-shadow: var(--focus-ring);
 }
 .browserUrlIcon {
   width: 13px;
@@ -282,11 +277,6 @@
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
-}
-@media (forced-colors: none) {
-  .browserUrlInput:is(:focus, :focus-visible) {
-    outline: none;
-  }
 }
 .browserToolBtn.active {
   background: var(--blue-soft);

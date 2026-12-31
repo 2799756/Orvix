@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -80,6 +82,34 @@ func TestBrowserPrintLayout(t *testing.T) {
 	}
 }
 
+func TestBrowserControllerTimeoutSlowFirst(t *testing.T) {
+	var callbacks []*browserComHandler
+	vtbl := &[128]uintptr{}
+	vtbl[3] = syscall.NewCallback(func(_, _ uintptr, h *browserComHandler) uintptr {
+		callbacks = append(callbacks, h)
+		return 0
+	})
+	b := &browserShell{currentChat: 1, env: &shellComObj{vtbl: vtbl}, creating: make(map[*browserComHandler]struct{})}
+	results := 0
+	b.createTab(1, true, "about:blank", func(_ *browserTab, err error) { results++ })
+	tab := b.tabs[0]
+	tab.createTimer.Stop()
+	b.expireController(tab, true)
+	tab.createTimer.Stop()
+	onBrowserCtrlCompleted(callbacks[1], 0x80004005, nil)
+	if callbacks[0].tab != tab || tab.closing || results != 0 {
+		t.Error("重试失败不应丢弃尚未返回的首次创建")
+	}
+	b.expireController(tab, false)
+	if callbacks[0].tab != nil {
+		t.Error("总超时后迟到回调不应继续持有标签")
+	}
+	onBrowserCtrlCompleted(callbacks[0], 0, nil)
+	if results != 1 || !tab.closing || len(b.creating) != 0 {
+		t.Error("重试回调先返回时仍需按总时限清理")
+	}
+}
+
 func TestBrowserControllerTimeout(t *testing.T) {
 	var callbacks []*browserComHandler
 	vtbl := &[128]uintptr{}
@@ -95,7 +125,7 @@ func TestBrowserControllerTimeout(t *testing.T) {
 		t.Fatal("控制器创建未设置超时")
 	}
 	tab.createTimer.Stop()
-	b.expireController(callbacks[0], true)
+	b.expireController(tab, true)
 	if len(callbacks) != 2 || len(b.tabs) != 1 || b.tabs[0] != tab || tab.createTimer == nil {
 		t.Fatal("重试应复用原标签并重新计时")
 	}
@@ -104,7 +134,7 @@ func TestBrowserControllerTimeout(t *testing.T) {
 		t.Fatal("旧回调干扰重试")
 	}
 	tab.createTimer.Stop()
-	b.expireController(callbacks[1], false)
+	b.expireController(tab, false)
 	onBrowserCtrlCompleted(callbacks[1], 1, nil)
 	if len(results) != 1 || results[0] == nil || len(b.creating) != 0 || len(b.tabs) != 0 || !tab.closing || !b.view(1).paneOpen || b.view(1).agentTab != "" {
 		t.Fatal("超时后应清除标签、保留提示面板并只报告一次失败")
@@ -112,7 +142,7 @@ func TestBrowserControllerTimeout(t *testing.T) {
 	b.createTab(1, true, "about:blank", func(_ *browserTab, err error) { results = append(results, err) })
 	next := b.tabs[0]
 	b.deleteChat(1)
-	b.expireController(callbacks[2], true)
+	b.expireController(next, true)
 	onBrowserCtrlCompleted(callbacks[2], 1, nil)
 	if next.createTimer != nil || len(callbacks) != 3 || len(results) != 2 || len(b.tabs) != 0 {
 		t.Fatal("删除后不得重试或恢复标签")
@@ -120,7 +150,7 @@ func TestBrowserControllerTimeout(t *testing.T) {
 	b.createTab(2, true, "about:blank", func(_ *browserTab, err error) { results = append(results, err) })
 	background := b.tabs[0]
 	onBrowserCtrlCompleted(callbacks[3], 1, nil)
-	b.expireController(callbacks[3], true)
+	b.expireController(background, true)
 	if len(callbacks) != 4 || len(results) != 3 || results[2] == nil || background.createTimer != nil || b.view(2).paneOpen || len(b.tabs) != 0 {
 		t.Fatal("后台创建失败应停止计时并清除标签")
 	}
@@ -143,6 +173,47 @@ func TestBrowserChatDeleteDuringCreation(t *testing.T) {
 	onBrowserCtrlCompleted(h, 0, nil)
 	if len(b.creating) != 0 || b.views[1] != nil {
 		t.Fatal("迟到的回调未清理或恢复了已删除对话")
+	}
+}
+
+func TestBrowserChatFocusHTTP(t *testing.T) {
+	bridge := newBrowserBridge("", nil)
+	d := dashboard{browser: bridge}
+	bridge.sendFn = func(cmd shellDirective) error {
+		var req browserShellReq
+		if err := json.Unmarshal(cmd.Payload, &req); err != nil {
+			return err
+		}
+		if req.Op != "focusChat" || req.ChatID != 1798691204592 || req.FocusSeq != 1798691204592001 || req.Agent {
+			t.Fatalf("聚焦请求归属或顺序错误: %+v", req)
+		}
+		raw, _ := json.Marshal(shellOutbound{Kind: "resp", ID: cmd.ID, Result: json.RawMessage(`{"chatId":1798691204592}`)})
+		bridge.handleShellFrame(raw)
+		return nil
+	}
+	r := httptest.NewRequest("POST", "/api/browser/action", strings.NewReader(`{"op":"focusChat","chatId":1798691204592,"focusSeq":1798691204592001}`))
+	res, err := d.handleBrowserAction(r)
+	raw, _ := json.Marshal(res)
+	if err != nil || string(raw) != `{"chatId":1798691204592}` {
+		t.Fatalf("未收到直接确认: %s %v", raw, err)
+	}
+}
+
+func TestBrowserChatFocusOrder(t *testing.T) {
+	b := &browserShell{}
+	const chat = 1798691204592
+	for _, req := range []browserShellReq{
+		{ChatID: chat, FocusSeq: 12},
+		{ChatID: chat, FocusSeq: 12},
+		{ChatID: 1, FocusSeq: 11},
+		{ChatID: 2, FocusSeq: 12},
+		{ChatID: 3, FocusSeq: 13, Agent: true},
+	} {
+		req.Op = "focusChat"
+		b.handleOp(0, req)
+		if b.currentChat != chat || b.focusSeq != 12 {
+			t.Fatalf("旧请求切回了对话 %d", b.currentChat)
+		}
 	}
 }
 
@@ -206,6 +277,59 @@ func TestBrowserChatIsolation(t *testing.T) {
 	b.handleOp(0, browserShellReq{Op: "closeTab", ChatID: 1, Agent: true, TabID: "A"})
 	if tab, err := b.requestTab(browserShellReq{ChatID: 1, Agent: true}); err != nil || tab != nil {
 		t.Fatal("无所属标签时不可回退到公共页")
+	}
+}
+
+func TestBrowserClosePaneDuringTabRelease(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	parent := w.CreateWindowEx(0, u("STATIC"), nil, w.WS_POPUP, 0, 0, 1200, 800, 0, 0, 0, nil)
+	if parent == 0 {
+		t.Fatal("测试窗口创建失败")
+	}
+	defer w.DestroyWindow(parent)
+	b := newBrowserShell(&uiShell{hwnd: parent})
+	b.currentChat = 1
+	v := b.view(1)
+	tab := &browserTab{shell: b, owner: 1, id: "page"}
+	b.tabs = []*browserTab{tab}
+	v.selectTab(tab, false)
+	layout := browserShellReq{Op: "layout", ChatID: 1, Visible: true, PaneOpen: true, ClientWidth: 1200, ClientHeight: 800, Left: 700, Right: 1200, Bottom: 800}
+	b.handleOp(0, layout)
+	shown := func() bool { return w.GetWindowLong(b.hostHWND, w.GWL_STYLE)&w.WS_VISIBLE != 0 }
+	if !shown() {
+		t.Fatal("网页宿主未显示")
+	}
+	b.handleOp(0, browserShellReq{Op: "closePane", ChatID: 2})
+	if !shown() || !v.paneOpen {
+		t.Fatal("其他对话误关当前面板")
+	}
+	tab.closing = true
+	b.handleOp(0, browserShellReq{Op: "layout", ChatID: 1})
+	if shown() || b.layoutVisible {
+		t.Error("标签释放期间未隐藏网页宿主")
+	}
+	b.pickerActive = true
+	closePane := browserShellReq{Op: "closePane", ChatID: 1}
+	b.handleOp(0, closePane)
+	if shown() || v.paneOpen || !v.collapsed || b.pickerActive {
+		t.Error("首次关闭未收起面板或未退出点选")
+	}
+	b.removeTabRef(tab.id)
+	next := &browserTab{shell: b, owner: 1, id: "next"}
+	b.tabs = []*browserTab{next}
+	v.selectTab(next, true)
+	b.handleOp(0, layout)
+	if shown() {
+		t.Error("迟到布局重新显示已收起的网页")
+	}
+	b.handleOp(0, browserShellReq{Op: "openPane", ChatID: 1})
+	if !shown() {
+		t.Error("重新展开未恢复网页")
+	}
+	b.handleOp(0, closePane)
+	if shown() || v.paneOpen {
+		t.Error("再次收起后网页残留")
 	}
 }
 

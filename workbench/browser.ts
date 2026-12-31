@@ -197,22 +197,38 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   let paneRevision = 0
   let closingRevision = 0
   // 聚焦走 WebMessage，操作走 HTTP。等宿主回传当前对话再重发明确被拒的请求。
-  let focusPending: Promise<void> | undefined
-  let finishFocus: (() => void) | undefined
+  let focusSeq = 0
+  let focusPending: Promise<boolean> | undefined
+  let finishFocus: ((confirmed?: boolean) => void) | undefined
   function refocus(chatId: number) {
-    if (!focusPending) {
-      focusPending = new Promise<void>(resolve => {
-        const timer = setTimeout(() => finishFocus?.(), 1000)
-        finishFocus = () => {
-          clearTimeout(timer)
-          finishFocus = undefined
-          focusPending = undefined
-          resolve()
-        }
-      })
-      frameAction('browserFocus', { chatId })
+    if (focusPending) return focusPending
+    const seq = focusSeq
+    let confirming = false
+    // WebMessage 或 SSE 丢失时，通过操作通道直接取得宿主确认。
+    const confirm = async () => {
+      if (focusPending !== pending || confirming) return
+      confirming = true
+      try {
+        const reply = await apiRequest<{chatId:number}>('/api/browser/action', 'POST', { op: 'focusChat', chatId, focusSeq: seq })
+        if (focusPending === pending) finishFocus?.(reply?.chatId === chatId)
+      } catch {
+        if (focusPending === pending) finishFocus?.()
+      }
     }
-    return focusPending
+    const pending = new Promise<boolean>(resolve => {
+      const fallback = setTimeout(confirm, 1500)
+      const timer = setTimeout(() => finishFocus?.(), 8000)
+      finishFocus = (confirmed = false) => {
+        clearTimeout(fallback)
+        clearTimeout(timer)
+        finishFocus = undefined
+        focusPending = undefined
+        resolve(confirmed)
+      }
+    })
+    focusPending = pending
+    if (!frameAction('browserFocus', { chatId, focusSeq })) void confirm()
+    return pending
   }
   if (getCurrentScope()) onScopeDispose(() => {
     ++paneRevision
@@ -233,7 +249,8 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
     browserUrlInput.value = ''
     browserState.value = emptyBrowser()
     lastLayoutKey = ''
-    frameAction('browserFocus', { chatId })
+    focusSeq = Math.max(Date.now() * 1000, focusSeq + 1)
+    frameAction('browserFocus', { chatId, focusSeq })
   }, { immediate: true, flush: 'sync' })
 
   // 统一调用主进程内置浏览器控制接口，在纯前端预览模式下自动降级为本地模拟状态。
@@ -249,8 +266,9 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
     try {
       const result = await send().catch(async e => {
         if (revision !== paneRevision || !framed.value || e?.message !== '当前对话已切换') throw e
-        await refocus(chatId)
+        const confirmed = await refocus(chatId)
         if (revision !== paneRevision) return null
+        if (!confirmed) throw new Error('浏览器未能同步当前对话，请重试')
         return send()
       })
       if (revision !== paneRevision) return null
@@ -335,7 +353,7 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   // 接收 SSE 推送的浏览器最新状态。
   function receiveBrowserState(next: BrowserState) {
     if (next?.chatId != null && next.chatId !== state.current.value) return
-    if (next?.chatId === state.current.value) finishFocus?.()
+    if (next?.chatId === state.current.value) finishFocus?.(true)
     // 只有宿主主动推送的打开事件能自动展开，普通操作的返回值只更新标签。
     if (next?.open && !closingRevision && !browserState.value.open && !browserOpen.value) {
       browserOpen.value = true

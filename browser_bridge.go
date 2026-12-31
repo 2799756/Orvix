@@ -17,6 +17,7 @@ import (
 
 // browserMCPConfig 保存单轮对话透传给外部 CLI 的内置浏览器 MCP 连接参数，绝不写入日志或磁盘历史。
 type browserMCPConfig struct {
+	Peers       bool
 	SecretOnly  bool
 	URL         string
 	Token       string
@@ -348,6 +349,7 @@ func (d *dashboard) handleBrowserAction(r *http.Request) (any, error) {
 	}
 	var q struct {
 		ChatID     int    `json:"chatId"`
+		FocusSeq   int64  `json:"focusSeq"`
 		Op         string `json:"op"`
 		TabID      string `json:"tabId"`
 		URL        string `json:"url"`
@@ -389,10 +391,10 @@ func (d *dashboard) handleBrowserAction(r *http.Request) (any, error) {
 			"url":     shot.URL,
 			"title":   shot.Title,
 		}, nil
-	case "openPane", "closePane", "open", "navigate", "newTab", "selectTab", "closeTab",
+	case "focusChat", "openPane", "closePane", "open", "navigate", "newTab", "selectTab", "closeTab",
 		"back", "forward", "reload", "stop", "devtools", "startPicker", "stopPicker", "logs", "clearLogs", "status":
 		req := browserShellReq{
-			Op: q.Op, ChatID: q.ChatID,
+			Op: q.Op, ChatID: q.ChatID, FocusSeq: q.FocusSeq,
 			TabID:      q.TabID,
 			URL:        q.URL,
 			NewTab:     q.NewTab,

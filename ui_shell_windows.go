@@ -547,19 +547,27 @@ func packWebViewColor(a, r, g, b byte) uint32 {
 	return uint32(a) | uint32(r)<<8 | uint32(g)<<16 | uint32(b)<<24
 }
 
+// WebView2 事件参数的第一个属性为 URI 或 Source，由调用方释放字符串。
+func shellEventURI(args *shellComObj) string {
+	var ptr *uint16
+	result, _, _ := syscall.SyscallN(args.vtbl[3], uintptr(unsafe.Pointer(args)), uintptr(unsafe.Pointer(&ptr)))
+	if ptr == nil {
+		return ""
+	}
+	defer windows.CoTaskMemFree(unsafe.Pointer(ptr))
+	if int32(result) < 0 {
+		return ""
+	}
+	return windows.UTF16PtrToString(ptr)
+}
+
 func onPermissionRequested(this *shellHandler, sender uintptr, args *shellComObj) uintptr {
 	s := this.shell
 	if args == nil {
 		return 0
 	}
 	argsPtr := uintptr(unsafe.Pointer(args))
-	var uriPtr *uint16
-	syscall.SyscallN(args.vtbl[3], argsPtr, uintptr(unsafe.Pointer(&uriPtr)))
-	uri := ""
-	if uriPtr != nil {
-		uri = windows.UTF16PtrToString(uriPtr)
-		windows.CoTaskMemFree(unsafe.Pointer(uriPtr))
-	}
+	uri := shellEventURI(args)
 	var kind uint32
 	syscall.SyscallN(args.vtbl[4], argsPtr, uintptr(unsafe.Pointer(&kind)))
 	// 仅允许同源页面读取剪贴板，支持自定义右键菜单的粘贴功能。
@@ -574,13 +582,7 @@ func onNewWindowRequested(this *shellHandler, sender uintptr, args *shellComObj)
 		return 0
 	}
 	argsPtr := uintptr(unsafe.Pointer(args))
-	var uriPtr *uint16
-	syscall.SyscallN(args.vtbl[3], argsPtr, uintptr(unsafe.Pointer(&uriPtr)))
-	uri := ""
-	if uriPtr != nil {
-		uri = windows.UTF16PtrToString(uriPtr)
-		windows.CoTaskMemFree(unsafe.Pointer(uriPtr))
-	}
+	uri := shellEventURI(args)
 	syscall.SyscallN(args.vtbl[6], argsPtr, 1) // put_Handled(true)
 	if strings.HasPrefix(uri, "http://") || strings.HasPrefix(uri, "https://") {
 		go func() { _ = openURL(uri) }()
@@ -632,13 +634,7 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 		return 0
 	}
 	argsPtr := uintptr(unsafe.Pointer(args))
-	var srcPtr *uint16
-	syscall.SyscallN(args.vtbl[3], argsPtr, uintptr(unsafe.Pointer(&srcPtr)))
-	src := ""
-	if srcPtr != nil {
-		src = windows.UTF16PtrToString(srcPtr)
-		windows.CoTaskMemFree(unsafe.Pointer(srcPtr))
-	}
+	src := shellEventURI(args)
 	if !sameShellOrigin(src, s.origin) {
 		return 0
 	}
@@ -661,6 +657,7 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 		ClientWidth  int32      `json:"clientWidth"`
 		ClientHeight int32      `json:"clientHeight"`
 		ChatID       int        `json:"chatId"`
+		FocusSeq     int64      `json:"focusSeq"`
 		PaneOpen     bool       `json:"paneOpen"`
 		Left         int32      `json:"left"`
 		Top          int32      `json:"top"`
@@ -678,7 +675,7 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 		}
 	case "browserFocus":
 		if s.browser != nil {
-			s.browser.enqueue(0, browserShellReq{Op: "focusChat", ChatID: q.ChatID})
+			s.browser.enqueue(0, browserShellReq{Op: "focusChat", ChatID: q.ChatID, FocusSeq: q.FocusSeq})
 		}
 	case "browserLayout":
 		if s.browser != nil {
@@ -867,96 +864,6 @@ func (s *uiShell) releaseCOM() {
 		syscall.SyscallN(s.webview.vtbl[2], uintptr(unsafe.Pointer(s.webview)))
 		s.webview = nil
 	}
-}
-
-// shellFrameInsets 计算窗口左右与底部的系统不可见缩放框厚度，按当前 DPI 换算。
-func shellFrameInsets(h w.HWND) (int32, int32) {
-	dpi := int32(96)
-	if procGetDpiForWindow.Find() == nil {
-		if d, _, _ := procGetDpiForWindow.Call(uintptr(h)); d > 0 {
-			dpi = int32(d)
-		}
-	}
-	if procGetSysMetricsForDpi.Find() == nil {
-		fx, _, _ := procGetSysMetricsForDpi.Call(32, uintptr(dpi))  // SM_CXFRAME
-		fy, _, _ := procGetSysMetricsForDpi.Call(33, uintptr(dpi))  // SM_CYFRAME
-		pad, _, _ := procGetSysMetricsForDpi.Call(92, uintptr(dpi)) // SM_CXPADDEDBORDER
-		return int32(fx + pad), int32(fy + pad)
-	}
-	pad := w.GetSystemMetrics(92)
-	return w.GetSystemMetrics(32) + pad, w.GetSystemMetrics(33) + pad
-}
-
-// 只允许本机窗口接口转发以下操作，接收端使用同一映射投递消息。
-func shellFrameMessage(op, dir string) (uint32, uintptr) {
-	switch op {
-	case "drag":
-		return shellDragMsg, 0
-	case "minimize":
-		return shellMinMsg, 0
-	case "toggle":
-		return shellToggleMsg, 0
-	case "resize":
-		if hit := shellResizeHit(dir); hit != 0 {
-			return shellResizeMsg, hit
-		}
-	}
-	return 0, 0
-}
-
-// shellResizeHit 将前端顶部缩放方向映射为 Win32 命中测试码。
-func shellResizeHit(dir string) uintptr {
-	switch dir {
-	case "top":
-		return w.HTTOP
-	case "topLeft":
-		return w.HTTOPLEFT
-	case "topRight":
-		return w.HTTOPRIGHT
-	default:
-		return 0
-	}
-}
-
-// shellHitTest 计算无边框窗口边缘缩放热区，最大化时全交由客户区。
-func shellHitTest(h w.HWND, s *uiShell, x, y int32) uintptr {
-	if w.IsZoomed(h) || s == nil {
-		return w.HTCLIENT
-	}
-	var rc w.RECT
-	w.GetWindowRect(h, &rc)
-	fx, fy := shellFrameInsets(h)
-	topEdge := max(int32(4), s.px(4))
-	corner := max(s.px(12), fx+s.px(6))
-	onL := x < rc.Left+fx
-	onR := x >= rc.Right-fx
-	onT := y < rc.Top+topEdge
-	onB := y >= rc.Bottom-fy
-	if (onT || onL) && y < rc.Top+corner && x < rc.Left+corner {
-		return w.HTTOPLEFT
-	}
-	if (onT || onR) && y < rc.Top+corner && x >= rc.Right-corner {
-		return w.HTTOPRIGHT
-	}
-	if (onB || onL) && y >= rc.Bottom-corner && x < rc.Left+corner {
-		return w.HTBOTTOMLEFT
-	}
-	if (onB || onR) && y >= rc.Bottom-corner && x >= rc.Right-corner {
-		return w.HTBOTTOMRIGHT
-	}
-	if onT {
-		return w.HTTOP
-	}
-	if onB {
-		return w.HTBOTTOM
-	}
-	if onL {
-		return w.HTLEFT
-	}
-	if onR {
-		return w.HTRIGHT
-	}
-	return w.HTCLIENT
 }
 
 // shellWndProc 处理无边框宿主窗口的非客户区计算、8 向缩放、深浅背景与释放。
