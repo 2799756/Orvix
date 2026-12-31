@@ -85,6 +85,15 @@ button.sideSectionHead:hover { color: var(--ink); background: var(--surface-hove
 .filterTrigger svg { width: 13px; height: 13px; }
 .filterTrigger:hover, .filterTrigger.active { background: var(--surface-hover); color: var(--ink); }
 .filterTrigger.active { color: var(--blue); background: var(--selected); }
+.sessionQueryChip {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
+  margin: 2px 6px 6px; padding: 5px 8px; max-width: calc(100% - 12px);
+  border-radius: var(--radius-sm); background: var(--selected); color: var(--ink-2);
+  font-size: var(--fs-xs);
+}
+.sessionQueryChip span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sessionQueryChip svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.sessionQueryChip:hover { color: var(--ink); background: var(--surface-hover); }
 
 .projectTree .sideSectionHead { width: 100%; padding-inline: 8px 2px; }
 .standaloneGroup .sessionList { margin-left: 0; padding-left: 0; border: 0; }

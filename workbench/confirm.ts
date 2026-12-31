@@ -3,14 +3,19 @@ import { ref } from 'vue'
 // 跟踪原生模态确认框开启状态，便于在桌面壳中自动暂隐右侧原生 WebView2。
 export const confirmOpen = ref(false)
 
-type QueuedNotice = {
+type DialogOption = { label: string; checked: boolean }
+type DialogRequest = {
   title: string
   message: string
   actionLabel: string
+  cancelLabel: string
+  danger?: boolean
+  option?: DialogOption
+  noticeKey?: string
   resolve: (accepted: boolean) => void
 }
 
-const noticeQueue: QueuedNotice[] = []
+const noticeQueue: DialogRequest[] = []
 let activeNoticeKey = ''
 
 function dialogElements() {
@@ -25,113 +30,84 @@ function dialogElements() {
 }
 
 function drainNoticeQueue() {
-  if (!noticeQueue.length) return
-  const next = noticeQueue.shift()!
-  void openNoticeNow(next)
+  const next = noticeQueue.shift()
+  if (next) openDialog(next)
 }
 
-function openNoticeNow(item: QueuedNotice) {
+// 确认操作不能延迟执行，只有宿主通知可以排队。
+function openDialog(item: DialogRequest) {
   const els = dialogElements()
-  if (!els || els.dialog.open || els.dialog.onclose) {
-    if (els) noticeQueue.unshift(item)
-    else item.resolve(false)
+  if (!els) {
+    item.resolve(false)
+    for (const pending of noticeQueue.splice(0)) pending.resolve(false)
     return
   }
   const { dialog, titleEl, msgEl, cancelBtn, acceptBtn } = els
-  activeNoticeKey = item.title + '\0' + item.message
+  if (dialog.open || dialog.onclose) {
+    if (!item.noticeKey) item.resolve(false)
+    else noticeQueue.unshift(item)
+    return
+  }
+
+  activeNoticeKey = item.noticeKey || ''
   titleEl.textContent = item.title
   msgEl.textContent = item.message
   if (cancelBtn) {
-    if (item.actionLabel) {
-      cancelBtn.hidden = false
-      cancelBtn.textContent = '知道了'
-    } else {
-      cancelBtn.hidden = true
-      cancelBtn.textContent = '取消'
-    }
+    cancelBtn.hidden = !item.cancelLabel
+    cancelBtn.textContent = item.cancelLabel || '取消'
   }
-  acceptBtn.className = 'primaryBtn'
-  acceptBtn.textContent = item.actionLabel || '知道了'
+  const option = item.option
+  let box: HTMLInputElement | undefined
+  if (option) {
+    const label = document.createElement('label')
+    box = document.createElement('input')
+    box.type = 'checkbox'
+    box.checked = option.checked
+    label.append(box, document.createTextNode(option.label))
+    msgEl.append(label)
+  }
+  acceptBtn.className = item.danger ? 'dangerBtn' : 'primaryBtn'
+  acceptBtn.textContent = item.actionLabel
   dialog.returnValue = ''
-  dialog.onclose = () => {
+  function finish(accepted: boolean) {
     dialog.onclose = null
     activeNoticeKey = ''
     confirmOpen.value = false
-    item.resolve(dialog.returnValue === 'accept')
+    if (accepted && option && box) option.checked = box.checked
+    item.resolve(accepted)
     void Promise.resolve().then(drainNoticeQueue)
   }
+  dialog.onclose = () => finish(dialog.returnValue === 'accept')
   confirmOpen.value = true
   try {
     dialog.showModal()
-    if (!item.actionLabel) acceptBtn.focus?.()
   } catch {
-    dialog.onclose = null
-    activeNoticeKey = ''
-    confirmOpen.value = false
-    item.resolve(false)
+    finish(false)
+    return
   }
+  if (!item.cancelLabel) acceptBtn.focus?.()
 }
 
-// 使用模态对话框隔离底层快捷键，只有明确点击确认才放行。
-export async function confirmAction(title: string, message: string, danger = false, option?:{label:string;checked:boolean}): Promise<boolean> {
-  const els = dialogElements()
-  if (!els || els.dialog.open || els.dialog.onclose) return false
-  const { dialog, titleEl, msgEl, cancelBtn, acceptBtn } = els
-  titleEl.textContent = title
-  msgEl.textContent = message
-  if (cancelBtn) {
-    cancelBtn.hidden = false
-    cancelBtn.textContent = '取消'
-  }
-  if(option){
-    const label=document.createElement('label'),box=document.createElement('input')
-    label.style.display='block'
-    box.type='checkbox'
-    box.onchange=()=>option.checked=box.checked
-    label.append(box,document.createTextNode(option.label))
-    msgEl.append(label)
-  }
-  acceptBtn.className = danger ? 'dangerBtn' : 'primaryBtn'
-  acceptBtn.textContent = danger ? title : '确认'
-  dialog.returnValue = ''
-  return new Promise(resolve => {
-    dialog.onclose = () => {
-      dialog.onclose = null
-      confirmOpen.value = false
-      resolve(dialog.returnValue === 'accept')
-      void Promise.resolve().then(drainNoticeQueue)
-    }
-    confirmOpen.value = true
-    try {
-      dialog.showModal()
-    } catch {
-      dialog.onclose = null
-      confirmOpen.value = false
-      resolve(false)
-    }
-  })
+export function confirmAction(title: string, message: string, danger = false, option?: DialogOption): Promise<boolean> {
+  return new Promise(resolve => openDialog({
+    title, message, danger, option, resolve,
+    actionLabel: danger ? title : '确认', cancelLabel: '取消',
+  }))
 }
 
-// 复用统一玻璃对话框展示宿主提示，自动排队去重并在关闭后继续弹出后续消息。
 export function showNoticeDialog(title: string, message: string, actionLabel = ''): Promise<boolean> {
-  const cleanTitle = title.trim() || '提示'
-  const cleanMessage = message.trim()
-  if (!cleanMessage) return Promise.resolve(false)
-  const key = cleanTitle + '\0' + cleanMessage
-  if (key === activeNoticeKey || noticeQueue.some(item => item.title + '\0' + item.message === key)) {
+  title = title.trim() || '提示'
+  message = message.trim()
+  actionLabel = actionLabel.trim()
+  const noticeKey = title + '\0' + message
+  if (!message || activeNoticeKey === noticeKey || noticeQueue.some(item => item.noticeKey === noticeKey)) {
     return Promise.resolve(false)
   }
   return new Promise(resolve => {
-    const item: QueuedNotice = { title: cleanTitle, message: cleanMessage, actionLabel: actionLabel.trim(), resolve }
-    const els = dialogElements()
-    if (!els) {
-      resolve(false)
-      return
-    }
-    if (els.dialog.open || els.dialog.onclose) {
-      noticeQueue.push(item)
-      return
-    }
-    openNoticeNow(item)
+    noticeQueue.push({
+      title, message, noticeKey, resolve,
+      actionLabel: actionLabel || '知道了', cancelLabel: actionLabel ? '知道了' : '',
+    })
+    if (!activeNoticeKey && noticeQueue.length === 1) drainNoticeQueue()
   })
 }

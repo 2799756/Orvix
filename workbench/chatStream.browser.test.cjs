@@ -6,6 +6,12 @@ const runBrowser = require('node:util').promisify(require('node:child_process').
 const {pathToFileURL} = require('node:url')
 
 const scenarios = {
+  nativeCommands: 'Antigravity 原生命令补全、参数透传和重复发送保护',
+  completion: '自动验收后显示累计耗时，展开步骤保留原交付和复测结果',
+  followSmall: '深色窄窗排队消息回滚、重复点击防护和输入上限提示',
+  historySearch: '历史搜索按项目和字段切换，侧栏筛选回焦且保留草稿',
+  historySmall: '深色窄窗历史搜索与正文失败恢复',
+  copy: '回复复制保留邮件换行和完整代码，右键复制 Markdown 原文',
   clear: '窄窗清空上下文保留历史、输入焦点和分隔线，重复操作不发请求',
   runPS: '窄窗多行 PowerShell 可执行，管理员操作可取消并恢复焦点',
   steer: '引导确认后立即显示新回复，运行和完成时各段独立折叠',
@@ -116,7 +122,7 @@ async function checkDraft(){
 }
 
 async function checkStream(scenario) {
-  const narrow=scenario==='clear'||scenario==='timeout'||scenario==='narrow'||scenario==='steerOnlyBefore'||scenario==='runPS'
+  const narrow=['historySmall','followSmall','clear','timeout','narrow','steerOnlyBefore','runPS'].includes(scenario)
   const exe = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)']].filter(Boolean)
     .flatMap(root => ['Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe'].map(p => path.join(root,p)))
     .find(p => fs.existsSync(p))
@@ -145,6 +151,210 @@ async function checkStream(scenario) {
     await wait()
   }
   async function check(){
+    if (${scenario==='nativeCommands'}) {
+      document.head.appendChild(document.createElement('style')).textContent='.suggestMenu{transition:none!important;opacity:1!important;transform:none!important}'
+      const candidate=()=>q('.suggestMenu:not(.popUp-leave-active) .suggestRow')
+      session.Status='已完成'
+      await push()
+      const editor=reachable(q('.composerInput'),'输入框')
+      const input=async text=>{
+        editor.focus()
+        editor.value=text
+        editor.dispatchEvent(new Event('input',{bubbles:true}))
+        await wait()
+      }
+      const key=key=>editor.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}))
+      await input('/swarm')
+      if(q('.suggestRow'))throw Error('Codex 误显示 Swarm')
+      session.Lead='Antigravity'
+      session.AgyModel='gemini-helium'
+      receiveWorkspace({Chats:[structuredClone(session)],State:{Projects:[{ID:'p',Name:'Orvix'}]},AgyCatalog:{Models:['gemini-helium'],DefaultModel:'gemini-helium'},Selected:21})
+      await wait()
+      for(const name of ['/teamwork','/run-workflow','/swarm']){
+        await input(name.slice(0,-1))
+        const row=reachable(candidate(),name)
+        if(!row.textContent.includes(name))throw Error('候选错误 '+name)
+        if(name==='/teamwork')row.click()
+        else key(name==='/swarm'?'Enter':'Tab')
+        await wait()
+        if(editor.value!==name+' '||document.activeElement!==editor||candidate())throw Error('补全失败 '+name)
+      }
+      if(commands.some(c=>c.Action==='send'))throw Error('补全时误发送')
+      const prompt='/swarm 对比 A  B\\n保留参数'
+      await input(prompt)
+      key('Enter')
+      key('Enter')
+      await wait()
+      const sent=commands.filter(c=>c.Action==='send')
+      if(sent.length!==1||sent[0].Request.Prompt!==prompt||!sent[0].Request.NativeCommand)throw Error('原生命令发送异常 '+JSON.stringify(sent)+' '+q('.sendBtn').title)
+      session.SendID=sent[0].SendID
+      session.Messages.push({User:true,Body:prompt,Label:'你'})
+      await push()
+      session.Status='失败'
+      session.Messages.push({Body:'当前 Antigravity 会话未提供 /swarm',Label:'失败'})
+      await push()
+      key('ArrowUp')
+      await wait()
+      if(editor.value!==prompt||document.activeElement!==editor||commands.filter(c=>c.Action==='send').length!==1)throw Error('失败后无法回填原命令')
+      document.title='OK'
+      return
+    }
+    if (${scenario==='completion'}) {
+      session.Started=Date.now()-1017000
+      session.Progress='Codex · 验收未通过，继续处理'
+      await push()
+      const editor=reachable(q('.composerInput'),'消息输入框')
+      editor.focus()
+      session.Finish={At:session.Started+1017000,Millis:1017000,Checking:true}
+      await push()
+      session.Messages.push({Label:'Codex · 回答',Body:'已修复额度解析。\\n\\n---\\n\\n**自动验收续做**\\n\\n专项复测通过。',
+        Millis:session.Finish.Millis,At:session.Finish.At,Activities:[{ID:'check',Kind:'stage',Title:'验收未通过，继续处理',Status:'done'}]})
+      Object.assign(session,{Status:'已完成',Finish:null})
+      await push()
+      const canvas=q('.chatCanvas')
+      const toggle=reachable(q('.replyToggle'),'累计用时')
+      if(!canvas.innerText.includes('工作了 16 分 57 秒')||document.activeElement!==editor)throw Error('累计时长或焦点异常 '+canvas.innerText)
+      toggle.click()
+      await wait()
+      for(const text of ['已修复额度解析','专项复测通过','自动验收续做']){
+        if(canvas.innerText.split(text).length!==2)throw Error('交付正文重复或丢失 '+text)
+      }
+      document.title='OK'
+      return
+    }
+    if (${scenario==='followSmall'}) {
+      session.Follows=[{ID:33,Prompt:'排队中的消息',Paused:false}]
+      await push()
+      let fail
+      const original=window.workbenchCommand
+      window.workbenchCommand=cmd=>cmd.Action==='cancelFollow'
+        ? new Promise((_,reject)=>{fail=reject}) : original(cmd)
+      const editor=q('.composerInput')
+      const edit=reachable(q('.followRow button'),'移回输入框')
+      edit.click();await wait()
+      if(!edit.disabled||!q('.followRemove').disabled||editor.value!=='排队中的消息')throw Error('移回期间队列仍可操作')
+      fail(Error('队列已更新'));await wait()
+      if(edit.disabled||editor.value||!q('.followRow'))throw Error('失败后未恢复输入框和待处理消息')
+      const type=async count=>{
+        editor.focus()
+        editor.value='文'.repeat(count)
+        editor.dispatchEvent(new Event('input',{bubbles:true}))
+        await wait()
+        if(document.activeElement!==editor||editor.value.length!==count)throw Error('输入内容或焦点丢失')
+        reachable(q('.sendBtn'),'输入区主按钮')
+      }
+      await type(3600)
+      if(reachable(q('.composerCount'),'剩余字数').textContent.trim()!=='剩余 400')throw Error('剩余字符数错误')
+      await type(4000)
+      if(q('.composerCount').textContent.trim()!=='已达上限'||editor.maxLength!==4000)throw Error('未正确显示输入上限')
+      await type(20)
+      if(q('.composerCount')||!edit.disabled)throw Error('缩短正文后输入区状态错误')
+      document.title='OK'
+      return
+    }
+    if (${scenario==='historySearch'||scenario==='historySmall'}) {
+      let fail = true
+      window.fetch = async url => {
+        if (!url.startsWith('/api/chat/search')) return new Response('{}')
+        if (fail) return new Response('{}',{status:500})
+        return new Response(JSON.stringify([{ID:22,Snippet:'Portal 登录页面',User:true}]))
+      }
+      const Projects = [{ID:'p',Name:'开发工作台'},{ID:'b',Name:'客户端与移动端体验优化项目'}]
+      const Chats = ['Portal 登录流程','交互细节检查','Portal 回归记录'].map((Title,i) => ({
+        ...session,Title,Project:i?'b':'p',ID:21+i,Status:i===2?'已归档':'已完成',
+      }))
+      receiveWorkspace({Chats,State:{Projects},Models:[],Selected:21})
+      await wait()
+      const type = (el,text) => {el.focus();el.value=text;el.dispatchEvent(new Event('input',{bubbles:true}))}
+      const key = (el,key) => el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}))
+      window.requestAnimationFrame=fn=>setTimeout(()=>fn(performance.now()),16)
+      window.cancelAnimationFrame=clearTimeout
+      const settle = async () => {
+        await wait()
+        document.querySelectorAll('.filterPopover,.paletteCard,.paletteCard *').forEach(el=>el.getAnimations().forEach(a=>a.finish()))
+      }
+      type(q('.composerInput'),'待发送的草稿')
+      if (!${narrow}) {
+        const trigger=reachable(q('.filterTrigger'),'筛选')
+        trigger.click()
+        await settle()
+        const input=reachable(q('.filterPopover input'),'筛选输入框')
+        if(document.activeElement!==input)throw Error('筛选没有自动聚焦')
+        type(input,'交互细节')
+        await wait()
+        if(document.activeElement!==input||q('.composerInput').value!=='待发送的草稿')throw Error('筛选时切走当前会话或输入焦点丢失')
+        key(input,'Enter')
+        await wait()
+        if(document.activeElement!==trigger)throw Error('筛选未回焦')
+        reachable(q('.sessionQueryChip'),'移除筛选').click()
+        await wait()
+        if(q('.sessionQueryChip')||q('.composerInput').value!=='待发送的草稿')throw Error('清除筛选影响草稿')
+      }
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true}))
+      await settle()
+      const input=reachable(q('.paletteInputRow input'),'历史搜索')
+      if(document.activeElement!==input)throw Error('历史搜索焦点丢失')
+      const mode = name => reachable([...document.querySelectorAll('.paletteFilters button')].find(b=>b.textContent===name),name).click()
+      mode('标题')
+      type(input,'Portal')
+      await wait()
+      if(q('.paletteArchived')?.textContent!=='已归档'||document.querySelectorAll('.paletteRow').length!==2)throw Error('标题或归档状态错误')
+      const project=reachable(q('.paletteFilters select'),'项目范围')
+      project.value='b'
+      project.dispatchEvent(new Event('change',{bubbles:true}))
+      await wait()
+      if(document.activeElement!==input||document.querySelectorAll('.paletteRow').length!==1)throw Error('切换项目失败')
+      mode('正文')
+      await wait();await wait();await wait()
+      fail=false
+      reachable(q('.paletteCard .sideEmpty button'),'重试').click()
+      await wait();await wait();await wait()
+      if(!reachable(q('.paletteSnippet'),'正文摘要').textContent.includes('登录页面'))throw Error('未恢复正文')
+      reachable(q('[aria-label="清空关键词"]'),'清空关键词').click()
+      await wait()
+      if(input.value||document.activeElement!==input||project.value!=='b')throw Error('清空关键词影响项目范围或焦点')
+      key(input,'Escape')
+      await wait()
+      if(q('.paletteCard')||q('.composerInput').value!=='待发送的草稿')throw Error('退出搜索影响草稿')
+      document.title='OK'
+      return
+    }
+    if (${scenario==='copy'}) {
+      // 无头浏览器的虚拟时钟不保证连续绘制 Vue 过渡所需的两帧。
+      window.requestAnimationFrame=fn=>setTimeout(()=>fn(performance.now()),16)
+      window.cancelAnimationFrame=clearTimeout
+      document.head.appendChild(document.createElement('style')).textContent='.contextMenu,.msgHoverBar{transition:none!important}'
+      let copied=''
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{copied=text}}})
+      const mail='> Hi Andre,\\n>\\n> **ID** is \`org-123\`.\\n>\\n> Best regards,\\n> Kai'
+      session.Status='已完成'
+      session.Messages.push({Label:'Codex · 回答',Body:mail})
+      await push()
+      const copy=async()=>{
+        const button=q('.replyTools [aria-label="复制"]')
+        button.focus()
+        await wait()
+        reachable(button,'复制').click()
+        await wait()
+        return button
+      }
+      const button=await copy()
+      if(copied!=='Hi Andre,\\n\\nID is org-123.\\n\\nBest regards,\\nKai')throw Error('邮件复制异常 '+JSON.stringify(copied))
+      const r=button.getBoundingClientRect()
+      button.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.left,clientY:r.top}))
+      await wait()
+      await wait()
+      reachable(q('.ctxItem[title="复制 Markdown"]'),'复制 Markdown').click()
+      await wait()
+      if(copied!==mail||q('.ctxItem'))throw Error('原文复制或菜单关闭异常')
+      const code='  a > b && c < d\\n'.repeat(25)+'  end'
+      session.Messages[1].Body='~~~js\\n'+code+'\\n~~~'
+      await push()
+      await copy()
+      if(copied!==code)throw Error('折叠代码复制异常')
+      document.title='OK'
+      return
+    }
     if (${scenario==='clear'}) {
       session.Status='已完成'
       session.Messages[0].Context=true

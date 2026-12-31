@@ -13,22 +13,42 @@ const hintMarker = "<!--orvix:"
 // titleInstruction 仅在首轮请求侧栏标题。
 const titleInstruction = "\n\n[Orvix 界面] 仅在回答末尾另起一行按模板填写会话标题。用用户的语言概括核心目标，突出对象和动作或问题，保留关键技术名，中文 6 至 16 字。省略寒暄、编号、引号和凭据。严格输出格式时跳过。\n" + hintMarker + `{"title":""}-->`
 
-// splitChatTitle 提取末行标题，兼容旧会话返回的界面数据。
 func splitChatTitle(answer string) (body, title string) {
-	i := strings.LastIndex(answer, "\n"+hintMarker)
-	if i < 0 || strings.TrimSpace(answer[:i]) == "" {
-		return answer, ""
+	body, title, _ = splitChatHints(answer)
+	return body, title
+}
+
+// 只解析末尾连续的独立标记行，兼容模型分行输出标题和验收状态。
+func splitChatHints(answer string) (body, title string, report completionReport) {
+	body = answer
+	for {
+		tail := strings.TrimRight(body, " \t\r\n")
+		i := strings.LastIndexByte(tail, '\n')
+		if i < 1 || !strings.HasPrefix(tail[i+1:], hintMarker) {
+			break
+		}
+		raw := strings.TrimSpace(tail[i+1+len(hintMarker):])
+		body = strings.TrimRight(tail[:i], "\r\n")
+		var data struct {
+			Title string
+			completionReport
+		}
+		if len(raw) > 1024 || json.Unmarshal([]byte(strings.TrimSuffix(raw, "-->")), &data) != nil {
+			continue
+		}
+		if title == "" {
+			title = cleanChatTitle(data.Title)
+		}
+		if report.Check == "" && data.Check != "" && strings.HasSuffix(raw, "-->") {
+			report = data.completionReport
+			report.Remaining = activityText(strings.TrimSpace(report.Remaining), 400)
+			report.Attempt = activityText(report.Attempt, 300)
+		}
 	}
-	raw := strings.TrimSpace(answer[i+1+len(hintMarker):])
-	if strings.ContainsAny(raw, "\r\n") {
-		return answer, ""
+	if strings.TrimSpace(body) == "" {
+		return answer, "", completionReport{}
 	}
-	body = strings.TrimRight(answer[:i], "\r\n")
-	var data struct{ Title string }
-	if len(raw) > 1024 || json.Unmarshal([]byte(strings.TrimSuffix(raw, "-->")), &data) != nil {
-		return body, ""
-	}
-	return body, cleanChatTitle(data.Title)
+	return body, title, report
 }
 
 // cleanChatTitle 统一校验原生标题与首轮生成标题，拒绝多行内容和敏感信息。

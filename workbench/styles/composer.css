@@ -109,6 +109,8 @@
   padding: 4px 4px; border-radius: var(--radius-xs); transition: background-color .12s ease;
 }
 .followRow:hover { background: var(--surface-hover); }
+.followRow[aria-busy=true] { background: var(--surface-2); cursor: progress; }
+.followRow[aria-busy=true] .followText { color: var(--muted); }
 .followRow + .followRow { border-top: 1px solid var(--line); border-top-left-radius: 0; border-top-right-radius: 0; }
 .followBadge, .followIndex {
   margin: 2px 5px 0 0; min-width: 20px; line-height: 20px; text-align: center;
@@ -162,6 +164,11 @@
   .composerLeft .directoryPick > span { display: none; }
 }
 .composerRight { margin-left: auto; }
+.composerCount {
+  font-size: var(--fs-xs); font-variant-numeric: tabular-nums;
+  color: var(--muted); margin-inline: 3px; white-space: nowrap;
+}
+.composerCount.full { color: var(--amber); }
 .composerRight .iconBtn { width: 28px; height: 28px; }
 .composerRight .iconBtn svg { width: 16px; height: 16px; }
 
@@ -201,19 +208,12 @@
   background: transparent; box-shadow: none; width: 17px; height: 17px;
 }
 .modelTrigger .agentIcon.sm svg { width: 15px; height: 15px; }
-.modelTrigger .agentIcon.apiIcon,
-.pickerAccountTabs .agentIcon.apiIcon { color: var(--blue); }
 .accountSwitchLabel {
   min-width: 0; max-width: 132px; color: var(--ink); font-weight: 500;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .modelTriggerSep {
   flex: none; color: var(--muted); opacity: .65; font-size: var(--fs-xs);
-}
-.accountSwitchModel {
-  min-width: 0; max-width: 140px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--on-composer); font-size: var(--fs-xs); font-weight: 400; font-family: var(--font-mono);
 }
 .modelTriggerName {
   min-width: 0; max-width: 168px; color: var(--ink-body); font-weight: var(--fw-medium);
@@ -224,7 +224,7 @@
   width: 13px; height: 13px; flex: none; margin-inline: -1px;
   color: var(--amber);
 }
-.modelTrigger .fullAccessShield { width: 14px; height: 14px; flex: none; color: var(--red); }
+.modelTrigger .effortBadge { flex: none; color: var(--muted); font-size: var(--fs-xs); }
 .modelTrigger .chevIcon { width: 12px; height: 12px; flex: none; color: var(--muted); }
 .vendorSub { font-size: var(--fs-xs); color: var(--muted); font-weight: 400; }
 
@@ -305,9 +305,8 @@
 .pickerScroll .accountSwitchRow.active { color: var(--ink); font-weight: var(--fw-semibold); }
 .acctChevron { width: 12px; height: 12px; flex: none; color: var(--muted); }
 [aria-expanded=true] > .acctChevron { transform: rotate(90deg); }
-.pickerAccountName,.pickerAccountHint { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pickerAccountName { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pickerAccountName { text-align: left; flex: 1; }
-.pickerAccountHint { color: var(--muted); max-width: 48%; }
 .pickerStatus { color: var(--amber); }
 .pickerStatus.err { color: var(--red); }
 .accountSwitchRow.snapshot:not(.active) { opacity: .76; }
@@ -354,7 +353,6 @@
 @keyframes pickerSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 .pickerRefreshBtn.spinning svg { animation: pickerSpin .5s var(--ease-apple); }
 
-.pickerApiPane { padding-left: 24px; }
 .pickerList:not(.favMode) .modelOption { padding-left: 29px; min-height: 32px; }
 .pickerList.favMode { padding: 2px 0; }
 .pickerEmptyState {
@@ -380,6 +378,7 @@
   font-size: var(--fs-label); background: transparent; gap: 9px; color: var(--ink-2);
 }
 .pickerRow .modelOptionName { flex: 1; }
+.pickerRow .pickerProfile { max-width: 35%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pickerRow .modelDefault {
   flex: none; font-family: inherit;
   font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45;
@@ -519,7 +518,6 @@
 .permissionOptionRow.full .permissionOptionCheck { color: var(--red); }
 @container workspace (max-width: 560px) {
   .accountSwitchLabel { max-width: 96px; }
-  .accountSwitchModel { max-width: 96px; }
   .modelTriggerName { max-width: 120px; }
 }
 /* 账号标识跟随图标排布，右上角留给状态提示。 */

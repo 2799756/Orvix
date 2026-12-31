@@ -90,7 +90,9 @@ type historyHit struct {
 
 // 每个主会话只返回首条匹配的上下文，顺序与会话内查找一致。
 func (d *dashboard) searchHistory(r *http.Request) ([]historyHit, error) {
-	terms := strings.Fields(strings.ToLower(r.URL.Query().Get("q")))
+	query := r.URL.Query()
+	project := query.Get("project")
+	terms := strings.Fields(strings.ToLower(query.Get("q")))
 	hits := []historyHit{}
 	if len(terms) == 0 {
 		return hits, nil
@@ -103,7 +105,7 @@ func (d *dashboard) searchHistory(r *http.Request) ([]historyHit, error) {
 	d.mu.Unlock()
 	for i := range chats {
 		s := &chats[i]
-		if s.ParentID != 0 || s.Detached {
+		if s.ParentID != 0 || s.Detached || (project != "" && s.Project != project) {
 			continue
 		}
 		if err := r.Context().Err(); err != nil {

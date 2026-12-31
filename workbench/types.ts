@@ -1,5 +1,6 @@
 import type { Ref } from 'vue'
 
+export const agents = ['Codex', 'Claude Code', 'Antigravity']
 export type Status = '等待中' | '超时' | '已停止' | '进行中' | '待确认' | '已完成' | '失败' | '已归档'
 export type OpenerInfo = { key: string; label: string }
 export type ServicePhase = 'stopped' | 'starting' | 'running' | 'restarting' | 'failed'
@@ -183,7 +184,7 @@ export type Stat = {
   Session: number
   ContextSize: number
   ContextUsed: number
-  ContextParts?: {System:number; Chat:number; Tools:number; Attachments:number; BuiltinTools?:number; OrvixTools?:number; OtherMCP?:number}
+  ContextParts?: {System:number; Chat:number; Tools:number; Attachments:number; Instructions?:number; Rules?:number; Definitions?:number; BuiltinTools?:number; OrvixTools?:number; OtherMCP?:number; Calls?:number; Last?:NonNullable<Stat['Tokens']>}
   Tokens: null | {
     inputTokens: number
     outputTokens: number
@@ -216,13 +217,12 @@ export type Review = ReviewRound & {
   Patch: string
   At: number
 }
-export type Relay={Effort?:string;FallbackID?:string;Rotate?:boolean;KeyCount?:number;ExtraKeys?:string[];ID:string;Name:string;Model:string;Base:string;Protocol:string}
 export type NativeChild = { ID:string; Role:string; Model?:string; Status?:string; Unavailable:boolean; Steps?:{At:string; Title:string; Detail:string}[] }
 export type Session = {
+  ChildPermission?: string
   ClaudeChildren?: NativeChild[]
   Suggestion?: string
   Verification?: Verification
-  RelayID?:string
   AwaitingInput?:boolean
   Interaction?: {Agent?:string; TurnPermission:boolean; FileChange?:{Files:ActivityFile[]|null; Total:number}; Questions: {ID:string; Header:string; Question:string; IsOther:boolean; Multi?:boolean; Options:{Label:string; Description:string}[]|null}[]|null}
   CallMillis?: number
@@ -254,6 +254,7 @@ export type Session = {
   AgyModel: string
   Today?: {Start:number; Calls:number; Known:number; Tokens:number; HasUSD:boolean; USD:number}
   Stats?: Stat[]
+  ContextReport?: { Size:number; Used:number; Parts?:Stat['ContextParts'] }
   Detached?: boolean
   ID: number
   Project: string
@@ -390,8 +391,7 @@ export type Packet = {
   SecretRequests?:Record<number,SecretRequest>
   SecretNames?:string[]; SecretError?:string; SecretSeq?:number
   AgyAccounts?:AgyAccount[];AgyCurrent?:string;AgyProfileError?:string
- RelayModels?:string[]; Relays?:Relay[]; RelaySeq?:number;RelayNotice?:string;RelayError?:string;RelayBusy?:boolean
- InstanceReady?:boolean; Catalogs?:Record<string,{Models:Model[]|null; Error:string}>
+ InstanceReady?:boolean; Catalogs?:Record<string,{Models:Model[]|null; Error:string; KeyError?:boolean}>
  Configs?:Profile[]; Health?:Record<string,Health>; CLIDefaults?:Record<string,{Model?:string; Effort?:string; Fast?:boolean}>; Running?:Record<string,number>
  Changed?:number; ChangeError?:string; ProfileError?:string; ClaudeError?:string
  CodexProviderBusy?:boolean; CodexProviderSeq?:number; CodexProviderNotice?:string; CodexProviderModels?:string[]
@@ -552,7 +552,6 @@ export type WorkbenchCmd = {
   BindSecret?:boolean
   Force?: boolean
   AgyAccount?:Partial<AgyAccount>
- Relay?:Partial<Relay>&{Key?:string;ExtraKeys?:string[]}
   CodexProvider?:CodexProviderInput
   Answers?:string[]
  Config?:Profile
@@ -680,7 +679,7 @@ declare global {
 
 
 export type FollowItem = {
-  Helper?:string; Second?:string; FastTier?:string
+  PeerProfile?:string; PeerModel?:string; Helper?:string; Second?:string; FastTier?:string
   AttachedFiles?: string[]
   UploadedFiles?: Upload[]
   ImageIDs?: string[]

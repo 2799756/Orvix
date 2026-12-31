@@ -19,6 +19,18 @@
 .settingRow.dimmed:hover { opacity: .82; }
 .settingInlineInput { width: 176px; max-width: 100%; flex: none; }
 .settingPathWrap { flex: 0 1 380px; min-width: 220px; }
+.globalSettingsModal .textField[aria-invalid=true] {
+  border-color: var(--red);
+  box-shadow: 0 0 0 2px var(--red-soft);
+}
+.instructionCount {
+  margin-left: 6px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-normal);
+  font-variant-numeric: tabular-nums;
+}
+.instructionCount.over { color: var(--red); }
 .settingNumWrap { display: inline-flex; align-items: center; gap: 7px; flex: none; }
 .settingNum { width: 84px; text-align: right; font-variant-numeric: tabular-nums; }
 .settingNum.wide { width: 112px; }

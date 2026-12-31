@@ -275,6 +275,21 @@ func TestDeleteIdleSession(t *testing.T) {
 	}
 }
 
+func TestSearchHistoryProjectBeforeLimit(t *testing.T) {
+	d := &dashboard{}
+	for i := 1; i <= 51; i++ {
+		s := chatSession{ID: i, Project: "other", Messages: []chatMessage{{Body: "Portal"}}}
+		if i == 51 {
+			s.Project = "a&b"
+		}
+		d.latest.Chats = append(d.latest.Chats, s)
+	}
+	hits, err := d.searchHistory(httptest.NewRequest("GET", "/api/chat/search?q=portal&project=a%26b", nil))
+	if err != nil || len(hits) != 1 || hits[0].ID != 51 {
+		t.Fatalf("project filter returned %d hits, err=%v", len(hits), err)
+	}
+}
+
 func TestSearchHistory(t *testing.T) {
 	msgs := []chatMessage{{Body: "Portal"}, {Body: "登录", User: true}, {Body: "登录 Portal", User: true}, {Body: "Portal 登录"}}
 	d := &dashboard{latest: workspacePacket{Chats: []chatSession{

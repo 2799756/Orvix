@@ -169,7 +169,7 @@
             <div v-if="visibleSettings.has('parallelLimit')" class="settingRow">
               <div class="settingLabel"><strong>并行任务上限</strong></div>
               <div class="settingNumWrap">
-                <input class="textField xs settingNum" aria-label="并行任务上限" type="number" min="1" max="8" v-model.number="globalDraft.agent.parallelLimit">
+                <input v-bind="validationAttrs('parallelLimit')" class="textField xs settingNum" aria-label="并行任务上限" type="number" min="1" max="8" v-model.number="globalDraft.agent.parallelLimit">
                 <span class="settingUnit">1–8</span>
               </div>
             </div>
@@ -177,10 +177,10 @@
 
           <section v-if="visibleSettings.has('globalInstructions')" class="settingGroupCard">
             <div class="settingLabel">
-              <strong><label for="globalInstructions">全局指令</label></strong>
+              <strong><label for="globalInstructions">全局指令</label> <span class="instructionCount" :class="{over: instructionLength > 4000}">{{ instructionLength }} / 4000</span></strong>
               <small>保存后从各会话的下一轮回复开始生效，留空使用默认设置。</small>
             </div>
-            <textarea id="globalInstructions" class="textField xs" rows="4" style="width:100%;resize:vertical"
+            <textarea v-bind="validationAttrs('globalInstructions')" id="globalInstructions" class="textField xs" rows="4" style="width:100%;resize:vertical"
               v-model="globalDraft.agent.globalInstructions" placeholder="例如：先说结论，简单问题用一两句话回答。"></textarea>
           </section>
 
@@ -246,7 +246,7 @@
             <div v-if="visibleSettings.has('termFontSize')" class="settingRow">
               <div class="settingLabel"><strong>终端字号</strong></div>
               <div class="settingNumWrap">
-                <input class="textField xs settingNum" aria-label="终端字号" type="number" min="10" max="18" v-model.number="globalDraft.terminal.fontSize">
+                <input v-bind="validationAttrs('termFontSize')" class="textField xs settingNum" aria-label="终端字号" type="number" min="10" max="18" v-model.number="globalDraft.terminal.fontSize">
                 <span class="settingUnit">px</span>
               </div>
             </div>
@@ -311,21 +311,21 @@
             <div v-if="visibleSettings.has('dailyTokenWarn')" class="settingRow">
               <div class="settingLabel"><strong>每日 Token 预警</strong></div>
               <div class="settingNumWrap">
-                <input class="textField xs settingNum wide" aria-label="每日 Token 预警" type="number" min="0" step="10000" v-model.number="globalDraft.usage.dailyTokenWarn">
+                <input v-bind="validationAttrs('dailyTokenWarn')" class="textField xs settingNum wide" aria-label="每日 Token 预警" type="number" min="0" step="10000" v-model.number="globalDraft.usage.dailyTokenWarn">
                 <span class="settingUnit">0 关闭</span>
               </div>
             </div>
             <div v-if="visibleSettings.has('monthlyUSDWarn')" class="settingRow">
               <div class="settingLabel"><strong>每月费用预警</strong></div>
               <div class="settingNumWrap">
-                <input class="textField xs settingNum wide" aria-label="每月费用预警" type="number" min="0" step="1" v-model.number="globalDraft.usage.monthlyUSDWarn">
+                <input v-bind="validationAttrs('monthlyUSDWarn')" class="textField xs settingNum wide" aria-label="每月费用预警" type="number" min="0" step="1" v-model.number="globalDraft.usage.monthlyUSDWarn">
                 <span class="settingUnit">USD · 0 关闭</span>
               </div>
             </div>
             <div v-if="visibleSettings.has('quotaLowPercent')" class="settingRow">
               <div class="settingLabel"><strong>官方低额度提醒</strong></div>
               <div class="settingNumWrap">
-                <input class="textField xs settingNum" aria-label="官方低额度提醒" type="number" min="0" max="100" v-model.number="globalDraft.usage.quotaLowPercent">
+                <input v-bind="validationAttrs('quotaLowPercent')" class="textField xs settingNum" aria-label="官方低额度提醒" type="number" min="0" max="100" v-model.number="globalDraft.usage.quotaLowPercent">
                 <span class="settingUnit">%</span>
               </div>
             </div>
@@ -368,7 +368,7 @@
                 <small>超限时需先归档，不删除记录</small>
               </div>
               <div class="settingNumWrap">
-                <input class="textField xs settingNum" aria-label="活跃会话上限" type="number" min="20" max="300" v-model.number="globalDraft.privacy.maxSessions">
+                <input v-bind="validationAttrs('maxSessions')" class="textField xs settingNum" aria-label="活跃会话上限" type="number" min="20" max="300" v-model.number="globalDraft.privacy.maxSessions">
                 <span class="settingUnit">20–300</span>
               </div>
             </div>
@@ -377,7 +377,7 @@
                 <strong>前台采样间隔</strong>
               </div>
               <div class="settingNumWrap">
-                <input class="textField xs settingNum" aria-label="前台采样间隔" type="number" min="500" max="5000" step="100" v-model.number="globalDraft.advanced.pollIntervalMs">
+                <input v-bind="validationAttrs('pollIntervalMs')" class="textField xs settingNum" aria-label="前台采样间隔" type="number" min="500" max="5000" step="100" v-model.number="globalDraft.advanced.pollIntervalMs">
                 <span class="settingUnit">ms</span>
               </div>
             </div>
@@ -411,7 +411,7 @@
 
       <footer class="modalFoot">
         <div class="settingsFootLeft">
-          <button v-if="settingsIssue" class="settingsIssue" role="alert" @click="locateSettingsIssue()">{{ settingsIssue.message }}</button>
+          <button v-if="settingsIssue" class="settingsIssue" id="settingsIssue" role="alert" @click="locateSettingsIssue()">{{ settingsIssue.message }}</button>
           <span v-else-if="settingsDirty" class="settingsPending" role="status">{{ changedTabs.size }} 个分类有改动</span>
           <button v-if="settingsPage && changedTabs.has(globalTab)" class="ghostBtn sm" type="button" :disabled="globalSaving" @click="restoreSettings(false, true)">撤销本页修改</button>
         </div>

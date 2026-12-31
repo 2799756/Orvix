@@ -38,7 +38,6 @@ type chatMessage struct {
 	HadTasks      bool   `json:",omitempty"`
 	Steer         bool   `json:",omitempty"`
 	BeforeReply   string `json:",omitempty"` // 引导前的模型输出，仅供展示，不拼入用户输入。
-	Fallback      string `json:",omitempty"`
 }
 
 // setImages 仅向工作台推送图片摘要，原图留在本地按需读取。
@@ -57,6 +56,7 @@ type planStep struct {
 	Done bool
 }
 type followEntry struct {
+	PeerProfile, PeerModel string            `json:",omitempty"`
 	AgyProfile             string            `json:",omitempty"`
 	Helper, Second         string            `json:",omitempty"`
 	Profile, ClaudeProfile string            `json:",omitempty"`
@@ -87,6 +87,8 @@ type turnFinish struct {
 }
 
 type chatSession struct {
+	ChildPermission                               string `json:",omitempty"`
+	childPermission                               string
 	ClaudeChildren                                []agyChild         `json:",omitempty"`
 	Automation                                    *automationSession `json:",omitempty"`
 	AgyChild                                      string             `json:",omitempty"`
@@ -111,7 +113,6 @@ type chatSession struct {
 	SteerError                                    string `json:",omitempty"`
 	steering                                      int64
 	steeringQueued                                int64
-	RelayID                                       string            `json:",omitempty"`
 	AwaitingInput                                 bool              `json:",omitempty"`
 	Interaction                                   *codexInteraction `json:",omitempty"`
 	InstanceTokens                                map[string]int64  `json:",omitempty"`
@@ -149,6 +150,7 @@ type chatSession struct {
 	HasReview                                     bool     `json:",omitempty"`
 	Second, ClaudeModel, AgyModel                 string
 	Stats                                         []callStat
+	ContextReport                                 *contextReport `json:",omitempty"`
 	Baseline                                      *tokenCount
 	PendingSummary                                string          `json:",omitempty"`
 	Parked                                        []parkedThread  `json:",omitempty"`
@@ -202,7 +204,6 @@ type chatCommand struct {
 	AllowSwitch                                 bool   `json:",omitempty"`
 	Text                                        string `json:",omitempty"`
 	AgyAccount                                  agyAccount
-	Relay                                       relayAccount
 	CodexProvider                               codexProviderInput
 	Answers                                     []string
 	Config                                      agentProfile
@@ -228,7 +229,6 @@ type chatStore struct {
 	observed           []int // 分屏和引用按 ID 订阅额外会话，不改变编辑焦点。
 	db                 *sql.DB
 	agyLabels          map[string]string
-	relays             []relayAccount
 	profiles           agentProfiles
 	managed            bool
 	claudeError        string
@@ -409,6 +409,7 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 		} else if !visible && s.ParentID > 0 {
 			item.HistoryCount = max(s.historyCount, len(s.Messages))
 		}
+		item.ChildPermission = s.childPermission
 		item.Finish = s.finish
 		item.TreeWaiting = slices.ContainsFunc(store.treeQueue, func(c treeCompletion) bool { return c.session == s && s.SendID == c.sendID })
 		job := store.jobs[s.ID]
@@ -436,6 +437,7 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 		item.remoteMixedHistory = s.PendingSummary != "" || len(s.Parked) > 0
 		item.PendingSummary = ""
 		item.Parked, item.NativeProgress = nil, nil
+		item.ContextReport = s.contextOverride()
 		item.Baseline = nil
 		item.ClaudeCost = nil
 		if r := store.findRound(s.ID, s.Project, s.Dir); r != nil {
@@ -768,12 +770,16 @@ func (store *chatStore) update(e agentEvent) {
 		s.replyItem, s.PartialBefore = "", 0
 	}
 	hasAnswer := !e.Failed && e.Stage != "已停止" && e.Stage != "超时" && strings.TrimSpace(e.Body) != ""
+	// 分派正文和协作回执仅供主模型使用，子线程保留原文。失败仍显示在主会话。
+	if !e.Done && !e.Failed && (e.Stage == "分派" || e.Stage == "协作" && len(s.ActiveSubtasks) > 0) {
+		return
+	}
 	if e.Body != "" || e.Done {
 		body := e.Body
 		if body == "" {
 			body = e.Stage
 		}
-		millis := s.turnMillis
+		millis := max(s.turnMillis, e.roundMillis)
 		if e.ActivityItem != nil && e.ActivityItem.Kind == "stage" && !e.Done {
 			millis = e.ActivityItem.Millis
 		}
@@ -815,9 +821,6 @@ func (store *chatStore) update(e agentEvent) {
 				s.finish = nil
 			}
 		}
-		if msg.Context && e.Agent == "API" && len(s.Stats) != 0 {
-			msg.Fallback = s.Stats[len(s.Stats)-1].fallback
-		}
 		s.append(msg)
 	}
 	if e.Done {
@@ -839,12 +842,12 @@ func (store *chatStore) update(e agentEvent) {
 			s.Status = e.Stage
 		}
 		if s.PendingSummary != "" {
-			if s.Thread == "" && (e.Failed || e.Body == "") {
+			if s.Thread == "" && (e.localReply || e.Failed || e.Body == "") {
 				s.Thread = s.PendingSummary
 			}
 			s.PendingSummary = ""
 		}
-		if hasAnswer && s.Thread != "" && e.Stage != "压缩上下文" {
+		if !e.localReply && hasAnswer && s.Thread != "" && e.Stage != "压缩上下文" {
 			if s.NativeProgress == nil {
 				s.NativeProgress = &nativeProgress{}
 			}
@@ -976,132 +979,8 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		s.saved = false
 		job := store.jobs[s.ID]
 		switch cmd.Action {
-		case "steer":
-			if s.Approval != "" || s.Interaction != nil || s.Helper != "" || cmd.Request.Helper != "" || cmd.Request.Second != "" || cmd.Request.Plan {
-				return fmt.Errorf("待确认、协作或规划消息不能立即补充")
-			}
-			// 从原队列读取消息和附件，避免前端重复上传或误用新草稿。
-			if cmd.QueuedID != 0 {
-				i := slices.IndexFunc(s.Follows, func(f followEntry) bool { return f.ID == cmd.QueuedID })
-				if i < 0 || s.Follows[0].Paused || cmd.SendID != s.SendID {
-					return fmt.Errorf("追加队列已更新")
-				}
-				if s.Follows[i].Helper != "" || s.Follows[i].Second != "" || s.Follows[i].Plan {
-					return fmt.Errorf("协作和规划消息需要独立执行，已保留队列")
-				}
-				cmd.Request = agentRequest{Project: s.Project, Prompt: s.Follows[i].Prompt}
-				if err := store.loadFollowAttachments(s, s.Follows[i], &cmd.Request); err != nil {
-					return err
-				}
-			}
-			text := strings.TrimSpace(cmd.Request.Prompt)
-			if job == nil || job.stopping || job.steer == nil || !s.CanSteer || s.Status != "进行中" || s.steering != 0 || cmd.SendID != s.SendID || cmd.FollowID <= 0 || cmd.FollowID <= s.SteerID || !s.belongsTo(dirs) || cmd.Request.Project != s.Project || len(text) > maxChatPromptBytes || strings.HasPrefix(text, "/") {
-				return fmt.Errorf("当前轮次无法引导，请检查会话状态和消息内容")
-			}
-			q := agentRequest{ID: s.ID, Project: s.Project, Lead: s.Lead, Helper: s.Helper, Prompt: text, ImageURLs: cmd.Request.images(), AttachedFiles: cmd.Request.AttachedFiles, UploadedFiles: cmd.Request.UploadedFiles}
-			if err := q.validate(s.Dir); err != nil {
-				return err
-			}
-			if job.resources != nil {
-				q.attachmentOffset = len(job.resources.files)
-			}
-			block, err := store.fileBlock(&q, s.Dir)
-			if err != nil {
-				return err
-			}
-			select {
-			case job.steer <- steerInput{resources: q.resources, id: cmd.FollowID, text: text, block: block, label: q.fileLabel(), files: q.UploadedFiles, paths: q.AttachedFiles, images: q.images()}:
-				s.steering = cmd.FollowID
-				s.steeringQueued = cmd.QueuedID
-				s.SteerError = ""
-				return nil
-			default:
-				return fmt.Errorf("正在发送上一条引导")
-			}
-		case "enqueueFollow":
-			q := cmd.Request
-			q.AllowSwitch = false
-			// 新队列逐条保存用户选择，旧客户端只能继承已有的完全访问。
-			mode := cmd.NextPermission
-			if mode == "" && q.Permission == "full" && s.fullAccess {
-				mode = "full"
-			}
-			switch mode {
-			case "", "read":
-				if q.Write || q.Review || q.Permission != "" {
-					return fmt.Errorf("只读追加任务不能写入")
-				}
-			case "review":
-				if !q.Review || q.Write || q.Permission != "" || q.Plan || (s.Lead != "Codex" && s.Lead != "Antigravity" && s.Lead != "API") {
-					return fmt.Errorf("当前会话不支持审核")
-				}
-			case "auto", "full", "accept-edits":
-				if !q.Write || q.Permission != mode || q.Review || q.Plan || s.Lead == "API" && (s.Project == standaloneChat || mode == "accept-edits") {
-					return fmt.Errorf("追加任务写入权限无效")
-				}
-			default:
-				return fmt.Errorf("未知追加任务权限")
-			}
-			if !s.interrupted() || s.SendID != cmd.SendID || cmd.FollowID <= 0 || len(s.Follows) >= 3 || len(s.Follows) > 0 && s.Follows[0].Paused || q.Project != s.Project || q.Lead != "" && q.Lead != s.Lead || q.Compact || len(q.Prompt) > maxChatPromptBytes || strings.HasPrefix(strings.TrimSpace(q.Prompt), "/") {
-				return fmt.Errorf("追加任务已失效、队列已满或请求无效")
-			}
-			if s.ParentID > 0 && (q.Helper != "" || q.Second != "") {
-				return fmt.Errorf("子线程暂不支持继续派生子任务")
-			}
-			for _, f := range s.Follows {
-				if f.ID == cmd.FollowID {
-					return fmt.Errorf("重复追加任务")
-				}
-			}
-			// 主 Agent 固定，本条消息单独决定是否协作及其账号。
-			q.ID, q.Lead = s.ID, s.Lead
-			if s.Lead == "API" {
-				q.RelayID = s.RelayID
-			}
-			if err := store.bindInstances(&q, s); err != nil {
-				return err
-			}
-			if err := q.validate(s.Dir); err != nil {
-				return err
-			}
-			entry := followEntry{ID: cmd.FollowID, Mode: mode, Full: mode == "full", granted: q.Write || q.Review, Prompt: q.Prompt, Plan: q.Plan, Model: q.Model, Effort: q.Effort, ClaudeModel: q.ClaudeModel, AgyModel: q.AgyModel, ClaudeEffort: q.ClaudeEffort, AgyEffort: q.AgyEffort}
-			if _, err := store.fileBlock(&q, s.Dir); err != nil {
-				return err
-			}
-			entry.AttachedFiles, entry.UploadedFiles = q.AttachedFiles, q.UploadedFiles
-			entry.Helper, entry.Second, entry.FastTier = q.Helper, q.Second, q.FastTier
-			entry.Profile, entry.ClaudeProfile = q.codex.Name, q.claude.Name
-			entry.AgyProfile = q.agyProfile
-			for _, profile := range []agentProfile{q.codex, q.claude} {
-				if profile.Name != "" {
-					if entry.Bindings == nil {
-						entry.Bindings = map[string]string{}
-					}
-					entry.Bindings[profile.Name] = profile.binding()
-				}
-			}
-			entry.setImages(q.images())
-			s.Follows = append(s.Follows, entry)
-		case "cancelFollow", "resumeFollow":
-			if s.steeringQueued != 0 && s.steeringQueued == cmd.FollowID {
-				return fmt.Errorf("该消息正在追加到当前任务")
-			}
-			// 按编号移除任意待发消息，恢复操作仍限定为队首。
-			index := slices.IndexFunc(s.Follows, func(f followEntry) bool { return f.ID == cmd.FollowID })
-			if index < 0 || (cmd.Action == "resumeFollow" && index != 0) {
-				return fmt.Errorf("追加队列已更新")
-			}
-			if cmd.Action == "resumeFollow" {
-				if !s.Follows[0].Paused || s.interrupted() {
-					return fmt.Errorf("当前无法恢复追加任务")
-				}
-				return store.sendFollow(s)
-			}
-			paused := s.Follows[0].Paused
-			s.Follows = slices.Delete(s.Follows, index, index+1)
-			if paused && len(s.Follows) > 0 {
-				s.Follows[0].Paused = true
-			}
+		case "steer", "enqueueFollow", "cancelFollow", "resumeFollow":
+			return store.handleFollow(s, cmd, dirs)
 		case "clearContext":
 			if s.ParentID != 0 || s.AgyChild != "" {
 				return fmt.Errorf("请在主对话中清空上下文")
@@ -1156,7 +1035,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 					return fmt.Errorf("分支编号不可用")
 				}
 			}
-			branch := &chatSession{RelayID: s.RelayID, Profile: s.Profile, ProfileKey: s.ProfileKey, ClaudeProfile: s.ClaudeProfile, ClaudeKey: s.ClaudeKey, ID: cmd.ForkID, ForkOf: s.ID, WorktreeDir: s.WorktreeDir, ProjectRoot: s.ProjectRoot, Project: s.Project, Dir: s.Dir, Title: "分支 · " + strings.TrimPrefix(s.Title, "分支 · "), Lead: s.Lead, Helper: s.Helper, Second: s.Second, Model: s.Model, ClaudeModel: s.ClaudeModel, AgyModel: s.AgyModel, Status: "已完成"}
+			branch := &chatSession{Profile: s.Profile, ProfileKey: s.ProfileKey, ClaudeProfile: s.ClaudeProfile, ClaudeKey: s.ClaudeKey, ID: cmd.ForkID, ForkOf: s.ID, WorktreeDir: s.WorktreeDir, ProjectRoot: s.ProjectRoot, Project: s.Project, Dir: s.Dir, Title: "分支 · " + strings.TrimPrefix(s.Title, "分支 · "), Lead: s.Lead, Helper: s.Helper, Second: s.Second, Model: s.Model, ClaudeModel: s.ClaudeModel, AgyModel: s.AgyModel, Status: "已完成"}
 			branch.Effort, branch.ClaudeEffort, branch.AgyEffort = s.Effort, s.ClaudeEffort, s.AgyEffort
 			branch.AgyProfile = s.AgyProfile
 			if branch.Project == standaloneChat {
@@ -1246,26 +1125,21 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		return nil
 	}
 	q := cmd.Request
+	if err := q.bindNativeCommand(); err != nil {
+		return err
+	}
 	q.ID = cmd.ID
-	// 文本 API 仅在当前消息明确提及保险箱时启用工具，避免改变普通聊天兼容性。
-	q.secretAPI = q.Lead == "API" && (strings.Contains(q.Prompt, "保险箱") || strings.Contains(q.Prompt, "request_secret"))
 	q.AllowSwitch = cmd.AllowSwitch || cmd.Request.AllowSwitch
 	// 审核通过后可能写入，与自动模式共用变更记录和撤销保护。
 	if q.Review {
-		if q.Write || q.Plan || q.Compact || (q.Lead != "Codex" && q.Lead != "Antigravity" && q.Lead != "API") {
+		if q.Write || q.Plan || q.Compact || (q.Lead != "Codex" && q.Lead != "Antigravity") {
 			return fmt.Errorf("当前会话不支持审核")
 		}
 		q.Write = true
 	}
 	q.Thread = ""
-	if err := store.bindRelay(&q, s); err != nil {
-		return err
-	}
-	if s != nil && (s.Lead == "API" || q.Lead == "API") && s.Lead != q.Lead {
-		if q.AllowSwitch {
-			return fmt.Errorf("API 会话不支持跨类型切换，请新建会话")
-		}
-		return fmt.Errorf("会话归属或状态错误")
+	if s != nil && agentArgs(s.Lead) == nil {
+		return fmt.Errorf("该会话的 Agent 已不可用，请新建会话")
 	}
 	if err := store.bindInstances(&q, s); err != nil {
 		return err
@@ -1337,7 +1211,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		}
 	}
 	var parallel *parallelTree
-	if s == nil && q.Project != standaloneChat && q.Lead != "API" && q.WorktreeDir == "" {
+	if s == nil && q.Project != standaloneChat && q.WorktreeDir == "" {
 		mode := q.DevelopmentMode
 		if mode != "" && mode != "smart" && mode != "parallel" && mode != "local" && mode != "fallback" {
 			return fmt.Errorf("开发模式无效")
@@ -1390,6 +1264,10 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		return fmt.Errorf("消息过长")
 	}
 	titlePrompt := q.Prompt
+	if q.Helper == "Antigravity" && q.Second == "" && q.AgyModel != "" && !q.Plan && q.fileCount() == 0 && len(q.images()) == 0 && geminiPing.MatchString(q.Prompt) {
+		q.simplePing = true
+		q.Write, q.Review, q.Permission = false, false, ""
+	}
 	if q.Plan {
 		q.Prompt = "请只读分析，不要修改文件。列出目标、风险与验证方法。实现步骤必须逐行使用 Markdown 清单格式 - [ ] 具体操作，等待确认后再执行。\n" + q.Prompt
 	}
@@ -1417,7 +1295,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		if s.Status == "已归档" && store.activeCount(dirs) >= maxSessions {
 			return fmt.Errorf("已达 %d 个活跃会话，请先归档", maxSessions)
 		}
-		if q.Lead != "API" && !q.Compact {
+		if !q.Compact {
 			q.history = newHandoffHistory(s.Messages)
 		}
 		target, err := store.selectNative(s, q, sw)
@@ -1430,8 +1308,12 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 			}
 			q.requireOriginal = true
 		}
-		store.includePastFiles(s, &q)
-		store.prepareNativePrompt(s, &q, sw, target)
+		if q.NativeCommand {
+			q.Thread, q.baseline = target.Thread, target.Baseline
+		} else {
+			store.includePastFiles(s, &q)
+			store.prepareNativePrompt(s, &q, sw, target)
+		}
 		if sw.switched() || target.Thread != s.Thread {
 			s.switchNative(target)
 		}
@@ -1444,14 +1326,12 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		if store.activeCount(dirs) >= maxSessions {
 			return fmt.Errorf("已达 %d 个活跃会话，请先归档", maxSessions)
 		}
-		s = &chatSession{Parallel: parallel, RelayID: q.RelayID, ID: q.ID, WorktreeDir: q.WorktreeDir, Project: q.Project, Dir: dir, Title: chatTitle(titlePrompt), Lead: q.Lead, Helper: q.Helper, Second: q.Second}
+		s = &chatSession{Parallel: parallel, ID: q.ID, WorktreeDir: q.WorktreeDir, Project: q.Project, Dir: dir, Title: chatTitle(titlePrompt), Lead: q.Lead, Helper: q.Helper, Second: q.Second}
 		if q.WorktreeDir != "" {
 			s.ProjectRoot = dirs[q.Project]
 		}
 		q.firstTurn, s.awaitingTitle = true, true
-		if q.Lead != "API" {
-			q.history = newHandoffHistory(nil)
-		}
+		q.history = newHandoffHistory(nil)
 		store.items = append([]*chatSession{s}, store.items...)
 	}
 	s.saved = false
@@ -1466,7 +1346,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		s.AgyProfile = ""
 	}
 	// 普通对话和需求开发共用项目偏好，固定上下文的额度保持独立。
-	if !q.Compact && q.Lead != "API" {
+	if !q.Compact && !q.NativeCommand {
 		fixed := strings.TrimSpace(store.fixed[q.Project])
 		chars := []rune(fixed)
 		prefix := preferenceContext(store.file, q.Project)
@@ -1597,61 +1477,6 @@ func parsePlan(body string) []planStep {
 		}
 	}
 	return steps
-}
-
-// loadFollowAttachments 为排队发送和立即追加加载原消息附件。
-func (store *chatStore) loadFollowAttachments(s *chatSession, f followEntry, q *agentRequest) error {
-	q.AttachedFiles, q.UploadedFiles = f.AttachedFiles, f.UploadedFiles
-	q.ImageURLs = f.images
-	if len(f.ImageIDs) > 0 && len(q.ImageURLs) == 0 {
-		if store.db == nil || len(f.ImageIDs)+q.fileCount() > maxAttachments {
-			return fmt.Errorf("追加图片不可用")
-		}
-		for _, id := range f.ImageIDs {
-			var url string
-			if err := store.db.QueryRow("SELECT url FROM chat_images WHERE session_id=? AND id=?", s.ID, id).Scan(&url); err != nil {
-				return fmt.Errorf("读取追加图片失败：%w", err)
-			}
-			q.ImageURLs = append(q.ImageURLs, url)
-		}
-	}
-	return nil
-}
-
-// sendFollow 按入队时的权限发送，复用普通发送的上下文与归属校验。
-func (store *chatStore) sendFollow(s *chatSession) error {
-	f := s.Follows[0]
-	dirs := store.roots
-	if dirs == nil {
-		dirs = map[string]string{s.Project: s.Dir}
-		if s.WorktreeDir != "" {
-			dirs[s.Project] = s.ProjectRoot
-		}
-	}
-	q := agentRequest{Project: s.Project, Lead: s.Lead, Helper: f.Helper, Second: f.Second, Prompt: f.Prompt, Plan: f.Plan, Model: f.Model, Effort: f.Effort, ClaudeModel: f.ClaudeModel, AgyModel: f.AgyModel, ClaudeEffort: f.ClaudeEffort, AgyEffort: f.AgyEffort,
-		Profile: f.Profile, ClaudeProfile: f.ClaudeProfile, agyProfile: f.AgyProfile, FastTier: f.FastTier}
-	for name, key := range f.Bindings {
-		profile, err := store.profiles.resolve(name)
-		if err != nil || profile.binding() != key {
-			return fmt.Errorf("排队时选择的实例不可用或已换目录，请编辑后重新发送")
-		}
-	}
-	if err := store.loadFollowAttachments(s, f, &q); err != nil {
-		return err
-	}
-	// 重启后不从磁盘恢复临时写入授权。
-	if (f.Full || f.Mode == "auto" || f.Mode == "full" || f.Mode == "review" || f.Mode == "accept-edits") && !f.granted {
-		return fmt.Errorf("排队授权已失效，请编辑后重新发送")
-	}
-	if f.Mode == "auto" || f.Mode == "full" || f.Mode == "accept-edits" {
-		q.Write, q.Permission = true, f.Mode
-	}
-	q.Review = f.Mode == "review"
-	if err := store.handle(chatCommand{Action: "send", ID: s.ID, SendID: max(s.SendID+1, f.ID), Request: q}, dirs); err != nil {
-		return err
-	}
-	s.Follows = slices.Delete(s.Follows, 0, 1)
-	return nil
 }
 
 const maxAttachments = 100

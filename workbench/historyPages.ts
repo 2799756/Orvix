@@ -1,6 +1,6 @@
 ﻿import { computed, ref, watch, type Ref } from 'vue'
 import type { Session, Message } from './types'
-import type { createApi } from './api'
+import { errorMessage, type createApi } from './api'
 
 type Page = {Key:string; Start:number; Total:number; Messages:Message[]}
 
@@ -67,7 +67,7 @@ export function useHistoryPages(active:Ref<Session|undefined>, api:ReturnType<ty
       current.Messages=page.Messages
       remember(key,page.Messages)
       scroll()
-    }catch(e){if(ticket===generation)error.value=String(e)}
+    }catch(e){if(ticket===generation)error.value=errorMessage(e)}
   }
   watch(()=>active.value?.HistoryKey,()=>void open(),{flush:'sync'})
 
@@ -109,7 +109,7 @@ export function useHistoryPages(active:Ref<Session|undefined>, api:ReturnType<ty
       }while(query.value.trim() && offset.value)
       return true
     }catch(e){
-      if(ticket===generation)error.value=String(e)
+      if(ticket===generation)error.value=errorMessage(e)
       return false
     }finally{if(ticket===generation)fetching.value=false}
   }

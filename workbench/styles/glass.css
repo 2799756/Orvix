@@ -50,7 +50,7 @@
 .modalCard:is(.reviewModal, .filePreviewModal, .mergeEditor, .treeResolve) { background: var(--bg); }
 
 /* 选择器与所有浮层菜单共用 Liquid Glass 镜面描边、顶高光和弥散投影。 */
-.menuPopover, .contextMenu, .suggestMenu, .agentPopover, .gitMenuList, .shellHistory {
+.menuPopover, .contextMenu, .suggestMenu, .agentPopover, .sideModelMenu, .gitMenuList, .shellHistory {
   --red: var(--popover-danger);
   background: var(--popover-bg);
   background-image: var(--sheen);
@@ -61,7 +61,7 @@
 /* 仅在菜单、选择器和提示浮层打开时启用背景模糊。 */
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-    .menuPopover, .contextMenu, .suggestMenu, .agentPopover, .gitMenuList, .shellHistory, .toastBubble, .chatSearchBar, .scrollBottomBtn {
+    .menuPopover, .contextMenu, .suggestMenu, .agentPopover, .sideModelMenu, .gitMenuList, .shellHistory, .toastBubble, .chatSearchBar, .scrollBottomBtn {
       background: var(--popover-glass);
       background-image: var(--sheen);
       backdrop-filter: blur(24px) saturate(185%);
@@ -126,6 +126,30 @@ dialog.modalCard::backdrop { background: var(--scrim); }
   overflow-wrap: anywhere;
   max-height: 50vh;
   overflow: auto;
+}
+#confirmTitle {
+  overflow-wrap: anywhere;
+  max-height: 25vh;
+  overflow: auto;
+}
+#confirmMessage label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  cursor: pointer;
+}
+#confirmMessage input { flex: none; margin: 0; }
+#confirmDialog .modalFoot { flex-wrap: wrap; }
+#confirmDialog .modalFoot button {
+  height: auto;
+  min-height: 32px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .confirmDialog .modalFoot {
   justify-content: flex-end;

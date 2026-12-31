@@ -15,7 +15,8 @@ func TestChatHints(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := store.find(1)
-	answer := "正文\n<!--orvix:" + `{"title":"排查启动端口冲突"}-->`
+	answer := "正文\n<!--orvix:" + `{"title":"排查启动端口冲突"}-->` +
+		"\n" + hintMarker + `{"check":"done","remaining":"","attempt":""}-->`
 	runAgentFlow(t.Context(), store.queue[0], dir, func(_ context.Context, _, _, prompt string) (string, error) {
 		if !strings.Contains(prompt, hintMarker) || !strings.Contains(prompt, "核心目标") || strings.Contains(prompt, "next") {
 			t.Fatal(prompt)
@@ -84,6 +85,22 @@ func TestGlobalInstructions(t *testing.T) {
 	storeSettings(s)
 	if currentReplyGuidance() != replyGuidance {
 		t.Fatal("清空未恢复默认指令")
+	}
+}
+
+func TestChatHintsSeparate(t *testing.T) {
+	const title = hintMarker + `{"title":"测试连接是否正常"}-->`
+	const check = hintMarker + `{"check":"done","remaining":"","attempt":""}-->`
+	for _, tail := range []string{title + "\n" + check, check + "\r\n\r\n" + title, hintMarker + `{"title":"测试连接是否正常","check":"done"}-->`} {
+		answer := "收到，连接正常。\n\n" + tail
+		body, name, report := splitChatHints(answer)
+		if body != "收到，连接正常。" || name != "测试连接是否正常" || report.Check != "done" {
+			t.Errorf("%q: %q %q", tail, body, name)
+		}
+	}
+	example := "示例\n" + title + "\n正文"
+	if body, name := splitChatTitle(example + "\n" + check); body != example || name != "" {
+		t.Fatal(body, name)
 	}
 }
 

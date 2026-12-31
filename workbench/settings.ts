@@ -1,7 +1,7 @@
 import { confirmAction } from './confirm'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import type { GlobalSettings, OpenerInfo, ProjectSort, ShellOption } from './types'
-import type { createApi } from './api'
+import { errorMessage, type createApi } from './api'
 import type { createServices } from './services'
 import type { PanelState } from './panel'
 
@@ -343,7 +343,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
         autostartSupported.value=r.autostartSupported
         if (state.openers && !state.openers.value.length && r.openers?.length) state.openers.value = r.openers
         loaded=true
-      } catch(err) { showToast('读取设置失败：'+err); return }
+      } catch(err) { showToast('读取设置失败：'+errorMessage(err)); return }
     }
     // 仅在没有持久化偏好时尝试迁移当前端口可读的旧版排序。
     if (!globalSettings.value.workbench.projectSort) {
@@ -385,7 +385,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
         if(!saved) throw Error('未收到已保存的全局设置')
         commit?.(saved)
         return true
-      } catch(err) { showToast('保存设置失败：'+err); return false }
+      } catch(err) { showToast('保存设置失败：'+errorMessage(err)); return false }
     })
     return queue
   }
@@ -398,10 +398,13 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   }
   // 打开独立的全局设置草稿，自动兼容旧分类名。
   function openGlobalSettings(tab='general') {
+    if (globalSaving.value) return
     clearSettingsSearch()
-    draftBase.value=clone(globalSettings.value)
-    globalDraft.value=clone(globalSettings.value)
-    customFont.value={fontSans:false,fontMono:false}
+    if (!globalSettingsOpen.value) {
+      draftBase.value = clone(globalSettings.value)
+      globalDraft.value = clone(globalSettings.value)
+      customFont.value = {fontSans:false, fontMono:false}
+    }
     globalTab.value=tabAliases[tab] || 'general'
     globalSettingsOpen.value=true
   }
@@ -431,29 +434,44 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     }
     else if(settingsDirty.value) void saveGlobalSettings()
   }
-  // 跨分类校验数值，避免隐藏页面中的空值导致整份设置保存失败。
-  const settingsIssue=computed(()=>{
-    const {agent:a,usage:u,terminal:t,privacy:p,advanced:d}=globalDraft.value
-    if(Array.from(a.globalInstructions?.trim() || '').length>4000) return {tab:'agent',message:'全局指令不能超过 4000 字符'}
-    const ranges:[TabKey,string,number,number,number][]=[
-      ['agent','并行任务上限',a.parallelLimit,1,8],
-      ['git','终端字号',t.fontSize,10,18],
-      ['notifications','低额度提醒',u.quotaLowPercent,0,100],
-      ['system','活跃会话上限',p.maxSessions,20,300],
-      ['system','采样间隔',d.pollIntervalMs,500,5000],
+  // 字段键同时用于搜索、校验、跳转及读屏提示。
+  const instructionLength = computed(() => Array.from(globalDraft.value.agent.globalInstructions?.trim() || '').length)
+  const settingsIssue = computed(() => {
+    const { agent, usage, terminal, privacy, advanced } = globalDraft.value
+    if (instructionLength.value > 4000) return {tab:'agent', field:'globalInstructions', message:'全局指令不能超过 4000 字符'}
+    const ranges: [TabKey, string, string, number, number, number][] = [
+      ['agent','parallelLimit','并行任务上限',agent.parallelLimit,1,8],
+      ['git','termFontSize','终端字号',terminal.fontSize,10,18],
+      ['notifications','quotaLowPercent','低额度提醒',usage.quotaLowPercent,0,100],
+      ['system','maxSessions','活跃会话上限',privacy.maxSessions,20,300],
+      ['system','pollIntervalMs','采样间隔',advanced.pollIntervalMs,500,5000],
     ]
-    for(const [tab,name,value,min,max] of ranges){
-      if(!Number.isInteger(value) || value<min || value>max) return {tab,message:name+'需为 '+min+'–'+max+' 的整数'}
+    for (const [tab,field,name,value,min,max] of ranges) {
+      if (!Number.isInteger(value) || value < min || value > max) {
+        return {tab, field, message: name+'需为 '+min+'–'+max+' 的整数'}
+      }
     }
-    if(!Number.isSafeInteger(u.dailyTokenWarn) || u.dailyTokenWarn<0) return {tab:'notifications',message:'每日 Token 预警需为非负整数'}
-    if(!Number.isFinite(u.monthlyUSDWarn) || u.monthlyUSDWarn<0) return {tab:'notifications',message:'每月费用预警需为非负数'}
+    if (!Number.isSafeInteger(usage.dailyTokenWarn) || usage.dailyTokenWarn < 0)
+      return {tab:'notifications', field:'dailyTokenWarn', message:'每日 Token 预警需为非负整数'}
+    if (!Number.isFinite(usage.monthlyUSDWarn) || usage.monthlyUSDWarn < 0)
+      return {tab:'notifications', field:'monthlyUSDWarn', message:'每月费用预警需为非负数'}
   })
-  // 清除筛选后定位到需要修正的分类。
-  function locateSettingsIssue(){
-    const issue=settingsIssue.value
-    if(!issue) return
+  function validationAttrs(field: string) {
+    return settingsIssue.value?.field === field
+      ? { 'aria-invalid': 'true', 'aria-describedby': 'settingsIssue' }
+      : {}
+  }
+  function locateSettingsIssue() {
+    const issue = settingsIssue.value
+    if (!issue) return
     clearSettingsSearch()
-    globalTab.value=issue.tab
+    globalTab.value = issue.tab
+    nextTick(() => {
+      if (!globalSettingsOpen.value || settingsIssue.value?.field !== issue.field || typeof document === 'undefined') return
+      const control = document.querySelector?.<HTMLElement>('.globalSettingsModal [aria-describedby="settingsIssue"]')
+      control?.scrollIntoView({ block:'center' })
+      control?.focus({ preventScroll:true })
+    })
   }
   // 保存成功后再应用配置。
   async function saveGlobalSettings() {
@@ -531,7 +549,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     try {
       const r=await apiRequest('/api/privacy/cleanup','POST',{target})
       showToast(r?.message || '清理完成')
-    } catch(err){ showToast('清理失败：'+err) }
+    } catch(err){ showToast('清理失败：'+errorMessage(err)) }
   }
   // 调用原生目录对话框选取 Git Worktree 默认父目录。
   async function browseWorktreeDir(){
@@ -540,21 +558,21 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     try {
       const r=await apiRequest<{dirs?:string[]}>('/api/dialog/folders','POST',{Title:'选择 Git Worktree 父目录',Multi:false})
       if(r?.dirs?.[0]) globalDraft.value.git.worktreeDir=r.dirs[0]
-    } catch(err){ showToast('选择目录失败：'+err) }
+    } catch(err){ showToast('选择目录失败：'+errorMessage(err)) }
     finally { browsingWorktreeDir.value=false }
   }
   // 在系统资源管理器中打开 Orvix 本地配置与数据目录。
   async function openDataDir(){
     if(offline) return showToast('离线时无法打开目录')
     try { await apiRequest('/api/settings/open-data-dir','POST',{}) }
-    catch(err){ showToast('打开配置目录失败：'+err) }
+    catch(err){ showToast('打开配置目录失败：'+errorMessage(err)) }
   }
   // 只复制服务端已脱敏的报告。
   async function exportDiagnosticReport(){
     if(offline || diagExportBusy.value) return
     diagExportBusy.value=true
     try { await copyPlainText(JSON.stringify(await apiRequest('/api/diagnostic-report'),null,2),'脱敏诊断报告已复制') }
-    catch(err){ showToast('导出失败：'+err) }
+    catch(err){ showToast('导出失败：'+errorMessage(err)) }
     finally { diagExportBusy.value=false }
   }
   // 为新条目创建本地标识。
@@ -567,7 +585,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   function addFavoriteCommand(){ globalDraft.value.terminal.favoriteCommands.push({id:newID(),label:'',command:'',project:''}) }
   // 移除收藏命令草稿。
   function removeFavoriteCommand(i:number){ globalDraft.value.terminal.favoriteCommands.splice(i,1) }
-  return { resetWorkbenchLayout, browseWorktreeDir, browsingWorktreeDir, openDataDir, settingsIssue, locateSettingsIssue, visibleSettings, hasVisibleSettings, modifiedOnly, clearSettingsSearch, restoreSettings, requestCloseSettings, settingsKey, fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsPage, settingsQuery, changedTabs,
+  return { resetWorkbenchLayout, browseWorktreeDir, browsingWorktreeDir, openDataDir, instructionLength, validationAttrs, settingsIssue, locateSettingsIssue, visibleSettings, hasVisibleSettings, modifiedOnly, clearSettingsSearch, restoreSettings, requestCloseSettings, settingsKey, fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsPage, settingsQuery, changedTabs,
     shortcutDefs, capturingShortcut, diagExportBusy, autostartSupported, shells, fileDrawerOpen, applyAppearance,
     refreshAppearance, initSettings, persistSettings, waitForSettings, projectSort, openGlobalSettings, closeGlobalSettings, saveGlobalSettings,
     resetGlobalSettingsToDefault, startShortcutCapture, recordShortcutKey, resetShortcutBindings, matchesShortcut,
