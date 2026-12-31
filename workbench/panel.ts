@@ -617,7 +617,7 @@ function setup() {
     if(path!==r.Path)items.push({label:'查看差异', icon: 'search',run:()=>git.openChanges(r.Mode,path,'review','',true)})
     if(local && file?.Kind!=='D')items.push({label:'在编辑器中打开', icon: 'editor',run:()=>services.openEditorFile(r.Project,path,0)})
     items.push({label:'复制相对路径', icon: 'copy',run:()=>api.copyPlainText(path)})
-    if(['work','index'].includes(r.Mode) && r.Git && !git.gitRemoteBusy.value){
+    if(['work','index'].includes(r.Mode) && r.Git && !git.gitRemoteBusy.value && !git.pickingLines.value){
       items.push({divider:true})
       if(conflict && local)items.push({label:'解决冲突…', icon: 'edit',run:()=>git.openMerge(path)})
       else if(!conflict){

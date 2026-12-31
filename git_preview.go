@@ -16,9 +16,9 @@ type cachedPatch struct {
 }
 
 type gitPreviewCache struct {
-	dir      string
-	metadata map[string]os.FileInfo
-	entries  []cachedPatch
+	dir, index string
+	metadata   map[string]os.FileInfo
+	entries    []cachedPatch
 }
 
 // newGitPreviewCache 定位当前工作树的索引、HEAD 和共享引用，无法定位时回退到完整预览。
@@ -49,7 +49,7 @@ func newGitPreviewCache(ctx context.Context, dir string) *gitPreviewCache {
 		}
 		paths = append(paths, filepath.Join(common, ref))
 	}
-	c := &gitPreviewCache{dir: dir, metadata: make(map[string]os.FileInfo)}
+	c := &gitPreviewCache{dir: dir, index: filepath.Join(gitDir, "index"), metadata: make(map[string]os.FileInfo)}
 	for _, path := range paths {
 		fi, err := os.Stat(path)
 		if err != nil && !os.IsNotExist(err) {

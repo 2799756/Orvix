@@ -1,7 +1,7 @@
 <!-- Git 大弹窗保留文件树与差异双栏。 -->
 <Transition name="veil">
 <div v-if="review" class="modalVeil" @click.self="closeChanges()">
-<section class="modalCard reviewModal" @click="gitMenu = ''" role="dialog" aria-modal="true" aria-label="变更与 Git 工作流">
+<section class="modalCard reviewModal" tabindex="-1" @vue:mounted="$event.el.focus({preventScroll:true})" @keydown="reviewKey" @click="gitMenu = ''" role="dialog" aria-modal="true" aria-label="变更与 Git 工作流">
   <dialog v-if="mergeDraft && mergeBlock" class="modalCard mergeEditor" aria-label="解决文件冲突" @vue:mounted="$event.el.showModal()" @vue:before-unmount="$event.el.close()" @keydown.stop @cancel.prevent>
     <header class="modalHead">
       <h3>解决冲突 · {{mergeDraft.path}}</h3>
@@ -42,6 +42,7 @@
           {{ t[1] }}<span v-if="gitQuickStatus?.IsRepo && ['work','index'].includes(t[0])"> {{ t[0] === 'work' ? gitQuickStatus.Dirty : gitQuickStatus.Staged }}</span>
         </button>
       </div>
+      <button type="button" class="ghostBtn sm" v-if="review.Git && review.Mode !== 'round'" :aria-pressed="gitPanel==='history'" :disabled="waiting || review.Busy" @click="toggleGitDetail('history')">历史</button>
       <div class="gitOpsRow" v-if="review.Mode !== 'round' && review.Git">
         <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('pull')">
           ↓ 拉取<span v-if="gitQuickStatus?.Behind" class="gitCommitCount">{{ gitQuickStatus.Behind }}</span>
@@ -54,7 +55,7 @@
       <div class="gitMenu" v-if="review.Git?.Recent?.length || (review.Git && review.Mode !== 'round') || (hasFork && project)">
         <button type="button" class="ghostBtn sm" title="仓库操作" aria-label="仓库操作" :aria-expanded="gitMenu === 'repo'" @click.stop="gitMenu = gitMenu === 'repo' ? '' : 'repo'">仓库<span class="gitMenuArrow" aria-hidden="true"></span></button>
         <div class="gitMenuList" v-if="gitMenu === 'repo'">
-          <button type="button" v-if="review.Git && review.Mode !== 'round'" :disabled="waiting || review.Busy" @click="toggleGitDetail('history')">提交记录</button>
+
           <template v-if="review.Mode !== 'round' && review.Git">
             <button type="button" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('fetch')">获取</button>
             <button type="button" @click="gitPanel = 'pr'">PR 与检查</button>
@@ -142,16 +143,22 @@
     <!-- 近期提交（点击复制短哈希） -->
     <details open class="reviewSection" v-if="gitPanel === 'history' && review.Git">
       <summary @click.prevent>提交记录 · 各分支最近 {{ commitGraph.rows.length }} 条</summary>
+      <div class="historySearch">
+        <input type="search" class="textField xs" v-model="gitHistoryQuery" placeholder="搜索提交说明、作者、分支、日期或哈希" aria-label="搜索提交记录">
+        <span v-if="gitHistoryQuery.trim()">{{ historyMatches.length }} 条匹配</span>
+      </div>
       <div class="commitHistory">
         <div v-if="!commitGraph.rows.length" class="reviewSectionBody">{{ waiting || review.Busy ? '正在读取提交…' : '暂无提交记录' }}</div>
-        <div v-else :style="{'--graph-width':commitGraph.width+'px'}">
-          <button v-for="row in commitGraph.rows" :key="row.ID" type="button" class="commitRow"
+        <div v-else-if="!historyMatches.length" class="reviewSectionBody">最近的提交中没有匹配项</div>
+        <div v-else :style="{'--graph-width':gitHistoryQuery.trim() ? '0px' : commitGraph.width+'px'}">
+          <button v-for="row in historyMatches" :key="row.ID" type="button" class="commitRow"
             @contextmenu.prevent.stop="openGitCommitMenu($event, row)"
             :title="[row.Subject,row.Refs,row.Author+' · '+row.Date,row.ID].filter(Boolean).join('\n')" @click="copyPlainText(row.Short, '已复制提交编号')">
-            <svg :width="commitGraph.width" height="36" aria-hidden="true">
+            <svg v-show="!gitHistoryQuery.trim()" :width="commitGraph.width" height="36" aria-hidden="true">
               <path v-for="edge in row.paths" :d="edge.d" :class="'track'+edge.lane%6" fill="none" stroke="currentColor" stroke-width="2"/>
               <circle :cx="row.cx" cy="18" :r="row.merge ? 5 : 3.5" :class="'track'+row.lane%6" stroke="currentColor" stroke-width="2" :fill="row.merge ? 'var(--surface)' : 'currentColor'"/>
             </svg>
+            <span v-if="gitHistoryQuery.trim()"></span>
             <span class="commitMessage">
               <span v-if="row.refs.length" class="commitRef" :class="{head:row.refs[0].startsWith('HEAD')}">{{ row.refs[0] }}</span>
               <small v-if="row.refs.length > 1">+{{ row.refs.length-1 }}</small>
@@ -249,7 +256,7 @@
   <div class="reviewGrid" v-else>
     <aside class="reviewSide">
       <div class="reviewSearch">
-        <input class="textField xs" type="search" v-model="findPath" placeholder="筛选变更文件…" aria-label="筛选变更文件">
+        <input class="textField xs" type="search" v-model="findPath" placeholder="筛选文件  /" title="按 / 搜索，回车打开首项，J / K 切换文件" @keydown.enter.prevent="!$event.isComposing && openFirstMatch($event)" aria-label="筛选变更文件">
         <div class="segTabs" v-if="!findPath">
           <button type="button" :aria-pressed="groupByDirectory" @click="groupByDirectory=true">目录</button>
           <button type="button" :aria-pressed="!groupByDirectory" @click="groupByDirectory=false">平铺</button>
@@ -298,8 +305,12 @@
 
       <!-- 批量暂存 / 取消暂存 -->
       <div class="rowBetween fileTools">
-        <strong :title="fileSummary">文件 {{ visibleFiles.length }} <span v-if="diffTotals.known && !findPath"><b class="numAdd">+{{ diffTotals.add }}</b> <b class="numDel">−{{ diffTotals.remove }}</b></span></strong>
-        <template v-if="review.Git && fileList.length">
+        <select v-if="fileKinds.length > 1" v-model="kindFilter" class="kindFilter" aria-label="筛选变更类型" :title="fileSummary">
+          <option value="">全部 {{ fileList.length }}</option>
+          <option v-for="[kind,count] in fileKinds" :value="kind">{{ changeNames[kind] || kind }} {{ count }}</option>
+        </select>
+        <strong :title="fileSummary"><template v-if="fileKinds.length <= 1 || findPath">文件 {{ visibleFiles.length }} </template><span v-if="diffTotals.known && !findPath && !kindFilter"><b class="numAdd">+{{ diffTotals.add }}</b> <b class="numDel">−{{ diffTotals.remove }}</b></span></strong>
+        <template v-if="review.Git && fileList.length && !kindFilter && !findPath && !pickingLines">
         <button class="ghostBtn sm" type="button" v-if="review.Mode === 'work'" :disabled="waiting || review.Busy || gitRemoteBusy || !!gitQuickStatus?.Conflicts?.length" @click="runGitRemoteOp('stageAll')">全部暂存</button>
         <button class="ghostBtn sm" type="button" v-if="review.Mode === 'index'" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('unstageAll')">全部取消暂存</button>
         </template>
@@ -340,7 +351,7 @@
           </button>
           </div>
         </template>
-        <div class="emptyBox" v-if="!visibleFiles.length" style="padding:16px">{{ findPath ? '没有匹配的文件' : '当前视图暂无变更文件' }}</div>
+        <div class="emptyBox" v-if="!visibleFiles.length" style="padding:16px">{{ findPath || kindFilter ? '没有匹配的文件' : '当前视图暂无变更文件' }}</div>
       </div>
       <div v-if="review.Skipped" class="inlineAlert warn reviewSkippedAlert">快照跳过 {{ review.Skipped }} 项</div>
 
@@ -368,7 +379,7 @@
         </div>
       </details>
       <!-- 提交到本地分支 -->
-      <details class="reviewSection commitSection" v-if="review.Mode === 'index' && review.Git" open>
+      <details class="reviewSection commitSection" v-if="review.Mode === 'index' && review.Git && !pickingLines" open>
         <summary>提交暂存变更</summary>
         <div class="reviewSectionBody">
           <div class="rowBetween">
@@ -377,7 +388,7 @@
               {{ aiCommitBusy ? '生成中…' : 'AI 生成' }}
             </button>
           </div>
-          <input class="textField xs" v-model="commitSubjects[review.Project]" placeholder="输入提交标题，如 feat: 优化终端体验">
+          <input class="textField xs" v-model="commitSubjects[review.Project]" maxlength="800" title="Ctrl + Enter 确认提交" @keydown.ctrl.enter.prevent="!$event.isComposing && gitAction('commit')" placeholder="输入提交标题，如 feat: 优化终端体验">
           <button class="primaryBtn sm" type="button" :disabled="waiting || review.Busy || !review.Git.CanCommit || !(commitSubjects[review.Project] || '').trim()" @click="gitAction('commit')">
             提交暂存（{{ fileList.length }}）
           </button>
@@ -389,7 +400,11 @@
     <section class="reviewMain">
       <div class="patchHead">
         <div class="rowGap" style="min-width:0">
-          <strong class="monoText" style="font-size:var(--fs-control);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ review.Path || '请选择左侧变更文件' }}</strong>
+          <div class="reviewStepper" v-if="visibleFiles.length > 1">
+            <button type="button" title="上一个文件 (K)" aria-label="上一个文件" @click="moveFile(-1)">‹</button>
+            <button type="button" title="下一个文件 (J)" aria-label="下一个文件" @click="moveFile(1)">›</button>
+          </div>
+          <strong :title="review.Path" class="monoText" style="font-size:var(--fs-control);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ review.Path || '请选择左侧变更文件' }}</strong>
           <span class="diffNums" v-if="selectedFile?.Counted"><i class="numAdd">+{{ selectedFile.Added }}</i> <i class="numDel">−{{ selectedFile.Removed }}</i></span>
           <span class="mutedText" v-if="selectedFile?.Undone">（已撤销）</span>
         </div>
@@ -404,8 +419,8 @@
             <button type="button" v-if="review.Before != null" :aria-pressed="side === 'Before'" @click="side = 'Before'">{{review.Mode==='checkpoint'?'目标':'修改前'}}</button>
             <button type="button" v-if="review.After != null" :aria-pressed="side === 'After'" @click="side = 'After'">{{review.Mode==='checkpoint'?'对照':'修改后'}}</button>
           </div>
-          <button class="ghostBtn sm" type="button" v-if="review.Mode === 'work' && review.Path && review.Git?.Stamp && !gitQuickStatus?.Conflicts?.includes(review.Path)" :disabled="waiting || review.Busy" @click="gitAction('stage')">暂存文件</button>
-          <button class="ghostBtn sm" type="button" v-if="review.Mode === 'index' && review.Path && review.Git?.Stamp" :disabled="waiting || review.Busy" @click="gitAction('unstage')">取消暂存</button>
+          <button class="ghostBtn sm" type="button" v-if="!pickingLines && review.Mode === 'work' && review.Path && review.Git?.Stamp && !gitQuickStatus?.Conflicts?.includes(review.Path)" :disabled="waiting || review.Busy" @click="gitAction('stage')">暂存文件</button>
+          <button class="ghostBtn sm" type="button" v-if="!pickingLines && review.Mode === 'index' && review.Path && review.Git?.Stamp" :disabled="waiting || review.Busy" @click="gitAction('unstage')">取消暂存</button>
           <button class="dangerBtn xs" type="button" v-if="review.Mode === 'round' && review.Token && !confirming" :disabled="waiting || review.Busy" @click="confirming = review.Token">
             {{ selectedFile?.Undone ? '重做该文件' : '撤销该文件' }}
           </button>
@@ -423,18 +438,37 @@
         </div>
       </div>
 
+      <div class="diffActions" v-if="diffLayout !== 'raw' && (hunks.size > 1 || canPick)">
+        <div class="reviewStepper" v-if="hunks.size > 1">
+          <button type="button" title="上一处差异 ([)" aria-label="上一处差异" @click="jumpHunk(-1)">↑</button>
+          <span>{{ hunks.size }} 处差异</span>
+          <button type="button" title="下一处差异 (])" aria-label="下一处差异" @click="jumpHunk(1)">↓</button>
+        </div>
+        <template v-if="canPick">
+          <button type="button" class="tinyBtn" :aria-pressed="pickingLines" @click="pickingLines ? resetPicked() : pickingLines=true">{{ pickingLines ? '退出选行' : '按行选择' }}</button>
+          <span class="diffNums" v-if="pickingLines && pickedLines.size"><i class="numAdd">+{{ pickedSummary.added }}</i> <i class="numDel">−{{ pickedSummary.removed }}</i></span>
+          <button type="button" class="primaryBtn sm" v-if="pickingLines" :disabled="!pickedLines.size || waiting || review.Busy || gitRemoteBusy" @click="gitAction(review.Mode==='index'?'unstageLines':'stageLines','',[...pickedLines])">{{ review.Mode==='index'?'取消暂存':'暂存' }} {{ pickedLines.size }} 行</button>
+        </template>
+      </div>
       <div class="diffColumns" v-if="splitDiff">
         <span>{{ review.Mode === 'work' ? '暂存区' : review.Mode === 'index' ? 'HEAD' : review.Mode === 'checkpoint' ? '目标检查点' : '修改前' }}</span>
         <span>{{ review.Mode === 'work' ? '工作区' : review.Mode === 'index' ? '暂存区' : review.Mode === 'checkpoint' ? (review.CompareID ? '对照检查点' : '当前文件') : '修改后' }}</span>
       </div>
       <div v-if="selectedFile?.Blocked" class="reviewSubbar checkpointProtected">{{selectedFile.Blocked}}</div>
       <div class="patchCanvas" :key="[review.Mode, review.RoundID, review.CompareID, review.Path, side].join(':')">
-        <div class="patchInner" :class="{ splitDiff }" v-if="review.Path && diffRows.length">
+        <div class="patchInner" :class="{ splitDiff }"
+          v-memo="[review.Path, review.Mode, side, diffRows, diffLayout, canPick, pickingLines, pickedLines, waiting || review.Busy || gitRemoteBusy, activeCommentIdx, diffCommentDraft, diffComments, diffComments.length]" v-if="review.Path && diffRows.length">
           <div v-for="(row, ri) in diffRows" :key="ri" :class="{ diffPair: row.length === 2 }">
             <div v-for="(idx, col) in row" :key="col" :class="{ diffGap: idx < 0 }">
               <template v-for="line in idx < 0 ? [] : [diffLines[idx]]">
-                <div v-if="side === 'Patch' && diffLayout !== 'raw' && line.kind === 'meta' && line.text.startsWith('@@ ')" class="hunkRule" :title="line.text"></div>
-                <div v-else class="codeLine" :class="line.kind">
+                <div v-if="side === 'Patch' && diffLayout !== 'raw' && line.kind === 'meta' && line.text.startsWith('@@ ')" class="hunkRule" tabindex="-1" :title="line.text">
+                  <input v-if="canPick && pickingLines" type="checkbox" :checked="hunkSelection(idx)==='all'" :indeterminate="hunkSelection(idx)==='some'" :aria-label="'整选第 '+hunks.get(idx)?.number+' 处差异'" title="选中或取消此块全部增删行" @change="toggleHunk(idx)">
+                  <span>{{ hunks.get(idx)?.number }} / {{ hunks.size }}</span>
+                  <code>{{ line.text.split(' @@').slice(1).join(' @@').trim() || line.text.split(' @@')[0].slice(3) }}</code>
+                  <button v-if="canPick && !pickingLines" type="button" class="tinyBtn" :disabled="waiting || review.Busy || gitRemoteBusy" @click="gitAction(review.Mode==='index'?'unstageLines':'stageLines','',hunks.get(idx).lines)">{{ review.Mode==='index'?'取消暂存此块':'暂存此块' }}</button>
+                </div>
+                <div v-else class="codeLine" :class="[line.kind,{pickedLine:pickingLines && pickedLines.has(idx)}]">
+                  <input type="checkbox" v-if="canPick && pickingLines && (line.kind==='add' || line.kind==='del')" v-model="pickedLines" :value="idx" :aria-label="(line.kind==='add'?'新增行 ':'删除行 ')+(line.right || line.left)">
                   <template v-if="splitDiff && row.length === 2">
                     <span class="lineRef" title="引用到对话" @click="quoteLine(idx)">{{ col ? line.right : line.left }}</span>
                     <span v-if="col || line.kind !== 'context'" class="commentRef" title="添加行级评注" @click="openDiffCommentBox(idx)">＋</span>

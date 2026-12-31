@@ -41,6 +41,7 @@ type reviewView struct {
 	Busy                                       bool
 }
 type reviewRequest struct {
+	Lines                      []int
 	CompareID                  string
 	Paths                      []string
 	Detail                     string
@@ -340,6 +341,11 @@ func inspectWithCache(ctx context.Context, dir string, req reviewRequest, sessio
 	return readReviewFile(ctx, dir, req, round, v)
 }
 
+// 固定上下文，避免仓库 diff.context=0 时重复行被 Git 偏移匹配。
+func trackedPatch(ctx context.Context, dir, mode, path string) ([]byte, error) {
+	return runGit(ctx, dir, append(diffArgs(mode), "--patch", "--unified=3", "--", path)...)
+}
+
 // readReviewFile 仅在已校验的变更清单中读取指定文件。
 func readReviewFile(ctx context.Context, dir string, req reviewRequest, round *roundChanges, v reviewView) reviewView {
 	var err error
@@ -391,7 +397,7 @@ func readReviewFile(ctx context.Context, dir string, req reviewRequest, round *r
 		}
 	} else {
 		var raw []byte
-		raw, err = runGit(ctx, dir, append(diffArgs(req.Mode), "--patch", "--", v.Path)...)
+		raw, err = trackedPatch(ctx, dir, req.Mode, v.Path)
 		v.Patch = string(raw)
 	}
 	if err != nil {

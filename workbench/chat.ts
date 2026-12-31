@@ -4492,6 +4492,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         if (ctxMenu.value.open) closePopovers()
         else if (git.gitMenu.value) git.gitMenu.value = ''
         else if (git.gitPanel.value) git.gitPanel.value = ''
+        else if (git.pickingLines.value) git.resetPicked()
         else if (confirming.value) confirming.value = ''
         else git.closeChanges()
       }

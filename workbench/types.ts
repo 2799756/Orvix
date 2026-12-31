@@ -591,7 +591,7 @@ export type WorkbenchCmd = {
   Resolution?: {Stamp:string; Results:Record<string,string[]>}
   SendID?: number
   IDs?: number[]
-  Review?: ReviewRound & { Paths?: string[]; Project: string; Mode: string; Path: string; Token: string; Op?:string; Stamp?:string; Subject?:string; FileOnly?:boolean; Detail?:string }
+  Review?: ReviewRound & { Lines?: number[]; Paths?: string[]; Project: string; Mode: string; Path: string; Token: string; Op?:string; Stamp?:string; Subject?:string; FileOnly?:boolean; Detail?:string }
 }
 
 export type BrowserTab = {

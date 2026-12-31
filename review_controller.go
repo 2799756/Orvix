@@ -143,7 +143,7 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 		}
 	}
 	var previous *reviewView
-	if cmd.Action == "review" && req.Mode != "round" {
+	if (cmd.Action == "review" || cmd.Action == "gitAction") && req.Mode != "round" {
 		previous = p.Review
 		if previous == nil && c.live != nil {
 			previous = c.live.last
@@ -174,8 +174,14 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 	go func() {
 		defer cancel()
 		if cmd.Action == "gitAction" {
+			req.FileOnly = false
 			message = applyGit(ctx, dir, req, cmd.ID)
-			req.Path = ""
+			// 部分暂存后留在当前文件，最后一块移走后由清单选择下一项。
+			if req.Op == "stageLines" || req.Op == "unstageLines" {
+				req.base = previous.Files
+			} else {
+				req.Path = ""
+			}
 		}
 		var result reviewView
 		if req.Mode == "work" || req.Mode == "index" {

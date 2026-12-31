@@ -464,6 +464,9 @@ test('Git 菜单和管理视图按层级响应 Esc', () => {
   assert.equal(vm.gitPanel, 'branch')
   vm.paletteKey({key:'Escape'})
   assert.equal(vm.gitPanel, '')
+  vm.pickingLines = true
+  vm.paletteKey({key:'Escape'})
+  assert.equal(vm.pickingLines, false)
   assert.ok(vm.review)
 })
 
@@ -5113,7 +5116,9 @@ test('终端历史翻阅保留草稿，搜索回填不执行，跳过敏感命�
   assert.equal(vm.shellInput.p,'草稿')
   const prevDesktop=actions.filter(a=>a.Action==='desktop').length
   vm.toggleHistory(true)
+  vm.gitHistoryQuery='independent'
   vm.historyQuery='STATUS'
+  assert.equal(vm.gitHistoryQuery,'independent')
   const html=await renderPanel(vm)
   assert.match(html,/class="historyList".*git status/s)
   assert.doesNotMatch(html,/API_KEY|Bearer demo/)
@@ -7571,6 +7576,9 @@ test('Git 文件菜单区分工作区、暂存区、冲突和快照',async()=>{
    return vm.ctxMenu.items.map(i=>i.label).join(',')
  }
  assert.match(labels(),/查看差异.*暂存文件.*丢弃修改/)
+ vm.pickingLines=true
+ assert.doesNotMatch(labels(),/暂存文件|丢弃修改/)
+ vm.resetPicked()
  vm.paletteKey({key:'Escape'})
  assert.equal(vm.ctxMenu.open,false)
  assert.ok(vm.review)

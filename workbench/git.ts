@@ -20,6 +20,14 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   // ============ 变更审查（Diff） ============
   const review = ref<Review | null>(null)
   const commitGraph = computed(() => historyGraph(review.value?.Git?.Recent || []))
+  const gitHistoryQuery = ref('')
+  const historyMatches = computed(() => {
+    const q = gitHistoryQuery.value.trim().toLowerCase().split(/\s+/)
+    return commitGraph.value.rows.filter(row => {
+      const text = [row.ID, row.Subject, row.Author, row.Refs, row.Date].join(' ').toLowerCase()
+      return q.every(part => text.includes(part))
+    })
+  })
   const recentWork = ref<Review | null>(null)
   const reviewDismissed = ref(false)
   const side = ref<'Patch' | 'Before' | 'After'>('Patch')
@@ -36,6 +44,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   }
   // 切换审查范围时收起旧菜单与管理视图。
   watch([current, () => review.value?.Project, () => review.value?.Mode, () => review.value?.Git?.Branch], () => {
+    gitHistoryQuery.value = ''
     gitMenu.value = ''
     gitPanel.value = ''
     if(treeManagerSession && treeManagerSession!==current.value) treeManagerSession=0
@@ -65,9 +74,20 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     })) return previous
     return files
   })
+  const kindFilter = ref('')
+  watch([current, () => review.value?.Mode], () => { kindFilter.value = '' })
+  const fileKinds = computed(() => {
+    const counts = new Map<string, number>()
+    for (const f of fileList.value) counts.set(f.Kind, (counts.get(f.Kind) || 0) + 1)
+    return [...counts]
+  })
+  watch(fileKinds, kinds => {
+    if (!kinds.some(([k]) => k === kindFilter.value)) kindFilter.value = ''
+  })
   const visibleFiles = computed(() => {
     const query = pathSearchTerm(findPath.value)
-    return query ? fileList.value.filter(f => f.Path.toLowerCase().includes(query)) : fileList.value
+    const files = kindFilter.value ? fileList.value.filter(f => f.Kind === kindFilter.value) : fileList.value
+    return query ? files.filter(f => f.Path.toLowerCase().includes(query)) : files
   })
   const groupByDirectory = ref(true)
   const foldedDirs = ref(new Set<string>())
@@ -132,11 +152,13 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     ),
   )
 
+  // SSE 传来相同正文时复用解析结果和差异 DOM。
+  const diffText = computed(() => review.value?.[side.value] || '')
   const diffLines = computed(() => {
     let old = 0
     let now = 0
     let inside = false
-    const lines = (review.value?.[side.value] || '').split('\n')
+    const lines = diffText.value.split('\n')
     if (side.value !== 'Patch') {
       if (lines.at(-1) === '') lines.pop()
       if (!lines.length) return [{ text: '空文件', kind: 'meta', left: '', right: '' }]
@@ -223,21 +245,136 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     return marks
   })
 
+  const pickingLines = ref(false)
+  const pickedLines = ref<Set<number>>(new Set())
+  function resetPicked() {
+    pickingLines.value = false
+    pickedLines.value = new Set()
+  }
+  watch([() => review.value?.Git?.Stamp, () => review.value?.Path, side, diffLayout], resetPicked)
+  const canPick = computed(() => {
+    const r = review.value
+    return !!r?.Git?.Stamp && ['work','index'].includes(r.Mode) && selectedFile.value?.Kind === 'M' &&
+      firstHunk.value >= 0 && diffLayout.value !== 'raw'
+  })
+  const pickedSummary = computed(() => {
+    let added = 0
+    for (const i of pickedLines.value) if (diffLines.value[i]?.kind === 'add') added++
+    return { added, removed: pickedLines.value.size - added }
+  })
+  function toggleHunk(idx: number) {
+    const lines = hunks.value.get(idx)?.lines
+    if (!lines || !pickingLines.value || !canPick.value) return
+    const next = new Set(pickedLines.value)
+    const clear = lines.every(i => next.has(i))
+    for (const i of lines) {
+      if (clear) next.delete(i)
+      else next.add(i)
+    }
+    pickedLines.value = next
+  }
+  function hunkSelection(idx: number) {
+    const lines = hunks.value.get(idx)?.lines || []
+    const count = lines.filter(i => pickedLines.value.has(i)).length
+    return !count ? 'none' : count === lines.length ? 'all' : 'some'
+  }
+  const hunks = computed(() => {
+    const result = new Map<number, { number: number; lines: number[] }>()
+    let lines: number[] = []
+    if (firstHunk.value >= 0) diffLines.value.forEach((line, i) => {
+      if (line.kind === 'meta' && line.text.startsWith('@@ ')) {
+        lines = []
+        result.set(i, { number: result.size + 1, lines })
+      } else if (line.kind === 'add' || line.kind === 'del') lines.push(i)
+    })
+    return result
+  })
+  function jumpHunk(step: number) {
+    const canvas = document.querySelector('.reviewModal .patchCanvas')
+    if (!canvas) return
+    const blocks = Array.from(canvas.querySelectorAll<HTMLElement>('.hunkRule'))
+    const top = canvas.getBoundingClientRect().top
+    if (step < 0) blocks.reverse()
+    const focused = blocks.findIndex(el => el === document.activeElement)
+    const target = focused >= 0 ? blocks[(focused + 1) % blocks.length] :
+      blocks.find(el => (el.getBoundingClientRect().top - top) * step > 3) || blocks[0]
+    if (target) {
+      canvas.scrollTop += target.getBoundingClientRect().top - top
+      target.focus({preventScroll:true})
+    }
+  }
+  function openFirstMatch(e: KeyboardEvent) {
+    const r = review.value
+    const path = visibleFiles.value[0]?.Path
+    if (!path || !r || r.Busy || waiting.value) return
+    const modal = (e.target as HTMLElement).closest<HTMLElement>('.reviewModal')
+    modal?.focus()
+    if (path !== r.Path) void openChanges(r.Mode, path, 'review', '', true)
+  }
+  function moveFile(step: number) {
+    const r = review.value
+    if (!r || r.Busy || waiting.value || gitRemoteBusy.value) return
+    const paths = reviewRows.value.flatMap(row => 'file' in row ? [row.path] : [])
+    const i = paths.indexOf(r.Path)
+    const path = paths[i < 0 ? (step > 0 ? 0 : paths.length - 1) : (i + step + paths.length) % paths.length]
+    if (path && path !== r.Path) void openChanges(r.Mode, path, 'review', '', true)
+  }
+  watch(() => review.value?.Path, async path => {
+    if (!path || typeof document === 'undefined') return
+    await nextTick()
+    if (document.activeElement === document.body) document.querySelector?.<HTMLElement>('.reviewModal')?.focus()
+    document.querySelector?.('.reviewFiles .fileRow.active')?.scrollIntoView({block:'nearest'})
+  })
+  function reviewKey(e: KeyboardEvent) {
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || gitPanel.value || mergeDraft.value ||
+        (e.target as HTMLElement).closest('input,textarea,select,[contenteditable]')) return
+    const key = e.key.toLowerCase()
+    if (key === '/') document.querySelector<HTMLInputElement>('.reviewSearch input')?.focus()
+    else if (key === 'j' || key === 'k') moveFile(key === 'j' ? 1 : -1)
+    else if (key === '[' || key === ']') jumpHunk(key === ']' ? 1 : -1)
+    else return
+    e.preventDefault()
+    e.stopPropagation()
+  }
   const branchName=ref('')
   const commitSubjects=ref<Record<string,string>>({})
   // 写入需明确确认，绑定当前项目、文件和预览版本，不自动重试。
-  async function gitAction(op:'stage'|'unstage'|'commit'|'branch'|'switch',name=''){
+  async function gitAction(op:'stage'|'unstage'|'commit'|'branch'|'switch'|'stageLines'|'unstageLines',name='',lines:number[]=[]){
     const r=review.value
     if(!r?.Git?.Stamp||r.Busy||waiting.value||gitRemoteBusy.value||r.Session!==current.value||r.Project!==active.value?.Project)return
     const subject=commitSubjects.value[r.Project]?.trim()||''
     if(op==='commit'&&(!subject||!r.Git.CanCommit))return
     const branch=op==='branch'||op==='switch'
     if(branch&&(!name.trim()||!r.Git.Clean))return
-    const label=branch?(op==='branch'?'新建并切换到 ':'切换到 ')+name+'？将更新工作区。':op==='commit'?'提交全部 '+r.Files?.length+' 个暂存文件到本地分支 '+r.Git.Branch+'？\n'+subject+'\n将执行仓库配置的 Git 钩子，不推送。':(op==='stage'?'暂存整个文件（包括尚未暂存的改动）':'取消整个文件的暂存，保留工作区')+'？\n'+r.Path
-    if (!await confirmAction('确认 Git 操作', label) || review.value !== r || r.Session !== current.value || waiting.value) return
+    const partial = op==='stageLines' || op==='unstageLines'
+    if (pickingLines.value && !partial) return
+    if (partial && (!canPick.value || !lines.length)) return
+    let label: string
+    if (partial) {
+      const added = lines.filter(i => diffLines.value[i]?.kind === 'add').length
+      const removed = lines.length - added
+      const action = op === 'stageLines' ? '暂存' : '取消暂存'
+      label = action+'所选 '+lines.length+' 行？\n'+r.Path+'\n所选差异包含新增 '+added+' 行、删除 '+removed+' 行。工作区保持不变。'
+    } else if (branch) {
+      label = (op==='branch'?'新建并切换到 ':'切换到 ')+name+'？将更新工作区。'
+    } else if (op==='commit') {
+      label = '提交全部 '+r.Files?.length+' 个暂存文件到本地分支 '+r.Git.Branch+'？\n'+subject+'\n将执行仓库配置的 Git 钩子，不推送。'
+    } else {
+      label = (op==='stage'?'暂存整个文件（包括尚未暂存的改动）':'取消整个文件的暂存，保留工作区')+'？\n'+r.Path
+    }
+    const stamp = r.Git.Stamp
+    const tree = active.value?.WorktreeDir
+    if (!await confirmAction('确认 Git 操作', label)) return
+    const latest = review.value
+    if (latest?.Git?.Stamp !== stamp || latest.Session !== r.Session || latest.Path !== r.Path ||
+        latest.Mode !== r.Mode || latest.Project !== r.Project || r.Session !== current.value ||
+        tree !== active.value?.WorktreeDir || latest.Busy || waiting.value || gitRemoteBusy.value) {
+      showToast('预览已变化或正在执行其他操作，请重新确认')
+      return
+    }
     waiting.value=true
     try{
-      await window.workbenchCommand({Action:'gitAction',ID:r.Session,...(active.value?.WorktreeDir && {Request:{WorktreeDir:active.value.WorktreeDir}}),Review:{Project:r.Project,Path:r.Path,Mode:r.Mode,Token:'',Stamp:r.Git.Stamp,Op:op,Subject:branch?name:op==='commit'?subject:''}})
+      await window.workbenchCommand({Action:'gitAction',ID:r.Session,...(active.value?.WorktreeDir && {Request:{WorktreeDir:active.value.WorktreeDir}}),Review:{Project:r.Project,Path:r.Path,Mode:r.Mode,Token:'',Stamp:stamp,Op:op,...(partial && { Lines: [...lines] }),Subject:branch?name:op==='commit'?subject:''}})
     }catch(e){waiting.value=false;showToast(String(e))}
   }
 
@@ -245,7 +382,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   let pendingStage=''
   function stageFromMenu(path:string){
     const r=review.value
-    if(!r || r.Busy || waiting.value || !['work','index'].includes(r.Mode))return
+    if(!r || r.Busy || waiting.value || pickingLines.value || !['work','index'].includes(r.Mode))return
     if(r.Path===path)return gitAction(r.Mode==='index'?'unstage':'stage')
     pendingStage=JSON.stringify([r.Session,r.Project,r.Mode,path])
     return openChanges(r.Mode,path,'review','',true)
@@ -904,6 +1041,8 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     submitCreateWorktree, removeWorktree, worktreeState, createWorktreeSession, selectedRoundID, selectCheckpoint,
     review, reviewDismissed, side, findPath, confirming, waiting, tabs,
     changeNames, fileList, visibleFiles, groupByDirectory, toggleDirectory, reviewRows, selectedFile, fileSummary, diffTotals,
+    pickingLines, pickedLines, pickedSummary, toggleHunk, hunkSelection, resetPicked, canPick, hunks, jumpHunk, moveFile, openFirstMatch, reviewKey,
+    kindFilter, fileKinds, gitHistoryQuery, historyMatches,
     commitGraph, gitMenu, gitPanel, toggleGitDetail, openTreeManager, diffMarks, diffLines, diffRows, diffLayout, splitDiff, firstHunk, branchName, commitSubjects, gitAction, openChanges, closeChanges,
     quoteLine,
   }

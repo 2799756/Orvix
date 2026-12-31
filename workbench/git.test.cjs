@@ -491,3 +491,67 @@ test('工作树标记未关联的临时目录并保护已绑定会话',async()=>
  await g.removeWorktree(wt)
  assert.equal(calls.length,1)
 })
+
+test('Git 按行暂存绑定版本，选择期间禁止整文件写入，切换文件清空选择', async () => {
+  const {g,commands,prompts}=await fixture()
+  const r=g.review.value
+  r.Files=[{Path:'a.ts',Kind:'M'},{Path:'b.ts',Kind:'M'}]
+  r.Git.Stamp='first'
+  await nextTick()
+  assert.equal(g.canPick.value,true)
+  assert.deepEqual(g.hunks.value.get(0).lines,[1,2])
+  g.pickingLines.value=true
+  g.pickedLines.value=new Set([2])
+  await g.gitAction('stage')
+  await g.gitAction('stageLines','',[])
+  assert.equal(prompts.length,0)
+  await g.gitAction('stageLines','',[...g.pickedLines.value])
+  assert.equal(commands.at(-1).Review.Stamp,'first')
+  assert.deepEqual(commands.at(-1).Review.Lines,[2])
+  assert.match(prompts.at(-1),/暂存所选 1 行/)
+  r.Path='b.ts'
+  await nextTick()
+  assert.equal(g.pickedLines.value.size,0)
+  assert.equal(g.pickingLines.value,false)
+  r.Patch+='\\ No newline at end of file\n'
+  assert.equal(g.canPick.value,true)
+  g.pickingLines.value=true
+  g.pickedLines.value=new Set([1])
+  assert.equal(g.hunkSelection(0),'some')
+  g.toggleHunk(0)
+  assert.deepEqual(g.pickedSummary.value,{added:1,removed:1})
+  assert.equal(g.hunkSelection(0),'all')
+  g.toggleHunk(0)
+  assert.equal(g.hunkSelection(0),'none')
+})
+
+test('Git 文件跳转遵循筛选范围，历史支持多个关键词，重复推送复用差异',async()=>{
+  const {g,commands}=await fixture()
+  const rows=g.diffRows.value
+  g.review.value={...g.review.value,Files:[{Path:'a.ts',Kind:'M'},{Path:'b.ts',Kind:'?'},{Path:'c.ts',Kind:'M'}]}
+  assert.equal(g.diffRows.value,rows)
+  g.kindFilter.value='M'
+  g.moveFile(1)
+  assert.equal(commands.at(-1).Review.Path,'c.ts')
+  g.review.value.Git.Recent=[{ID:'abc',Subject:'fix: search',Author:'Alice'},{ID:'def',Author:'Bob',Subject:'fix: search'}]
+  g.gitHistoryQuery.value='ALICE search'
+  assert.deepEqual(g.historyMatches.value.map(c=>c.ID),['abc'])
+  g.gitHistoryQuery.value='unknown'
+  assert.equal(g.historyMatches.value.length,0)
+})
+
+test('Git 确认期间同版本推送仍可提交，版本或工作树改变则拒绝',async()=>{
+  for(const change of ['same','version','tree']){
+    const {g,commands,host,state,messages}=await fixture()
+    g.review.value.Git.Stamp='first'
+    g.review.value.Files=[{Path:'a.ts',Kind:'M'}]
+    host.confirm=()=>{
+      g.review.value={...g.review.value,Git:{Stamp:change==='version'?'second':'first'}}
+      if(change==='tree')state.active.value.WorktreeDir='another'
+      return true
+    }
+    await g.gitAction('stageLines','',[1,2])
+    assert.equal(commands.filter(c=>c.Action==='gitAction').length,change==='same'?1:0)
+    if(change!=='same')assert.match(messages.at(-1),/重新确认/)
+  }
+})

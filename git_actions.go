@@ -131,9 +131,17 @@ func (g *gitSummary) bindPreview(v reviewView) {
 
 // applyGit 只接受已预览的文件或完整索引，拒绝过期操作，不推送。
 func applyGit(ctx context.Context, dir string, r reviewRequest, session int) string {
+	partial := r.Op == "stageLines" && r.Mode == "work" || r.Op == "unstageLines" && r.Mode == "index"
+	var snapshot *gitPreviewCache
+	if partial {
+		snapshot = newGitPreviewCache(ctx, dir)
+	}
 	v := inspectReview(ctx, dir, r, session, nil)
 	if v.Git == nil || r.Stamp == "" || v.Git.Stamp != r.Stamp || v.Path != r.Path || (v.Path != "" && !reviewable(v.Path)) {
 		return "变更已过期或存在冲突，请重新检查"
+	}
+	if partial {
+		return applyGitLines(ctx, snapshot, v, r.Lines)
 	}
 	var args []string
 	switch {
