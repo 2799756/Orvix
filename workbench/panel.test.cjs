@@ -6265,7 +6265,10 @@ test('连续命令默认折叠，展开列表后再展开输出',async()=>{
  push([{...vm.active,Status:'进行中',Activities}])
  const html=await renderPanel(vm)
  assert.equal(vm.liveGroups.length,1)
- assert.match(html,/执行命令 · 3 条.*执行中.*失败.*<details><summary>命令0<\/summary>.*输出0.*命令1.*命令2/s)
+ assert.match(html,/执行命令 · 3 条.*执行中.*失败/s)
+ const commands=[...html.matchAll(/<details><summary>(.*?)<\/summary><pre class="activityDetail">(.*?)<\/pre><\/details>/gs)]
+ assert.deepEqual(commands.map(([,title,output])=>[title.replace(/<[^>]+>/g,'').trim(),output]),
+   Activities.map(a=>[a.Title,a.Detail]))
  assert.doesNotMatch(html,/<summary>执行过程/)
  assert.doesNotMatch(html,/<details(?! class="workProcess")[^>]* open/)
 })
@@ -6370,7 +6373,7 @@ test('搜索和读取从第一条开始分组，乱序完成与失败只更新�
   push([{...vm.active,Activities:updated}])
   assert.match(await renderPanel(vm),/条目1.*条目2.*执行中.*条目3.*失败.*条目4/s)
   assert.equal(vm.liveGroups.length,1)
-  assert.deepEqual(vm.liveWorkGroups(vm.active),vm.workGroups(updated))
+  assert.deepEqual(vm.liveGroups,vm.workGroups(updated))
  }
 })
 
@@ -7640,7 +7643,9 @@ test('模型返回后本地收尾停表，保留正文并区分自动应用与�
 
 test('冲突面板加载可关闭，三栏按文件联动，采纳和撤销保留手动内容',async()=>{
   let respond
-  const {vm,push}=panel(()=>new Promise(resolve=>{respond=resolve}))
+  const {vm,push}=panel(path=>path==='/api/git/worktrees'
+    ? new Promise(resolve=>{respond=resolve})
+    : Promise.resolve({ok:true,text:async()=>'{}'}))
   const payload={Base:'main',Branch:'feature',Stamp:'v1',Blocked:'冲突',Conflicts:[
     {Path:'src/app.ts',Blocks:[{Left:'const x = 1\n',Right:'const x = 2\n',Line:8},{Left:'left2',Right:'right2',Line:22}]},
     {Path:'b.ts',Blocks:[{Left:'left3',Right:'right3',Line:2}]}
