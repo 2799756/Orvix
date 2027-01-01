@@ -684,6 +684,9 @@
                 </template>
                 <div :class="m.User ? 'userTools' : 'replyTools'">
                   <div class="msgHoverBar">
+                    <button v-if="!paneID && sideSources.has(i)" class="iconBtn xs" title="继续侧聊" aria-label="继续侧聊" :disabled="!!sideChat.request && sideSources.get(i)!==0" @click="resumeSide(sideSources.get(i))">
+                      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v11H9l-5 3v-3H3zM7 7h6m-6 3h3"/></svg>
+                    </button>
                     <template v-if="m.User">
                       <time v-if="m.At" :title="new Date(m.At).toLocaleString()">{{new Date(m.At).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}}</time>
                       <span v-if="m.Label?.endsWith(' · Fast 请求')">Fast 请求</span>
@@ -836,13 +839,12 @@
         </template>
         </div>
         <!-- include:subtask_drawer.html -->
-        <aside v-if="!paneID && sideChat?.open && !activeSubtask" class="sideChat" :class="{sideStart:!sideChat.turns.length && !sideChat.pending && !sideChat.error}" aria-label="侧聊" @keydown.stop @keydown.esc.prevent="toggleSide()">
+        <aside v-if="!paneID && sideChat?.open && !activeSubtask" class="sideChat" aria-label="侧聊" @keydown.stop @keydown.esc.prevent="toggleSide()">
           <header>
             <svg class="sideMark" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v11H9l-5 3v-3H3zM7 7h6m-6 3h3"/></svg>
-            <strong>侧聊</strong>
-            <span class="sideReadOnly" title="只读，记录仅保留在当前窗口">只读</span>
+            <strong title="侧聊只读，可参考主对话近期文字，不修改文件。记录仅保留在当前窗口，回答不会自动发回主对话。">侧聊</strong>
             <button type="button" class="iconBtn" title="收起侧聊" aria-label="收起侧聊" @click="toggleSide()">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 4v12M3 10h9M8 6l4 4-4 4"/></svg>
             </button>
           </header>
           <div ref="sideHistory" class="sideHistory" role="log">
@@ -854,16 +856,16 @@
                 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4 2 8l4 4M2 8h8a3 3 0 0 0 3-3V3"/></svg>带回主输入框
               </button>
             </article>
+            <div v-if="sideChat.quote && !sideChat.request" class="sideQuote">
+              <span>{{ sideChat.quote }}</span>
+              <button type="button" class="textBtn" aria-label="移除引用" @click="sideChat.quote=''; sideInput.focus()">移除</button>
+            </div>
+            <p v-else-if="!sideChat.turns.length && !sideChat.request" class="sideHint">可直接提问，或在主对话中选中文字后点击「侧聊提问」。</p>
             <template v-if="sideChat.pending"><div class="sideQuestion"><blockquote v-if="sideChat.quote">{{ sideChat.quote }}</blockquote>{{ sideChat.pending }}</div><span class="sideHint">正在回答…</span></template>
             <div v-if="sideChat.error" class="inlineAlert warn" role="alert">{{ sideChat.error }}</div>
           </div>
           <footer>
-            <div v-if="sideChat.quote && !sideChat.request" class="sideQuote">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 5H5a2 2 0 0 0-2 2v4h5V5Zm0 6q0 4-4 5m13-11h-3a2 2 0 0 0-2 2v4h5V5Zm0 6q0 4-4 5"/></svg>
-              <span :title="sideChat.quote">{{ sideChat.quote }}</span>
-              <button type="button" class="iconBtn xs" aria-label="移除引用" @click="sideChat.quote=''; sideInput.focus()">×</button>
-            </div>
-            <textarea v-show="!sideChat.request" ref="sideInput" v-model="sideChat.text" aria-label="侧聊问题" :placeholder="sideChat.quote?'补充问题…':'输入问题…'" rows="2" @keydown="sideKey"></textarea>
+            <textarea v-show="!sideChat.request" ref="sideInput" v-model="sideChat.text" aria-label="侧聊问题" :placeholder="sideChat.quote?'针对引用内容提问…':'输入问题…'" rows="2" @keydown="sideKey"></textarea>
             <div v-if="!sideChat.request" class="sideModel">
               <button
                 ref="sideModelTrigger"
@@ -933,8 +935,8 @@
               </Transition>
             </div>
             <button v-if="sideChat.request" class="subtleBtn sm" @click="sideChat.request.abort()">停止</button>
-            <button v-else class="primaryBtn sm" :disabled="!sideChat.quote && !sideChat.text.trim()" @click="sendSide()">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14V2m-5 5 5-5 5 5"/></svg>发送
+            <button v-else class="primaryBtn sm sideSend" aria-label="发送侧聊问题" :title="sideChat.quote && !sideChat.text.trim()?'解释引用内容':'发送侧聊问题'" :disabled="!sideChat.quote && !sideChat.text.trim()" @click="sendSide()">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14V2m-5 5 5-5 5 5"/></svg>
             </button>
           </footer>
         </aside>

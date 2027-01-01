@@ -580,7 +580,7 @@ function setup() {
     if (!s) return ''
     const explicit = s.Lead === 'Claude Code' ? s.ClaudeModel : s.Lead === 'Antigravity' ? s.AgyModel : s.Model
     return explicit || chat.controls.effectiveModel(s.Lead)
-  })
+  }, () => chat.messageOffset.value)
   const settings = createSettings(state, api)
   const git = createGit(state, api, settings)
   const usage = createUsage(state, api, settings)

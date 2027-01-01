@@ -383,11 +383,11 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       const field=()=>$('.sideChat textarea')
       if($('.topBtn[aria-label="侧聊"]'))throw Error('顶部工具栏出现侧聊入口')
       input($('.composerInput'),'已有草稿')
-      const selectWord=async menu=>{
+      const selectWord=async (menu,word='登录页')=>{
         const body=$('.msgItem.isAgent .mdBody'),node=body.querySelector('p')?.firstChild||body.firstChild
-        const i=node.textContent.indexOf('登录页')
+        const i=node.textContent.indexOf(word)
         const range=new Range()
-        range.setStart(node,i);range.setEnd(node,i+3)
+        range.setStart(node,i);range.setEnd(node,i+word.length)
         getSelection().removeAllRanges();getSelection().addRange(range)
         const rect=range.getBoundingClientRect()
         body.dispatchEvent(new MouseEvent(menu?'contextmenu':'click',{bubbles:true,cancelable:true,clientX:rect.left,clientY:rect.top}))
@@ -397,11 +397,13 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         const b=button.getBoundingClientRect()
         if(!button.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)))throw Error('提问被遮挡')
         button.click();await wait()
-        if($('.sideQuote span')?.textContent!=='登录页')throw Error('选词引用异常')
+        if($('.sideQuote span')?.textContent!==word)throw Error('选词引用异常')
       }
       await selectWord(false)
       const panel=$('.sideChat')
-      if(panel.querySelector('.sideAction,.sideChatEmpty')||!panel.querySelector('footer .sideQuote')||panel.scrollWidth>panel.clientWidth+1||panel.scrollHeight>panel.clientHeight+1)throw Error('侧聊空态或布局异常')
+      if(!panel.querySelector('.sideHistory .sideQuote')||panel.scrollWidth>panel.clientWidth+1||panel.scrollHeight>panel.clientHeight+1)throw Error('侧聊空态或布局异常')
+      if(panel.getBoundingClientRect().bottom-panel.querySelector('footer').getBoundingClientRect().bottom>18)throw Error('首轮输入框未归底')
+      if(panel.querySelector('.sideQuote button:not([aria-label="移除引用"])')||field().value||document.activeElement!==field())throw Error('引用操作或初始焦点异常')
       input(field(),'保留问题')
       const r=field().getBoundingClientRect()
       if(document.elementFromPoint(r.x+12,r.y+12)!==field()||document.activeElement!==field())throw Error('侧聊输入框遮挡或失焦')
@@ -423,7 +425,12 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       modelTrigger.click();await wait()
       $('.sideModelMenu [data-model="m-fast"]').click();await wait();await wait()
       if($('.sideModelMenu')||document.activeElement!==field())throw Error('选择侧聊模型后未收起或恢复输入焦点')
+      const remove=$('.sideQuote button')
+      if(panel.querySelector('header').textContent.trim()!=='侧聊'||$('.sideQuote strong')||remove.textContent!=='移除')throw Error('侧聊标题或移除按钮未精简')
+      remove.focus();await wait();await Promise.all(remove.getAnimations().map(a=>a.finished))
+      if(getComputedStyle(remove).opacity!=='1'||reachable('.sideQuote button')!==remove)throw Error('键盘无法移除引用')
       await click('移除引用')
+      if($('.sideQuote')||field().value!=='保留问题'||document.activeElement!==field())throw Error('移除引用影响焦点或草稿')
       await click('收起侧聊')
       await selectWord(true)
       if(requests.length)throw Error('选词意外发送')
@@ -453,6 +460,15 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       if(document.activeElement!==$('.composerInput'))throw Error('收起侧聊未恢复焦点')
       await selectWord(false)
       if(field().value!=='等待'||$('.composerInput').value!=='已有草稿')throw Error('草稿串话')
+      await click('收起侧聊')
+      await selectWord(false,'表单')
+      if(field().value||$('.sideHistory article'))throw Error('新引用继承了其他侧聊')
+      await send('单独追问')
+      if(requests.at(-1).History.length||!requests.at(-1).Question.includes('表单'))throw Error('新引用请求串话')
+      if($('.sideChat header select, .sideQuestion blockquote button'))throw Error('侧聊仍有历史或原文跳转入口')
+      await click('收起侧聊')
+      await selectWord(false)
+      if(field().value!=='等待'||document.querySelectorAll('.sideHistory article').length!==2||document.activeElement!==field())throw Error('重选引用未恢复草稿和回答')
       await click('带回主输入框')
       if(!$('.composerInput').value.startsWith('已有草稿')||!$('.composerInput').value.includes('**结论** 1')||sends.length||document.activeElement!==$('.composerInput'))throw Error('带回失败')
       return
@@ -2178,6 +2194,14 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         status=(await request('Runtime.evaluate',{expression:'document.title'})).result.value
       }
       if(status==='CHECK_OK')await request('Runtime.evaluate',{expression:`new Promise(r=>{if(!document.querySelector('.toast,.chatToast'))return r();setTimeout(r,2900)})`,awaitPromise:true})
+      if(name==='sideChatSmall'&&status==='CHECK_OK'){
+        const evaluate=async expression=>(await request('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true})).result.value
+        const [x,y]=await evaluate("(()=>{const r=document.querySelector('.msgItem.isAgent .mdBody p').getBoundingClientRect();return [r.left+12,r.top+8]})()")
+        for(const clickCount of [1,2])for(const type of ['mousePressed','mouseReleased']){
+          await request('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount})
+        }
+        assert.ok(await evaluate("wait().then(()=>!!document.querySelector('.sideAsk:popover-open') && !!getSelection().toString())"),'双击后侧聊提问或选词丢失')
+      }
       if(['split','children','childrenSmall'].includes(name)&&status==='CHECK_OK'){
         // 从分隔条边缘按下，验证首帧跟手、连续移动和松手后的定位。
         const grip=async()=> (await request('Runtime.evaluate',{expression:"document.querySelector('.deskGrip').getBoundingClientRect().left"})).result.value
