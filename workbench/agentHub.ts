@@ -154,6 +154,13 @@ export function createAgentHub(
   const editingProvider = ref<EditingProviderDraft | null>(null)
   const editingProviderOriginal = ref('')
   const editingProviderKey = ref('')
+  const replaceImportedKey = ref(false)
+  function cancelImportedKey(){
+    if(hubBusy.value)return
+    editingProviderKey.value=''
+    replaceImportedKey.value=false
+    nextTick(()=>hubRoot.value?.querySelector<HTMLButtonElement>('.replaceImportedKey')?.focus())
+  }
   const probeKeyInput = ref<HTMLInputElement>()
   let pendingCommittedProvider: CommittedProviderSnapshot | null = null
 
@@ -174,7 +181,6 @@ export function createAgentHub(
   let pendingAddedCodexSnapshot = new Set<string>()
 
   // 底部「可用模型与收藏」筛选状态。
-  const modelsQuery = ref('')
   const modelRename = ref<{ agent: string; id: string; label: string }>()
   function finishModelRename(id: string) {
     const draft = modelRename.value
@@ -788,18 +794,8 @@ export function createAgentHub(
 
   const activeAccountTotalModels = computed(() => activeCatalogModels.value.length)
   const activeAccountStarCount = computed(() => activeCatalogModels.value.filter(m => m.starred).length)
-  const activeAccountModels = computed<CatalogModelRow[]>(() => {
-    let list = activeCatalogModels.value
-    if (modelsFavOnly.value) list = list.filter(m => m.starred)
-    const terms = modelsQuery.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
-    if (terms.length) {
-      list = list.filter(m => {
-        const text = (m.label + ' ' + m.id).toLowerCase()
-        return terms.every(t => text.includes(t))
-      })
-    }
-    return list
-  })
+  const activeAccountModels = computed(() => modelsFavOnly.value
+    ? activeCatalogModels.value.filter(m => m.starred) : activeCatalogModels.value)
   const activeAccountModelError = computed(() => {
     const v = hubView.value
     if (v.kind === 'profile' && v.provider === 'Codex') {
@@ -890,6 +886,7 @@ export function createAgentHub(
 
   // 导入账号只允许填密钥，托管账号可同时编辑接口。
   function hydrateEditingProvider(p: Profile) {
+    replaceImportedKey.value = false
     editingProviderKey.value = ''
     pendingCommittedProvider = null
 
@@ -933,6 +930,7 @@ export function createAgentHub(
 
   // 重置当前页的临时表单状态，并立即清空所有临时密钥。
   function resetTransientForms() {
+    replaceImportedKey.value = false
     editingProvider.value = null
     editingProviderOriginal.value = ''
     editingProviderKey.value = ''
@@ -943,7 +941,6 @@ export function createAgentHub(
     codexProviderOriginal.value = ''
     codexModelMenuOpen.value = false
     instances.clearCodexProviderState()
-    modelsQuery.value = ''
     modelsFavOnly.value = false
     modelRename.value = undefined
     rename.value = undefined
@@ -1313,6 +1310,7 @@ export function createAgentHub(
           }
         } else {
           if (editingProvider.value?.EnvBinding) {
+            replaceImportedKey.value = false
             api?.showToast('密钥已加密保存')
           } else {
             syncCommittedEditingProvider(committed)
@@ -1943,7 +1941,7 @@ export function createAgentHub(
     if (!hubLocked.value && !editingProfileDirty.value) agentHubOpen.value = false
   }
 
-  // 键盘快捷键：Ctrl+F 聚焦左侧账号搜索或模型筛选框，Esc 按层级优雅退出。
+  // 键盘快捷键：Ctrl+F 聚焦左侧账号搜索框，Esc 按层级优雅退出。
   function hubKey(e: KeyboardEvent) {
     if (e.isComposing) return
     if (e.key === 'Escape' && codexModelMenuOpen.value) {
@@ -1953,8 +1951,7 @@ export function createAgentHub(
       return
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-      const search = hubRoot.value?.querySelector<HTMLInputElement>('.modelCatalogSearch')
-        || hubRoot.value?.querySelector<HTMLInputElement>('.railSearch input[type=search]')
+      const search = hubRoot.value?.querySelector<HTMLInputElement>('.railSearch input[type=search]')
       if (search) {
         e.preventDefault()
         search.focus()
@@ -1976,10 +1973,6 @@ export function createAgentHub(
     }
     if (hubSearch.value) {
       hubSearch.value = ''
-      return
-    }
-    if (modelsQuery.value) {
-      modelsQuery.value = ''
       return
     }
     if (codexProviderForm.value) {
@@ -2022,6 +2015,7 @@ export function createAgentHub(
     // Master-Detail 核心视图与导航
     hubView, hubViewProvider, hubProvider, hubCard, showHubCli, hubDetailMessages, hubMessages, hubCliMessage, hubVersionError, hubDetailKey, hubRoot, hubKey, hubBusy, hubLocked, showAccounts,
     hubSearch, railSearchVisible, addGroups, railGroups, railFilteredCount, totalRailAccounts, isRailItemActive,
+    replaceImportedKey, cancelImportedKey,
     selectRailItem, onRailAddClick, openAddView, chooseProvider, openHubAccount, selectHubAccount: openHubAccount, closeHub,
     detailHeaderTitle,
 
@@ -2052,7 +2046,7 @@ export function createAgentHub(
     triggerAddAgyAccount, switchToAgyAccount, removeSavedAgyAccount,
 
     // 模型列表与收藏（极简核心）
-    modelsQuery, modelsFavOnly, modelRename, finishModelRename, activeAccountModels, activeAccountTotalModels, activeAccountStarCount, activeAccountModelError,
+    modelsFavOnly, modelRename, finishModelRename, activeAccountModels, activeAccountTotalModels, activeAccountStarCount, activeAccountModelError,
     toggleModelFavorite, refreshActiveAccountModels,
 
     // 外部快捷入口

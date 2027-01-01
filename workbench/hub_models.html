@@ -7,8 +7,6 @@
     </div>
 
     <div class="modelCatalogTools">
-      <input v-if="activeAccountTotalModels > 8 || modelsQuery" v-model="modelsQuery" type="search"
-             class="modelCatalogSearch" aria-label="搜索模型" placeholder="搜索模型名称或 ID">
       <button type="button" class="modelFavFilterBtn"
               :aria-pressed="modelsFavOnly"
               :aria-label="modelsFavOnly ? '显示全部可用模型' : ('仅看已收藏（' + activeAccountStarCount + '）')"
@@ -65,10 +63,6 @@
 
   <div v-else class="modelCatalogEmpty" role="status">
     <template v-if="inactiveAgy && selectedAgyChecking">正在加载模型…</template>
-    <template v-else-if="modelsQuery.trim()">
-      <span>没有匹配的模型</span>
-      <button type="button" class="textBtn" @click="modelsQuery = ''">清空搜索</button>
-    </template>
     <template v-else-if="modelsFavOnly && !activeAccountStarCount">
       <span>暂无收藏模型</span>
       <button type="button" class="textBtn" @click="modelsFavOnly = false">查看全部模型</button>

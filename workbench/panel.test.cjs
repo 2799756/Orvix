@@ -8235,14 +8235,12 @@ test('Agent 管理模型改名按提供商保存，保留原始 ID 并可恢复�
   assert.equal(vm.formatModelName(id, 'Claude Code'), other)
   vm = open()
   assert.equal(vm.formatModelName(id, 'Codex'), '主力模型')
-  vm.modelsQuery = '主力'
-  assert.equal(vm.activeAccountModels[0].id, id)
   vm.modelRename = {agent:'Codex',id,label:' '}
   vm.finishModelRename(id)
   assert.equal(open().formatModelName(id, 'Codex'), original)
 })
 
-test('Agent 管理保留模型收藏、搜索与复制，不展示全局与项目默认模型设置', async () => {
+test('Agent 管理保留模型收藏与复制，不展示全局与项目默认模型设置', async () => {
   const {vm,window,actions} = panel(async () => ({ok:true, status:200, text:async()=>JSON.stringify({ok:true})}))
   window.receiveWorkspace({
     InstanceReady:true, Configs:[{Name:'One'},{Name:'Two'}], Chats:[],
@@ -8259,7 +8257,7 @@ test('Agent 管理保留模型收藏、搜索与复制，不展示全局与项�
   vm.create('p')
   vm.openAgentHub()
 
-  // 展示可复制的模型 ID 与能力，少量模型不显示搜索框。
+  // 展示可复制的模型 ID 与能力，模型列表不显示搜索框。
   const html = await renderPanel(vm)
   assert.match(html, /图片输入 · Fast[\s\S]*复制模型 ID gpt-5\.4"/)
   assert.doesNotMatch(html, /最近会话/)
@@ -8270,11 +8268,6 @@ test('Agent 管理保留模型收藏、搜索与复制，不展示全局与项�
   assert.doesNotMatch(html, /全局默认模型|项目默认模型|生效顺序：|管理收藏模型|modelPrefsCard/)
   assert.equal(vm.activeAccountModels[0].id, 'gpt-5.4-mini')
   assert.equal(vm.activeAccountModels[0].starred, true)
-  vm.modelsQuery = '5.4-mini'
-  assert.deepEqual(Array.from(vm.activeAccountModels, m => m.id), ['gpt-5.4-mini'])
-  vm.modelsQuery = 'no-match'
-  assert.match(await renderPanel(vm), /没有匹配的模型[\s\S]*清空搜索/)
-  vm.modelsQuery = ''
   vm.modelsFavOnly = true
   assert.deepEqual(Array.from(vm.activeAccountModels, m => m.id), ['gpt-5.4-mini'])
   vm.modelsFavOnly = false
@@ -12269,6 +12262,12 @@ test('导入 CPA 目录可直接填写密钥，保存不提交接口或修改外
   window.receiveWorkspace({...packet,CodexProviderSeq:sent.SendID,Health:{Codex:{...health,Login:'已配置',EnvKeySaved:true}}})
   await vue.nextTick()
   assert.match(await renderPanel(vm),/已加密保存/)
+  assert.doesNotMatch(await renderPanel(vm),/id="importedApiKey"/)
+  vm.replaceImportedKey=true
+  vm.editingProviderKey='discard-only'
+  vm.cancelImportedKey()
+  assert.equal(vm.editingProviderKey,'')
+  assert.equal(vm.replaceImportedKey,false)
   assert.equal(vm.editingProfileDirty,false)
   const imported=vm.selectedAccount
   assert.equal(imported.authBadge.kind,'relay')

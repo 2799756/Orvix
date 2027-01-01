@@ -1026,6 +1026,41 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       if($('.globalSettingsLayout').scrollWidth>$('.globalSettingsLayout').clientWidth+1)throw Error('设置横向溢出')
       return
     }
+    if(location.hash.startsWith('#hubCatalog')){
+      const packet={State:{Projects:[{ID:'p',Name:'Orvix'}]},Chats,InstanceReady:true,Profiles:['One','Off'],
+        Configs:[{Name:'One',Label:'示例账号',Home:'D:/demo'},{Name:'Off',Disabled:true}],
+        Health:{One:{Login:'已配置',AuthMode:'custom',ServiceHost:'relay.example',EnvBinding:'binding',EnvKeySaved:true,BaseURL:'https://relay.example/v1'}},
+        Stars:['Codex@One|example-8'],Catalogs:{One:{Models:Array.from({length:12},(_,i)=>({Model:'example-'+i,ContextWindow:128000}))}}}
+      window.receiveWorkspace(packet);await wait()
+      const events=[]
+      window.workbenchCommand=async cmd=>events.push(cmd)
+      await click('Agent 管理')
+      $('.railAccountItem:not(.disabled)').click();await wait()
+      const grid=$('.modelCatalogGrid')
+      if(!grid||grid.children.length!==12||!grid.firstElementChild.classList.contains('starred'))throw Error('模型目录或收藏顺序异常')
+      const cols=getComputedStyle(grid).gridTemplateColumns.split(' ').length
+      if(cols!==(location.hash.endsWith('Small')?1:2))throw Error('模型列数异常 '+cols)
+      if($('#importedApiKey'))throw Error('已保存密钥仍显示输入框')
+      if(!$('.railAccountItem.disabled')||$('.railEnabledOnly,.modelBatchToggle,.modelCatalogSearch,.modelBatchBar'))throw Error('禁用账号不可见或仍显示多余控件')
+      if($('.modelCatalogTools').children.length!==2)throw Error('模型工具栏应仅保留收藏筛选和刷新')
+      await click('更换密钥')
+      if(document.activeElement!==$('#importedApiKey'))throw Error('更换密钥未聚焦')
+      $('.importedKeyRow .textBtn').click();await wait()
+      if($('#importedApiKey')||document.activeElement!==$('.replaceImportedKey')||events.some(e=>e.Action==='saveCodexProvider'))throw Error('取消更换密钥异常')
+      const copy=grid.querySelector('.modelCopy')
+      copy.focus();await wait();await Promise.all(copy.getAnimations().map(a=>a.finished))
+      if(getComputedStyle(copy).opacity!=='1')throw Error('键盘聚焦未显示复制按钮')
+      $('.modelFavFilterBtn').click();await wait()
+      if(grid.children.length!==1||!grid.firstElementChild.classList.contains('starred'))throw Error('收藏筛选异常')
+      $('.modelFavFilterBtn').click();await wait()
+      if(grid.children.length!==12)throw Error('未恢复全部模型')
+      grid.querySelector('.modelCatalogRow:not(.starred) .modelStarBtn').click();await wait()
+      const stars=events.filter(e=>e.Action==='favorite')
+      if(stars.length!==1||stars[0].Request.Profile!=='One'||stars[0].Request.Model!=='example-0')throw Error('单个模型收藏异常')
+      $('.hubDetailBody').scrollTop=0
+      for(const sel of ['.hubLayout','.hubDetailBody','.modelCatalogGrid'])if($(sel).scrollWidth>$(sel).clientWidth+1)throw Error(sel+' 横向溢出')
+      return
+    }
     if(location.hash.startsWith('#hub')){
       await click('Agent 管理')
       const add=reachable('.railAddSelect')
@@ -2096,6 +2131,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     ['projectEnv','1040,790'],['projectEnvSmall','560,660'],
     ['geminiPreview','570,700'],['geminiHY','570,700'],['peerCodex','1280,800'],['peerCodexSmall','540,680'],
     ['sideChat','1380,820'],['sideChatSmall','640,600'],
+    ['hubCatalog','1240,840'],['hubCatalogSmall','560,690'],
     ['browserEmpty','1400,820'],['browserLayout','1400,820'],['browserLayoutSmall','850,720'],
     ['browserChats','1400,820'],['browserChatsSmall','850,720'],['browserChatsLost','1100,720'],
     ['frame','1150,810'],

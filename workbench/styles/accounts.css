@@ -96,10 +96,10 @@
 }
 .railAccountItem:is([aria-pressed=true], .active) .railAccountName { font-weight: var(--fw-medium); color: inherit; }
 .railAccountItem:is([aria-pressed=true], .active) .railAccountSub:not(.warn, .err) {
-  color: light-dark(color-mix(in srgb, #0066cc 76%, var(--ink)), rgb(255 255 255 / 76%));
+  color: var(--side-active-fg);
 }
-.railAccountItem.disabled { opacity: .62; }
-.railAccountItem.disabled:hover:enabled { opacity: .84; }
+.railAccountItem.disabled { color: var(--muted); }
+.railAccountItem.disabled .railAccountName { font-weight: 400; }
 
 .railAccountName {
   font-size: var(--fs-label); font-weight: 500; line-height: 1.3; color: inherit;
@@ -479,6 +479,7 @@
   border-color: color-mix(in srgb, var(--green) 24%, transparent);
 }
 .codexProbeBadge.err {
+  white-space: normal; overflow-wrap: anywhere; border-radius: var(--radius-sm);
   background: var(--red-soft); color: var(--red);
   border-color: color-mix(in srgb, var(--red) 24%, transparent);
 }
@@ -543,7 +544,7 @@
   display: flex; align-items: center; gap: 8px; min-width: 0;
   font-size: var(--fs-xs); color: var(--muted);
 }
-.detailHomeLabel { flex: none; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.detailHomeLabel { flex: none; min-width: 4em; font-weight: 500; color: var(--muted); white-space: nowrap; }
 .detailHomePath {
   flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-2);
@@ -581,6 +582,11 @@
 .importedKeyRow { display: grid; grid-template-columns: 4em minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: var(--fs-xs); }
 .importedKeyRow input { width: 100%; min-width: 0; }
 .importedKeyRow button { white-space: nowrap; }
+.importedKeyRow:has(.textBtn) { grid-template-columns: 4em minmax(0, 1fr) auto auto; }
+@container (max-width: 410px) {
+  .importedKeyRow:has(.textBtn) { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .importedKeyRow:has(.textBtn) label { grid-column: 1 / -1; }
+}
 @container (max-width: 320px) {
   .importedKeyRow { grid-template-columns: minmax(0, 1fr) auto; }
   .importedKeyRow label { grid-column: 1 / -1; }
@@ -907,11 +913,10 @@
   cursor: pointer; user-select: none;
   transition: background-color .15s var(--ease-apple), border-color .15s var(--ease-apple), box-shadow .16s var(--ease-apple);
 }
-.modelCatalogRow:hover { background: var(--surface-hover); }
-.modelCatalogTools input.modelCatalogSearch {
-  width: min(184px, 48cqi); height: 29px; padding: 0 10px;
-  border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
-  background: var(--input-bg); color: var(--ink); font-size: var(--fs-sm);
+.modelCatalogRow:is(:hover,:focus-within) { background: var(--surface-hover); }
+@media (hover: hover) and (pointer: fine) {
+  .modelCatalogRow:not(:hover,:focus-within) :is(.iconBtn, .modelStarBtn:not(.starred)),
+  .detailHomeLine:not(:hover,:focus-within) .copyOnHover { opacity: 0; }
 }
 
 .modelStarBtn {
@@ -944,7 +949,7 @@
   .modelCatalogCtx { margin-inline: 0; }
 }
 .modelCatalogCtx {
-  flex: none; font-size: var(--fs-xs); color: var(--muted); opacity: .78;
+  flex: none; font-size: var(--fs-xs); color: var(--muted);
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 

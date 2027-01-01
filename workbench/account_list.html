@@ -185,7 +185,7 @@
         <span v-if="selectedAccount.p.Role" class="accountBadge roleTag" title="已配置账号角色指令">角色指令</span>
         <span v-if="instances.codexProviderBusy && instances.codexProbeTarget === selectedAccount.id" class="codexProbeBadge checking" role="status">检查连通中…</span>
         <span v-else-if="selectedAccount.probeStatus" class="codexProbeBadge" :class="selectedAccount.probeStatus.status" :title="selectedAccount.probeStatus.detail">
-          {{ selectedAccount.probeStatus.label }}
+          {{ selectedAccount.probeStatus.label + (selectedAccount.probeStatus.status==='err' ? ' · '+selectedAccount.probeStatus.detail : '') }}
         </span>
         <small v-if="!selectedAccount.windows.length && selectedAccount.quota" class="accountQuota">{{ selectedAccount.quota }}</small>
       </div>
@@ -262,18 +262,24 @@
       <div v-else-if="selectedAccount.p.Home" class="detailHomeLine">
         <span class="detailHomeLabel">配置目录</span>
         <code class="detailHomePath" :title="selectedAccount.p.Home">{{ selectedAccount.p.Home }}</code>
-        <button type="button" class="textBtn detailHomeCopy" @click="copyPlainText(selectedAccount.p.Home, '已复制目录路径')">复制</button>
+        <button type="button" class="textBtn detailHomeCopy copyOnHover" aria-label="复制配置目录" @click="copyPlainText(selectedAccount.p.Home, '已复制目录路径')">复制</button>
       </div>
       <section v-if="selectedAccount.envBinding || selectedAccount.needsProbeKey" class="importedKeyCard" aria-label="导入账号密钥">
         <div class="detailHomeLine">
           <span class="detailHomeLabel">接口地址</span>
           <code class="detailHomePath" :title="selectedAccount.baseURL">{{ selectedAccount.baseURL }}</code>
-          <button type="button" class="textBtn detailHomeCopy" @click="copyPlainText(selectedAccount.baseURL, '已复制接口地址')">复制</button>
+          <button type="button" class="textBtn detailHomeCopy copyOnHover" aria-label="复制接口地址" @click="copyPlainText(selectedAccount.baseURL, '已复制接口地址')">复制</button>
         </div>
-        <form v-if="editingProvider?.EnvBinding && editingProvider.Profile === selectedAccount.id" class="importedKeyRow" @submit.prevent="saveProfileConfig()">
+        <div v-if="editingProvider?.EnvBinding && editingProvider.Profile===selectedAccount.id && instances.health[selectedAccount.id]?.EnvKeySaved && !replaceImportedKey && !editingProviderKey" class="detailHomeLine">
+          <span class="detailHomeLabel">API 密钥</span>
+          <span>已加密保存</span>
+          <button type="button" class="textBtn replaceImportedKey" :disabled="hubBusy" @click="replaceImportedKey=true">更换密钥</button>
+        </div>
+        <form v-else-if="editingProvider?.EnvBinding && editingProvider.Profile === selectedAccount.id" class="importedKeyRow" @submit.prevent="saveProfileConfig()">
           <label class="detailHomeLabel" for="importedApiKey">API 密钥</label>
           <input id="importedApiKey" type="password" autocomplete="new-password" aria-label="API 密钥" v-model="editingProviderKey" :disabled="hubBusy"
-                 :placeholder="instances.health[selectedAccount.id]?.EnvKeySaved ? '已加密保存，输入新密钥以替换' : '粘贴 API 密钥'">
+                 @vue:mounted="replaceImportedKey && $event.el.focus()" :placeholder="replaceImportedKey ? '输入新密钥' : '粘贴 API 密钥'">
+          <button v-if="replaceImportedKey" type="button" class="textBtn" :disabled="hubBusy" @click="cancelImportedKey">取消</button>
           <button type="submit" class="primary" :disabled="hubBusy || !editingProviderKey.trim()">保存密钥</button>
         </form>
         <form v-else-if="selectedAccount.needsProbeKey" class="importedKeyRow" @submit.prevent="probeCodexAccountRow(selectedAccount)">
