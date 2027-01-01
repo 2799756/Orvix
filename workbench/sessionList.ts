@@ -116,14 +116,13 @@ export function useSessionList(
     return !collapsed.value[id] && visible(id).length > 0
   }
 
-  const detached = computed(() => visible(''))
+
   const filteredProjects = computed(() => {
     const q = query.value.trim().toLowerCase()
-    const list = sidebarProjects.value.filter(
+    return sidebarProjects.value.filter(
       p => (filter.value === '全部' && (!q || p.Name.toLowerCase().includes(q))) || visible(p.ID).length > 0,
     )
-    return detached.value.length ? [...list, { ID: '', Name: '未关联项目' }] : list
   })
 
-  return { moveSession, hasDraftContent, visible, detached, projectExpanded, filteredProjects, matchesStatus }
+  return { moveSession, hasDraftContent, visible, projectExpanded, filteredProjects, matchesStatus }
 }

@@ -146,7 +146,7 @@
   </Transition>
   <div class="layoutSplit" :inert="!!lightbox || filePreviewOpen || globalSettingsOpen || agentHubOpen || palette || dashboard || !!review || settingsOpen">
     <!-- ============ 左侧通高侧边栏（Codex / Claude 极简风） ============ -->
-    <aside v-show="sidebarOpen" class="sidebar" :inert="demoOverlay">
+    <aside v-show="sidebarOpen" class="sidebar" :inert="demoOverlay || !sidebarOpen">
       <!-- 侧栏顶部品牌与快捷动作 -->
       <div class="sideTop">
         <div class="brandMark">
@@ -182,74 +182,58 @@
       </div>
 
       <nav class="projectTree">
-        <section v-if="visible(standaloneChat).length" class="standaloneGroup">
-          <button class="sideSectionHead" :aria-expanded="!collapsed[standaloneChat]" @click="collapsed[standaloneChat] = !collapsed[standaloneChat]">
-            <span>对话</span>
-            <svg class="sectionChevron" :class="{ open: !collapsed[standaloneChat] }" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
-          </button>
-          <div v-if="!collapsed[standaloneChat]" class="sessionList">
-            <template v-for="s in visible(standaloneChat)" :key="s.ID"><!-- include:session_list.html --></template>
-          </div>
-        </section>
-      <!-- 项目排序与会话筛选 -->
-      <div class="sideSectionHead">
-        <button v-if="filter === '已归档'" class="textBtn" @click="toggleArchive()">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
-          <span>返回会话</span>
-        </button>
-        <span v-else>{{ remoteHosts.length ? '本机项目' : '项目' }}</span>
-        <div class="rowGapSm">
-          <button v-if="filter !== '已归档'" class="tinyBtn projectAdd" @click.stop="addProjects" title="添加本地项目文件夹">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4a1 1 0 0 1 1-1h4l1.5 2h5.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1zM8 7v4M6 9h4"/></svg>添加项目
-          </button>
-          <div class="popAnchor" @click.stop>
-            <button ref="filterTrigger" class="filterTrigger" :class="{ active: filter !== '全部' || !!query }" @click="filterMenuOpen = !filterMenuOpen" title="筛选与搜索会话" aria-label="筛选与搜索会话" :aria-expanded="filterMenuOpen">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M4.5 8h7M6.5 12h3"/></svg>
-              <span v-if="filter !== '全部'">{{ filter }}</span>
+        <div class="sideSectionHead projectHead">
+          <div class="projectFilter" @focusout="leaveSessionMenu" @click.stop @keydown.esc.stop.prevent="finishSessionFilter">
+            <button ref="filterTrigger" class="filterTrigger" @click="toggleSessionMenu" @keydown.down.stop.prevent="toggleSessionMenu" :title="filter === '已归档' ? '筛选与排序' : '添加项目、筛选与排序'" aria-controls="sessionFilterMenu" :aria-expanded="filterMenuOpen">
+              {{ filter === '全部' ? (remoteHosts.length ? '本机项目' : '项目') : filter === '任务' ? '活动任务' : filter }}
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+            </button>
+            <button v-if="filter !== '全部' && filter !== '已归档'" class="resetFilter" title="返回全部会话" aria-label="返回全部会话" @click="setSessionFilter('全部')">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
             </button>
             <Transition name="pop">
-            <div v-if="filterMenuOpen" class="menuPopover leftAlign filterPopover" @keydown.esc.stop.prevent="finishSessionFilter">
-              <label class="menuItem" v-if="projects.length">项目排序
-                <select class="projSortSelect" v-model="projectSort" aria-label="项目排序" title="项目排序方式">
-                  <option value="manual">手动</option><option value="recent">最近</option>
-                  <option value="name">名称</option><option value="running">运行中</option>
-                </select>
-              </label>
-              <input class="menuSearch" v-model="query" placeholder="过滤项目、会话或模型…" aria-label="过滤项目与会话" @vue:mounted="$event.el.focus({preventScroll:true})" @keydown.enter.stop="finishSessionFilter">
-              <div class="menuDivider"></div>
-              <button class="menuItem" :class="{ checked: filter === '全部' }" @click="filter='全部'; reconcile(); filterMenuOpen=false"><span>全部会话</span></button>
-              <button class="menuItem" :class="{ checked: filter === '任务' }" @click="filter='任务'; reconcile(); filterMenuOpen=false"><span>活动任务</span><small>{{ running }}</small></button>
-              <button v-if="filter === '草稿' || empty.some(hasDraftContent) || saved.some(hasDraftContent)" class="menuItem" :class="{ checked: filter === '草稿' }" @click="filter='草稿'; reconcile(); filterMenuOpen=false"><span>草稿</span></button>
-              <div class="menuDivider"></div>
-              <button class="menuItem" :class="{ checked: filter === '已归档' }" @click="toggleArchive()"><span>已归档</span><small>{{ archiveCount }}</small></button>
-            </div>
+              <div v-if="filterMenuOpen" id="sessionFilterMenu" ref="sessionMenu" class="menuPopover filterPopover" role="group" aria-label="会话筛选与项目排序" @keydown="sessionMenuKey">
+                <template v-if="filter !== '已归档'">
+                  <button class="menuItem projectAdd" @click="finishSessionFilter(); addProjects()">添加项目</button>
+                  <div class="menuDivider"></div>
+                  <button class="menuItem" :aria-pressed="filter === '全部'" :class="{checked:filter === '全部'}" @click="setSessionFilter('全部')">全部会话</button>
+                  <button class="menuItem" :aria-pressed="filter === '任务'" :class="{checked:filter === '任务'}" @click="setSessionFilter('任务')">活动任务<small>{{ running }}</small></button>
+                  <button v-if="draftCount || filter === '草稿'" class="menuItem" :aria-pressed="filter === '草稿'" :class="{checked:filter === '草稿'}" @click="setSessionFilter('草稿')"><span>草稿</span><small>{{ draftCount }}</small></button>
+                </template>
+                <button class="menuItem keywordFilter" @click="openSessionSearch">按关键词筛选</button>
+                <div v-if="projects.length" class="menuDivider"></div>
+                <label v-if="projects.length" class="menuItem">项目排序
+                  <select class="projSortSelect" v-model="projectSort" aria-label="项目排序">
+                    <option value="manual">手动</option><option value="recent">最近</option>
+                    <option value="name">名称</option><option value="running">运行中</option>
+                  </select>
+                </label>
+              </div>
             </Transition>
           </div>
+          <button class="archiveToggle" :title="filter === '已归档' ? '返回会话' : '查看已归档会话（' + archiveCount + '）'" @click="toggleArchive()">
+            {{ filter === '已归档' ? '返回会话' : '已归档' }}
+          </button>
         </div>
-      </div>
-
-
-        <button v-if="query && !filterMenuOpen" class="sessionQueryChip" :title="'清除搜索 · '+query" :aria-label="'清除搜索 · '+query" @click.stop="clearSessionQuery">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
-          <span>{{ query }}</span>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
-        </button>
+        <div v-if="searchOpen || query" class="railSearch sessionSearch">
+          <input type="search" ref="sessionSearch" v-model="query" @focus="searchOpen = true" @blur="leaveSessionSearch" placeholder="按项目、会话或模型筛选" aria-label="按项目、会话或模型筛选" @keydown.esc.stop.prevent="closeSessionSearch" @keydown.enter.stop>
+          <button aria-label="清除关键词筛选" title="清除关键词筛选" @click="closeSessionSearch()">×</button>
+        </div>
         <div v-if="!filteredProjects.length && !visible(standaloneChat).length && !remoteHosts.length && (!projects.length || sidebarProjects.length || query || filter !== '全部')" class="sideEmpty">
           <p v-if="filter === '已归档'">{{ query ? '没有匹配的归档会话' : '暂无归档会话' }}</p>
           <p v-else-if="!projects.length">暂无本地项目</p>
           <p v-else>无匹配的项目或会话</p>
           <button v-if="filter === '已归档' && query" class="subtleBtn sm" @click="query=''; reconcile()">清空搜索</button>
-          <button v-else-if="filter === '已归档'" class="subtleBtn sm" @click="toggleArchive()">返回会话</button>
-          <button v-else-if="!projects.length" class="subtleBtn sm" @click="addProjects">
+          <button v-else-if="filter !== '已归档' && !projects.length" class="subtleBtn sm" @click="addProjects">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
             <span>添加项目目录</span>
           </button>
-          <button v-else class="subtleBtn sm" @click="query=''; filter='全部'; reconcile()">清空筛选</button>
+          <button v-else-if="filter !== '已归档'" class="subtleBtn sm" @click="query=''; filter='全部'; reconcile()">清空筛选</button>
         </div>
 
         <div class="projGroupSection" v-for="(group,gi) in groupedProjects" :key="gi">
         <div class="projGroupHead" v-if="group.name">{{ group.name }}</div>
-        <section v-for="p in group.projects" :key="p.ID || '__detached'" class="projGroup">
+        <section v-for="p in group.projects" :key="p.ID" class="projGroup">
           <div class="projRow" :class="{ current: p.ID && (servicesOpen ? focusedProjectID === p.ID : p.ID === project?.ID) }" @click="toggleProjectRow(p.ID)" @contextmenu.prevent.stop="p.ID && openProjectContextMenu($event, p)">
             <button class="projectFolder" type="button" :disabled="!p.ID || !visible(p.ID).length"
               :aria-expanded="projectExpanded(p.ID)" :title="!p.ID || !visible(p.ID).length ? '暂无会话' : collapsed[p.ID] ? '展开' : '折叠'"
@@ -290,6 +274,15 @@
               </div>
             </div>
           </details>
+        </section>
+        <section v-if="visible(standaloneChat).length" class="standaloneGroup">
+          <button class="sideSectionHead" :aria-expanded="!collapsed[standaloneChat]" @click="collapsed[standaloneChat] = !collapsed[standaloneChat]">
+            <span>最近对话</span>
+            <svg class="sectionChevron" :class="{ open: !collapsed[standaloneChat] }" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
+          </button>
+          <div v-if="!collapsed[standaloneChat]" class="sessionList">
+            <template v-for="s in visible(standaloneChat)" :key="s.ID"><!-- include:session_list.html --></template>
+          </div>
         </section>
       </nav>
 
@@ -346,7 +339,7 @@
               <button role="tab" :aria-selected="!servicesOpen" class="active" @click="servicesOpen = false">对话工作台</button>
               <button role="tab" :aria-selected="servicesOpen" @click="servicesOpen = true">服务总览<span v-if="live.length" class="wsBadge">{{ live.length }}</span><span v-if="totalIssueCount" class="wsErrDot" aria-hidden="true"></span></button>
             </div>
-            <span class="crumbProj">{{ active.Detached ? '未关联项目' : project?.Name || '独立对话' }}</span>
+            <span class="crumbProj">{{ active.Detached ? '历史会话' : project?.Name || '独立对话' }}</span>
             <span class="crumbSlash">/</span>
             <span class="crumbTitle" :title="active.Title">{{ active.Title }}</span>
             <span v-if="active.Parallel && (active.TreeApplying || active.TreeWaiting) && !active.Detached && active.Status !== '已归档'"

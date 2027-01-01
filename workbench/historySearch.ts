@@ -104,7 +104,7 @@ export function useHistorySearch(
         id: item.ID, label, parts: titleParts(label, text, terms),
         snippet: body && titleParts(body.Snippet, body.Snippet.toLowerCase(), terms),
         user: body?.User, archived: item.Status === '已归档',
-        group: projectNames.value.get(item.Project),
+        group: item.Detached ? '原项目已移除' : projectNames.value.get(item.Project),
         run: () => open(item, body ? keyword.value : ''),
       })
       if (byTitle.length === limit) break

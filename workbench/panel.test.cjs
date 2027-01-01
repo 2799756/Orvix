@@ -399,7 +399,7 @@ test('项目新建会话与快捷键只复用本项目空白草稿', async () =>
   const {vm}=panel()
   vm.newSession('p')
   const html=await renderPanel(vm)
-  assert.match(html,/projectAdd.*添加项目/s)
+  assert.match(html,/filterTrigger.*添加项目/s)
   assert.match(html,/新建会话 · 项目/)
   assert.match(html,/class="projRow[^>]*>[\s\S]*class="projName" title="项目"/)
   const first=vm.current
@@ -975,8 +975,11 @@ test('排队不可重复发送，未关联记录仅允许查看和管理', async
   push([a,b])
   assert.equal(vm.running,1)
   assert.ok(vm.busy(a))
-  vm.query='历史'
-  vm.reconcile()
+  assert.ok(vm.filteredProjects.every(p=>p.ID))
+  vm.search='历史记录'
+  const hit=vm.hits.find(h=>h.id===b.ID)
+  assert.equal(hit.group,'原项目已移除')
+  hit.run()
   assert.equal(vm.active.ID,b.ID)
   vm.draft.text='不能发送'
   const before=actions.length
@@ -1093,7 +1096,7 @@ test('侧栏筛选刷新保留未匹配的当前对话，清除后恢复折叠�
   push(rows)
   assert.equal(vm.current,1)
   assert.deepEqual(Array.from(vm.visible('p'),s=>s.ID),[2])
-  vm.clearSessionQuery()
+  vm.closeSessionSearch()
   assert.equal(vm.projectExpanded('p'),false)
   assert.equal(vm.current,1)
 })
@@ -5538,7 +5541,11 @@ test('待审批只在会话上提示，侧栏不保留任务中心入口', async
   assert.doesNotMatch(footer,/>\s*(用量中心|已连接)\s*</)
   assert.doesNotMatch(footer,/更多工具|并发上限|同步全部项目脚本|切换[浅深]色主题/)
   assert.doesNotMatch(html,/>\s*本地引擎\s*</)
-  assert.match(menus,/filterPopover.*已归档/s)
+  assert.match(html,/filterTrigger.*archiveToggle.*已归档/s)
+  assert.doesNotMatch(html,/class="tinyBtn projectAdd"|class="menuItem projectAdd"/)
+  assert.doesNotMatch(html,/searchTrigger|未关联项目|待关联会话/)
+  assert.doesNotMatch(html,/class="railSearch sessionSearch"|class="menuPopover filterPopover"/)
+  assert.match(menus,/filterPopover.*projectAdd.*添加项目.*项目排序/s)
   assert.doesNotMatch(menus,/headerMore|更多会话与项目操作|title="更多操作"/)
   assert.doesNotMatch(tools,/badgeDot err|待审批/)
 })

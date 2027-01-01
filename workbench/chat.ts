@@ -400,7 +400,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     permissionStandalone.value = false
   }
 
-  const { moveSession, hasDraftContent, visible, detached, projectExpanded, filteredProjects, matchesStatus } =
+  const { moveSession, hasDraftContent, visible, projectExpanded, filteredProjects, matchesStatus } =
     useSessionList(state, services, providers, api)
   const running = computed(() => saved.value.filter(s => busy(s)).length)
   // 提取 Windows 或 POSIX 工作树的目录名。
@@ -450,17 +450,58 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   let beforeArchive = 0
   let beforeArchiveProject = ''
   const filterTrigger = ref<HTMLButtonElement>()
+  const sessionMenu = ref<HTMLElement>()
+  async function toggleSessionMenu(event: MouseEvent | KeyboardEvent) {
+    if (filterMenuOpen.value && event.type === 'click') return finishSessionFilter()
+    filterMenuOpen.value = true
+    await nextTick()
+    const menu = sessionMenu.value
+    const target = menu?.querySelector<HTMLButtonElement>('.menuItem.checked') ?? menu?.querySelector<HTMLButtonElement>('button.menuItem')
+    target?.focus({preventScroll:true})
+  }
+  function sessionMenuKey(event: KeyboardEvent) {
+    if (!(event.target instanceof HTMLButtonElement) || !sessionMenu.value) return
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+    const items = Array.from(sessionMenu.value.querySelectorAll<HTMLButtonElement>('button.menuItem'))
+    const step = event.key === 'ArrowDown' ? 1 : -1
+    event.preventDefault()
+    event.stopPropagation()
+    items[(items.indexOf(event.target) + step + items.length) % items.length]?.focus()
+  }
+  function leaveSessionMenu(event: FocusEvent) {
+    if (event.relatedTarget instanceof Node && !(event.currentTarget as HTMLElement).contains(event.relatedTarget)) {
+      filterMenuOpen.value = false
+    }
+  }
   function finishSessionFilter(event?: KeyboardEvent) {
     if (event?.isComposing) return
     filterMenuOpen.value = false
     filterTrigger.value?.focus({preventScroll:true})
   }
-  function clearSessionQuery() {
+  const searchOpen = ref(false)
+  const sessionSearch = ref<HTMLInputElement>()
+  function openSessionSearch() {
+    filterMenuOpen.value = false
+    searchOpen.value = true
+    nextTick(() => sessionSearch.value?.focus({preventScroll:true}))
+  }
+  function leaveSessionSearch(event: FocusEvent) {
+    if (!sessionSearch.value?.parentElement?.contains(event.relatedTarget as Node | null)) searchOpen.value = false
+  }
+  function closeSessionSearch(event?: KeyboardEvent) {
+    if (event?.isComposing) return
     query.value = ''
+    searchOpen.value = false
     finishSessionFilter()
   }
+  const draftCount = computed(() => sessions.value.filter(s => !s.ParentID && hasDraftContent(s)).length)
+  function setSessionFilter(mode: '全部' | '任务' | '草稿') {
+    finishSessionFilter()
+    if (filter.value === mode) return
+    filter.value = mode
+    reconcile()
+  }
 
-  // 切换归档时清空旧筛选，返回时优先回到原会话或原项目。
   function toggleArchive() {
     const entering = filter.value !== '已归档'
     if (entering) {
@@ -470,6 +511,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const preferredProject = entering
       ? (active.value ? (active.value.Detached ? '' : active.value.Project) : undefined)
       : (active.value && !active.value.Detached ? active.value.Project : beforeArchiveProject || undefined)
+    searchOpen.value = false
     filter.value = entering ? '已归档' : '全部'
     servicesOpen.value = false
     query.value = ''
@@ -2484,13 +2526,13 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   // 优先选择同项目的邻近会话，项目清空后保留选中状态，不补建占位草稿。
   function reconcile(opts?: { preferredProject?: string; preferredIndex?: number; keepProjectWhenEmpty?: boolean; preserveView?: boolean }) {
-    const list = [...visible(standaloneChat), ...projects.value.flatMap(p => visible(p.ID)), ...detached.value]
+    const list = [...visible(standaloneChat), ...projects.value.flatMap(p => visible(p.ID))]
     if (list.some(s => s.ID === current.value)) return
     const preserveView = !!opts?.preserveView
     const preferredProject = opts && 'preferredProject' in opts
       ? opts.preferredProject
       : (active.value ? (active.value.Detached ? '' : active.value.Project) : undefined)
-    if (preferredProject !== undefined) {
+    if (preferredProject) {
       const sameProject = visible(preferredProject)
       if (sameProject.length) {
         const idx = typeof opts?.preferredIndex === 'number' && opts.preferredIndex >= 0
@@ -3737,7 +3779,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const rows=matchingMessages.value
     if(!rows.length||!messageQuery.value.trim())return
     const start=matchIndex.value<0?(direction>0?-1:0):matchIndex.value
-    highlightJump.value=rows[(start+direction+rows.length)%rows.length].i
+    revealMessage(rows[(start+direction+rows.length)%rows.length].i)
+  }
+  function revealMessage(i:number){
+    if(onlyMatches.value && !matchingMessages.value.some(row=>row.i===i))onlyMatches.value=false
+    highlightJump.value=i
     pages.reveal(highlightJump.value)
     scrollLocked.value=true
     nextTick(()=>history.value?.querySelector?.('[data-message="'+highlightJump.value+'"]')?.scrollIntoView({block:'center'}))
@@ -4465,9 +4511,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   })
   const historySearch = useHistorySearch(state, api, (item, keyword) => {
+    searchOpen.value = false
     query.value = ''
     filter.value = item.Status === '已归档' ? '已归档' : '全部'
-    collapsed.value[item.Project] = false
+    if (!item.Detached) collapsed.value[item.Project] = false
     select(item)
     if (keyword) {
       toggleFind(false)
@@ -5401,7 +5448,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     secretRequest,secretReview,secretChoice,secretInput,secretSave,secretResponse,secretHost,secretMatches,secretSending,resolveSecret,
     automationDefaults, modelFastTier, modelGroups:usage.modelGroups, effortOptions:usage.effortOptions,
     controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerFavoritesOnly, openPickerFavorites, pickerRoot, pickerTrigger, pickerStyle, pickerAgyDetails, pickerRows, pickModel, effectiveModel, effectiveEffort, currentEffort, effectiveFast, toggleFast, pickerSections, pickerSearch, openPickerAll, togglePickerAccount, focusPickerOptions, previewPickerRow, cancelPickerHover, clearPickerPreview, alignPickerPreview, applyPickerRow, applyPickerOption, previewOptions, previewTarget, previewStyle, effortPanel, pickerEffortLevels, pickerRefreshing, modelDrag, startModelDrag, hoverModelDrag, finishModelDrag, moveModel, isDefaultModel, pickerFavorite, togglePickerFavorite, setEffort, refreshPickerModels, modelKeysDown},
-    treeStage, treeFailure, treeFailures, cancelTreeSetup, mainWriting, pendingView, maxAttachments, detached, running, queued, worktreeLabel, worktreeHint, liveTaskCards, sharedFileNotice, dismissSharedFile,
+    treeStage, treeFailure, treeFailures, cancelTreeSetup, mainWriting, pendingView, maxAttachments, running, queued, worktreeLabel, worktreeHint, liveTaskCards, sharedFileNotice, dismissSharedFile,
     instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, collaboratorSwitchableAgents, cliSeq, cancelAgyLogin, agyLoginCanceling,
     closePopovers, currentAccount, accountSwitchGroups, accountReplacement, selectComposerAccount, localSwitchCreatesDraft,
     activeLead, pendingSwitch, pendingSwitchSummary, cancelPendingSwitch, adoptCurrentAgyAccount,
@@ -5412,8 +5459,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     toggleAgentPopover, moveSession, visible, projectExpanded, testsFailed, hasDraftContent, refreshDueQuota,
     messageQuery, loadingHistory, historyDelayed, historyHTML, interruptedHTML, hasPartial, partialHTML, expandedReplies, toggleReplyDetails, historyRows, historyOffset, loadOlder, newerCount, loadNewer,
     messageOffset, historyError, fetchingHistory, prefetchHistory:paged.prefetch, cancelHistoryHover:paged.cancelHover, selectedSnapshot,
-    matchingMessages, reuseMessage, select, markSessionViewed, reconcile, create, newSession, resetSession,
-    filterTrigger, finishSessionFilter, clearSessionQuery,
+    matchingMessages, revealMessage, reuseMessage, select, markSessionViewed, reconcile, create, newSession, resetSession,
+    sessionMenu, toggleSessionMenu, sessionMenuKey, leaveSessionMenu, leaveSessionSearch,
+    filterTrigger, finishSessionFilter, sessionSearch, searchOpen, openSessionSearch, closeSessionSearch, draftCount, setSessionFilter,
     quickPrompt, changeModel, canCompact, canSwitchLocalHistory, contextChipTitle, liveTPS,
     localHistory, compact, confirmCompact, closeDraft, retryPrompt, timeoutMessage, timeoutPrompt, retryTimeout, resetAgent, selectLead,
     activeEffort, fastTier, attachment, attach, pasteImage, viewResource,

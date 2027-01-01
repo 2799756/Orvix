@@ -298,6 +298,8 @@ async function checkStream(scenario) {
       const Chats = ['Portal 登录流程','交互细节检查','Portal 回归记录'].map((Title,i) => ({
         ...session,Title,Project:i?'b':'p',ID:21+i,Status:i===2?'已归档':'已完成',
       }))
+      Chats.push({...session,ID:24,Project:':chat',Title:'独立讨论',Status:'已完成'},
+        {...session,ID:25,Project:'',Detached:true,Title:'旧目录记录',Status:'已完成'})
       receiveWorkspace({Chats,State:{Projects},Models:[],Selected:21})
       await wait()
       const type = (el,text) => {el.focus();el.value=text;el.dispatchEvent(new Event('input',{bubbles:true}))}
@@ -310,20 +312,72 @@ async function checkStream(scenario) {
       }
       type(q('.composerInput'),'待发送的草稿')
       if (!${narrow}) {
-        const trigger=reachable(q('.filterTrigger'),'筛选')
+        const tree=q('.projectTree')
+        tree.style.flex='0 0 135px'
+        const trigger=reachable(q('.filterTrigger'),'项目菜单')
+        if(q('.searchTrigger')||tree.textContent.includes('旧目录记录')||!tree.textContent.includes('最近对话'))throw Error('项目栏仍有重复搜索或分组异常')
+        if(!(q('.projGroup').compareDocumentPosition(q('.standaloneGroup'))&Node.DOCUMENT_POSITION_FOLLOWING))throw Error('最近对话应排在项目之后')
+        const openFilter=async()=>{
+          trigger.click()
+          await settle()
+          reachable(q('.keywordFilter'),'按关键词筛选').click()
+          await settle()
+        }
+        if(q('.sessionSearch')||q('.sessionFilters'))throw Error('默认侧栏多占一行')
         trigger.click()
         await settle()
-        const input=reachable(q('.filterPopover input'),'筛选输入框')
-        if(document.activeElement!==input)throw Error('筛选没有自动聚焦')
-        type(input,'交互细节')
+        if(document.activeElement!==q('.filterPopover .checked'))throw Error('项目菜单没有聚焦当前筛选')
+        key(document.activeElement,'ArrowDown')
+        if(!document.activeElement.textContent.startsWith('活动任务'))throw Error('方向键未移动焦点')
+        key(document.activeElement,'ArrowUp')
+        if(document.activeElement!==q('.filterPopover .checked'))throw Error('方向键误切换筛选')
+        const sort=reachable(q('.filterPopover .projSortSelect'),'项目排序')
+        if(sort.options.length!==4)throw Error('排序选项缺失')
+        sort.value='name'
+        sort.dispatchEvent(new Event('change',{bubbles:true}))
+        key(trigger,'Escape')
+        await settle()
+        if(document.activeElement!==trigger)throw Error('排序未回焦')
+        tree.style.removeProperty('flex')
+        for(const exit of ['按钮','Esc']){
+          await openFilter()
+          await wait()
+          const input=reachable(q('.sessionSearch input'),'筛选输入框')
+          if(document.activeElement!==input)throw Error('搜索未自动聚焦')
+          type(input,exit==='按钮'?'交互细节':'没有相关记录')
+          await wait()
+          if(document.activeElement!==input||q('.composerInput').value!=='待发送的草稿')throw Error('筛选时切走当前会话或输入焦点丢失')
+          key(input,'Enter')
+          await wait()
+          if(document.activeElement!==input)throw Error('搜索焦点丢失')
+          if(exit==='按钮')reachable(q('.sessionSearch button'),'关闭搜索').click()
+          else key(input,'Escape')
+          await wait()
+          if(q('.sessionSearch')||document.activeElement!==trigger||q('.composerInput').value!=='待发送的草稿')throw Error('关闭搜索未恢复焦点或草稿')
+        }
+        await openFilter()
         await wait()
-        if(document.activeElement!==input||q('.composerInput').value!=='待发送的草稿')throw Error('筛选时切走当前会话或输入焦点丢失')
-        key(input,'Enter')
+        trigger.focus()
         await wait()
-        if(document.activeElement!==trigger)throw Error('筛选未回焦')
-        reachable(q('.sessionQueryChip'),'移除筛选').click()
-        await wait()
-        if(q('.sessionQueryChip')||q('.composerInput').value!=='待发送的草稿')throw Error('清除筛选影响草稿')
+        if(q('.sessionSearch')||document.activeElement!==trigger)throw Error('空搜索离开时未收起')
+        trigger.click()
+        await settle()
+        reachable(q('.filterPopover .projectAdd'),'添加项目')
+        reachable([...document.querySelectorAll('.filterPopover button')].find(b=>b.textContent.startsWith('草稿')),'草稿').click()
+        await settle()
+        if(!trigger.textContent.includes('草稿'))throw Error('草稿未选中')
+        reachable(q('.resetFilter'),'返回全部会话').click()
+        await settle()
+        if(q('.resetFilter')||document.activeElement!==trigger||!trigger.textContent.includes('项目'))throw Error('未一键返回全部会话')
+        const archive=reachable(q('.archiveToggle'),'已归档')
+        if(q('.projectHead .projectAdd')||trigger.querySelector('circle')||archive.textContent.trim()!=='已归档')throw Error('项目标题多余操作')
+        archive.focus()
+        archive.click()
+        await settle()
+        if(!tree.textContent.includes('Portal 回归记录')||q('.projectNewChat')||archive.textContent.trim()!=='返回会话')throw Error('未直接打开归档')
+        reachable(archive,'返回会话').click()
+        await settle()
+        if(q('.composerInput').value!=='待发送的草稿')throw Error('返回会话丢失草稿')
       }
       window.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true}))
       await settle()
@@ -351,6 +405,26 @@ async function checkStream(scenario) {
       key(input,'Escape')
       await wait()
       if(q('.paletteCard')||q('.composerInput').value!=='待发送的草稿')throw Error('退出搜索影响草稿')
+      if(innerWidth>820){
+        q('.filterTrigger').click()
+        await settle()
+        q('.keywordFilter').click()
+        await settle()
+        type(q('.sessionSearch input'),'交互细节')
+        await wait()
+        reachable(q('.sideTools [aria-label="搜索历史对话"]'),'全局搜索').click()
+        await settle()
+        mode('标题')
+        type(q('.paletteInputRow input'),'旧目录记录')
+        await wait()
+        const row=reachable(q('.paletteRow'),'历史记录')
+        if(!row.textContent.includes('原项目已移除'))throw Error('历史记录缺少来源')
+        row.click()
+        await wait()
+        if(q('.sessionSearch'))throw Error('打开历史会话残留空白筛选框')
+        reachable(q('[aria-label="关联到项目"]'),'重新关联')
+        if(q('.composerInput')||q('.projectTree').textContent.includes('旧目录记录'))throw Error('已移除项目的历史会话必须只读')
+      }
       document.title='OK'
       return
     }
@@ -746,7 +820,7 @@ async function checkStream(scenario) {
   </script>`)
   const shot=path.join(dir,scenario+'.png')
   const result=await runBrowser(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking',
-    '--user-data-dir='+path.join(dir,'profile'),...(narrow?['--force-dark-mode','--window-size=570,660']:['--window-size=1300,900']),'--virtual-time-budget=3500','--dump-dom',
+    '--user-data-dir='+path.join(dir,'profile'),...(narrow?['--force-dark-mode','--window-size=570,660']:['--window-size=1300,900']),'--virtual-time-budget='+(scenario==='historySearch'?5500:3500),'--dump-dom',
     '--screenshot='+shot,pathToFileURL(html).href],{encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:8<<20})
   if(scenario!=='probe')console.log(shot)
   assert.equal(result.stdout.match(/<title>(.*?)<\/title>/)?.[1],'OK')
