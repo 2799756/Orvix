@@ -58,6 +58,14 @@ func installCrashLog(args []string) error {
 		return err
 	}
 	runtimeCrashFile = f
+	if role != "update" {
+		if role == "main" {
+			pruneNativeDumps(dir)
+		}
+		if err := installNativeDump(dir, role); err != nil {
+			fmt.Fprintf(f, "native_dump_setup_failed: %v\n", err)
+		}
+	}
 	return nil
 }
 
