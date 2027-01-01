@@ -4987,23 +4987,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     else void enqueueFollow(s, steer, appendCmd?.text)
   }
 
-  const followActions = computed(() => {
-    const s=active.value, d=draft.value
-    if(!s || !d || !busy(s) || s.Detached || s.Progress==='正在停止' || draftPrompt(d)===undefined) return []
-    const cmd=parseAppendCommand(d.text)
-    const waiting=submitting.has(s.ID)
-    const actions=[]
-    if(cmd?.steer!==true) actions.push({steer:false,label:'排队',blocked:waiting || !!followBlock.value})
-    if(canSteer.value && cmd?.steer!==false) actions.push({steer:true,label:'立即补充',blocked:waiting || !!steerBlock.value})
-    return actions
-  })
-  function clickFollow(steer:boolean,event:MouseEvent){
-    const s=active.value
-    if(!s || event.detail>1 || !followActions.value.some(a=>a.steer===steer&&!a.blocked))return
-    appendDuringTurn(s,steer,parseAppendCommand(draft.value.text))
-    editor.value?.focus({preventScroll:true})
-  }
-
   // 空闲时为发送按钮，运行中统一切换为停止按钮并保留草稿。
   const composerAction = computed(() => {
     const s = active.value, d = draft.value
@@ -5442,6 +5425,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     ...preview.controls, openHistoryImages,
     treeIndex, treeError, treeSteps, treeStep, treeRemaining, selectTreeConflict, reviewTree,
     treeOpening, treeFilesVisible, treeRows, goTreeStep, nextTreePending, chooseTreeSide, treeMergeKey,
-    stepAt, onHistoryClick, composerAction, runComposerAction, followActions, clickFollow, followKeys, followHint, queueMode, canSteer, defaultSteer, followBlock, steerBlock, treeChoices, treeLoading, treePicker, treeFinishing, treePreview, developmentChoice, developmentModes, developmentLabel, chooseDevelopment, bindTree, finishTree, chooseTree, chooseMode, permissionModes, permissionOptions, selectedPermission, messageLimit, follow, followBusy, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, cliUpdate, cliBusy, cliAgent, cliMessage, cliPicking, manageCLI, pickAgentCLI, restoreAgent, logoutProfile,
+    stepAt, onHistoryClick, composerAction, runComposerAction, followKeys, followHint, queueMode, canSteer, defaultSteer, followBlock, steerBlock, treeChoices, treeLoading, treePicker, treeFinishing, treePreview, developmentChoice, developmentModes, developmentLabel, chooseDevelopment, bindTree, finishTree, chooseTree, chooseMode, permissionModes, permissionOptions, selectedPermission, messageLimit, follow, followBusy, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, cliUpdate, cliBusy, cliAgent, cliMessage, cliPicking, manageCLI, pickAgentCLI, restoreAgent, logoutProfile,
   }
 }

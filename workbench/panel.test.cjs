@@ -864,8 +864,9 @@ test('漏收追加回执后恢复到下一轮，解除发送锁并保留草稿',
     push([{...chat,SendID:id+1}])
     assert.equal(vm.draft.text,'请检查')
     assert.equal(vm.followHint,'')
-    assert.equal(vm.followActions[0].blocked,false)
     assert.equal(actions.filter(a=>a.FollowID).length,1)
+    vm.keydown({key:'Enter',ctrlKey:steer,preventDefault(){}})
+    assert.equal(actions.filter(a=>a.FollowID).length,2)
   }
 })
 
