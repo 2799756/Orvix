@@ -140,7 +140,16 @@ func (c *codexRPC) interact(ctx context.Context, f codexFrame, q agentRequest, o
 	action := "运行命令"
 	var detail string
 	var grant requestedAccess
+	var consent rpcFields
 	switch f.Method {
+	case "mcpServer/elicitation/request":
+		message, content, ok := computerUseConsent(f.Params)
+		if !ok || !c.computerUse || !q.allowComputerUse() || decisions == nil {
+			return c.out.Encode(rpcFields{"id": f.ID, "result": rpcFields{"action": "cancel"}})
+		}
+		consent = content
+		action = "Computer Use 单次授权"
+		detail = action + "\n" + message
 	case "item/tool/requestUserInput":
 		ui.Questions = parseQuestions(f.Params)
 		if len(ui.Questions) == 0 {
@@ -207,9 +216,18 @@ func (c *codexRPC) interact(ctx context.Context, f codexFrame, q agentRequest, o
 		return ctx.Err()
 	case decision = <-decisions:
 	}
+	// 停止和已排队的回答可能同时就绪，不能把过期授权发给正在退出的进程。
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	accepted := decision == "accept"
 	var result any
 	switch {
+	case consent != nil:
+		result = rpcFields{"action": "decline"}
+		if accepted {
+			result = rpcFields{"action": "accept", "content": consent}
+		}
 	case len(ui.Questions) > 0:
 		result = rpcFields{"answers": rpcFields{}}
 		if strings.HasPrefix(decision, "{") && json.Valid([]byte(decision)) {

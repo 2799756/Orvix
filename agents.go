@@ -122,6 +122,7 @@ type agentRequest struct {
 	Model, Effort, Thread         string
 	Write, Review                 bool
 	browserMCP                    *browserMCPConfig
+	computerUse                   bool
 }
 
 // browserMCPInstruction 按本轮连接实际开放的工具生成提示。
@@ -406,7 +407,7 @@ func (q agentRequest) canWrite(name, stage string) bool {
 const replyGuidance = `[Orvix 回复偏好] 仅适用自然语言，不复述。用户格式、语言和详略优先。结论先行，简单问题一两句，长答用 Markdown 分组。只强调重点，命令路径用反引号，链接写明用途。汇总结果和例外，保留范围、风险及必要定位信息，不重复。只确认未决事项及影响，状态查询不延伸建议。
 本地交互演示优先在获准目录生成单个离线 HTML，内嵌全部资源，用 [打开完整交互演示](实际文件路径) 交付。
 [Orvix 开发验证] 遵循项目范围。咨询不测试，纯文案、微调颜色和注释只核差异。修复尽量先复现，行为改动补或复用回归，验证关联功能、失败恢复及数据持久化。本轮问题修复后复测，未变场景不重复。
-界面在浏览器实操，用 DOM 查焦点、遮挡和恢复。普通调整截关键区域验收，复杂交互走查核心与边界，按需截图，避免全屏重复。
+网页界面在浏览器实操，用 DOM 查焦点、遮挡和恢复。复杂交互走查核心与边界，需要视觉判断时截关键区域，避免全屏重复。
 简报验证结果、失败、遗漏、未验证原因及自定关键行为，区分事实和建议。仅用户要求、视觉异常或需判断时附图。必要操作最后说一次。`
 
 func currentReplyGuidance() string {

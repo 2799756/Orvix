@@ -58,6 +58,7 @@ func (e codexTurnError) detail() string {
 
 type rpcFields map[string]any
 type codexRPC struct {
+	computerUse bool
 	rolloutPath string
 	lastTurn    string
 	scan        *bufio.Scanner
@@ -85,12 +86,12 @@ func connectCodex(r io.Reader, w io.Writer) (*codexRPC, error) {
 	return initializeCodex(r, w, false)
 }
 
-// initializeCodex 仅为启用预测的会话协商实验接口。
-func initializeCodex(r io.Reader, w io.Writer, predict bool) (*codexRPC, error) {
+// initializeCodex 仅为预测或细粒度审批协商实验接口。
+func initializeCodex(r io.Reader, w io.Writer, experimental bool) (*codexRPC, error) {
 	c := &codexRPC{scan: bufio.NewScanner(r), out: json.NewEncoder(w)}
 	c.scan.Buffer(make([]byte, 65536), 16<<20)
 	init := rpcFields{"clientInfo": rpcFields{"name": "orvix", "title": "Orvix", "version": "1.0.0"}}
-	if predict {
+	if experimental {
 		init["capabilities"] = rpcFields{"experimentalApi": true}
 	}
 	err := c.request(1, "initialize", init, nil)
@@ -239,15 +240,20 @@ func (q agentRequest) codexInstructions() string {
 			role = strings.TrimSpace(role + "\n" + hint)
 		}
 	}
+	if q.computerUse {
+		role = strings.TrimSpace(role + "\n" + computerUseGuidance)
+	}
 	return role
 }
 
 // openCodexThread 完成握手和权限校验，仅在新建连接时执行。
 func openCodexThread(r io.Reader, w io.Writer, q agentRequest, dir string) (*codexRPC, agentEvent, error) {
-	c, err := initializeCodex(r, w, q.predict)
+	c, err := initializeCodex(r, w, q.predict || q.computerUse)
 	if err != nil {
 		return nil, agentEvent{}, err
 	}
+	c.computerUse = q.computerUse && q.allowComputerUse() && c.computerUseReady()
+	q.computerUse = c.computerUse
 	method := "thread/start"
 	params := rpcFields{"cwd": dir, "sandbox": "read-only", "approvalPolicy": "never"}
 	// 只对工作台当前线程声明交互工具，保持用户全局配置不变。
@@ -275,6 +281,10 @@ func openCodexThread(r io.Reader, w io.Writer, q agentRequest, dir string) (*cod
 		expected = "dangerFullAccess"
 		params["sandbox"] = "danger-full-access"
 		params["approvalPolicy"] = "never"
+		if c.computerUse {
+			params["approvalPolicy"] = computerUsePolicy()
+			params["approvalsReviewer"] = "user"
+		}
 	} else if q.Write && q.Review {
 		params["approvalPolicy"] = "untrusted"
 	} else if !q.Compact {
@@ -310,7 +320,7 @@ func openCodexThread(r io.Reader, w io.Writer, q agentRequest, dir string) (*cod
 		q.Thread = ""
 		q.onMissingThread()
 	}
-	if len(started.ApprovalPolicy) != 0 && string(started.ApprovalPolicy) != fmt.Sprintf("%q", params["approvalPolicy"]) {
+	if !matchesCodexApproval(started.ApprovalPolicy, params["approvalPolicy"]) {
 		return nil, agentEvent{}, fmt.Errorf("Codex 未采用所选审核策略，请检查实例配置")
 	}
 	if started.Sandbox.Type != expected {
@@ -337,6 +347,7 @@ func openCodexThread(r io.Reader, w io.Writer, q agentRequest, dir string) (*cod
 
 // runTurn 复用已校验的线程，每轮单独收集审批、用量和输出。
 func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest, dir, prompt string, decisions <-chan string, emit func(agentEvent)) (string, error) {
+	q.computerUse = c.computerUse
 	thread := meta.Thread
 	if q.contextParts != nil {
 		defer q.contextParts.readCodexPrefix(q.codex.Home, c.rolloutPath, thread, q.codexInstructions())

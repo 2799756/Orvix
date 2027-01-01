@@ -716,11 +716,18 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				})
 			default:
 				turnCtx := ctx
+				if !childMode {
+					args = turn.withComputerUse(args)
+				}
 				if turn.browserMCP != nil {
 					mcpArgs, mcpEnv := codexBrowserMCPArgs(turn.browserMCP, turn.resources)
 					args = append(args, mcpArgs...)
+					if turn.computerUse && len(mcpArgs) != 0 {
+						// 完全访问下开启桌面授权后，保持内置工具原有的调用方式。各工具仍校验本轮权限。
+						args = append(args, "-c", `mcp_servers.orvix_browser.default_tools_approval_mode="approve"`)
+					}
 					if len(mcpEnv) > 0 {
-						turnCtx = withExtraEnv(ctx, mcpEnv)
+						turnCtx = withExtraEnv(turnCtx, mcpEnv)
 					}
 				}
 				observe := func(e agentEvent) {

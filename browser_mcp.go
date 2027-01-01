@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const browserMCPGuidance = "预览或调试网页时，优先使用与用户共享的内置浏览器 orvix_browser。浏览器标签按对话隔离，优先复用本对话页面。验证结束后保留页面，除非用户要求关闭。"
+const browserMCPGuidance = "网页预览和调试优先用共享内置浏览器 orvix_browser，复用本对话标签和登录状态，优先用 DOM 定位。能力不足时及时换用合适工具，避免无效重试。验证结束后保留页面，除非用户要求关闭。"
 
 type mcpRPCRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
