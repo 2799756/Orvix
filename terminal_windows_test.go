@@ -115,30 +115,63 @@ func TestTerminalVim(t *testing.T) {
 	// 由 Vim 和 cmd 分别确认初始化及退出，避免按固定延时向错误的程序发送输入。
 	command := `"` + vim + `" -Nu NONE -i NONE -n` +
 		` --cmd "autocmd VimEnter * call writefile(['ready'], 'ready.txt')"` +
-		` --cmd "autocmd VimResized * call writefile([string(&columns)], 'resized.txt')"` +
+		` --cmd "autocmd VimResized * call writefile([string([&columns, &lines])], 'resized.txt')"` +
 		` sample.txt && echo done>done.txt`
-	if _, err = term.input.WriteString(command + "\r"); err != nil {
-		t.Fatal(err)
+	send := func(keys string) {
+		t.Helper()
+		if _, err := term.input.WriteString(keys); err != nil {
+			t.Fatal(err)
+		}
 	}
 	waitFile := func(name, want string) {
 		t.Helper()
+		path := filepath.Join(dir, name)
 		deadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(deadline) {
-			if data, err := os.ReadFile(filepath.Join(dir, name)); err == nil && strings.TrimSpace(string(data)) == want {
+		for {
+			data, err := os.ReadFile(path)
+			got := strings.TrimSpace(string(data))
+			if err == nil && got == want {
 				return
 			}
-			time.Sleep(50 * time.Millisecond)
+			if time.Now().After(deadline) {
+				t.Fatalf("Vim 等待 %s 超时，期望 %q，实际 %q，读取错误 %v", name, want, got, err)
+			}
+			select {
+			case <-term.done:
+				t.Fatalf("等待 %s 时终端提前退出", name)
+			case <-time.After(50 * time.Millisecond):
+			}
 		}
-		t.Fatalf("Vim 等待 %s 超时", name)
 	}
+	send(command + "\r")
 	waitFile("ready.txt", "ready")
+	// VimEnter 可能早于输入循环就绪。先通过交互命令确认初始尺寸。
+	send(":call writefile([string([&columns, &lines])], 'initial.txt')\r")
+	waitFile("initial.txt", "[90, 25]")
+	// Git for Windows 的 Vim 写出初始尺寸时可能还在重绘命令行。
+	// 避免此时调整窗口丢失通知，等输出连续静默后再发起 resize。
+	deadline := time.After(10 * time.Second)
+waitIdle:
+	for {
+		term.mu.Lock()
+		changed := term.changed
+		term.mu.Unlock()
+		select {
+		case <-term.done:
+			t.Fatal("调整窗口前终端提前退出")
+		case <-deadline:
+			t.Fatal("调整窗口前等待 Vim 输出稳定超时")
+		case <-changed:
+		case <-time.After(50 * time.Millisecond):
+			break waitIdle
+		}
+	}
 	if err = term.resize(windows.Coord{X: 100, Y: 30}); err != nil {
 		t.Fatal(err)
 	}
-	waitFile("resized.txt", "100")
-	if _, err := term.input.WriteString("iOrvix-Vim\x1b:wq\r"); err != nil {
-		t.Fatal(err)
-	}
+	send("\x0c") // Ctrl-L 唤醒 Vim 重绘，仍由 VimResized 确认实际尺寸。
+	waitFile("resized.txt", "[100, 30]")
+	send("iOrvix-Vim\x1b:wq\r")
 	waitFile("done.txt", "done")
 	if data, err := os.ReadFile(filepath.Join(dir, "sample.txt")); err != nil || strings.TrimSpace(string(data)) != "Orvix-Vim" {
 		t.Fatal("Vim 退出后文件内容不符")
