@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -177,7 +178,7 @@ func TestSettingsRecovery(t *testing.T) {
 	if err := os.WriteFile(legacy, []byte("\uFEFF"+`{"appearance":{"theme":"dark"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := loadGlobalSettings(legacy); err != nil || got.Appearance.Theme != "dark" {
+	if got, err := loadGlobalSettings(legacy); err != nil || got.Appearance.Theme != "dark" || got.Appearance.Palette != "default" {
 		t.Fatal("未识别带 UTF-8 BOM 的旧设置", err)
 	}
 	for _, raw := range []string{"{", "null", `{"agent":{"parallelLimit":99}}`, `{"agent":{"cliPaths":{"Codex":"invalid.cmd"}}}`} {
@@ -206,6 +207,83 @@ func TestSettingsRecovery(t *testing.T) {
 		if got, err := loadGlobalSettings(path); err != nil || !reflect.DeepEqual(got, s) {
 			t.Fatal("恢复后应能继续修改设置", err)
 		}
+	}
+}
+
+func TestSettingsUnknownPalette(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	raw := `{"appearance":{"palette":"unknown","theme":"dark","fontSize":"lg"},"workbench":{"sidebarWidth":320},"agent":{"parallelLimit":2}}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadGlobalSettings(path)
+	if err == nil || s.Appearance.Palette != "default" || s.Appearance.Theme != "dark" || s.Appearance.FontSize != "lg" || s.Workbench.SidebarWidth != 320 || s.Agent.ParallelLimit != 2 {
+		t.Fatal("未知配色应提示并只恢复默认配色", err)
+	}
+	if _, err := saveGlobalSettings(path, s); err != nil {
+		t.Fatal(err)
+	}
+	backups, err := filepath.Glob(path + ".invalid-*.bak")
+	if err != nil || len(backups) != 1 {
+		t.Fatal("恢复时未保留原文件", err)
+	}
+	if data, err := os.ReadFile(backups[0]); err != nil || string(data) != raw {
+		t.Fatal("备份内容不完整", err)
+	}
+}
+
+// 使用独立进程读取临时配置，排除内存中的全局设置影响结果。
+func TestSettingsPaletteRestart(t *testing.T) {
+	if path := os.Getenv("ORVIX_TEST_PALETTE_PATH"); path != "" {
+		s, err := loadGlobalSettings(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		storeSettings(s)
+		got := currentSettings()
+		if got.Appearance.Palette != "graphite" || !desktopDark.Load() || got.Workbench.SidebarWidth != 320 {
+			t.Fatal("新进程未恢复配色、明暗或布局")
+		}
+		return
+	}
+	path := filepath.Join(t.TempDir(), "settings.json")
+	s := defaultGlobalSettings()
+	s.Appearance.Palette, s.Appearance.Theme, s.Workbench.SidebarWidth = "graphite", "dark", 320
+	if _, err := saveGlobalSettings(path, s); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-test.run=^TestSettingsPaletteRestart$")
+	cmd.Env = append(os.Environ(), "ORVIX_TEST_PALETTE_PATH="+path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("新进程读取失败 %v %s", err, out)
+	}
+}
+
+func TestSettingsPalette(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	s := defaultGlobalSettings()
+	for _, palette := range []string{"terracotta", "graphite", "default"} {
+		for _, theme := range []string{"dark", "light", "system"} {
+			s.Appearance.Palette, s.Appearance.Theme = palette, theme
+			if _, err := saveGlobalSettings(path, s); err != nil {
+				t.Fatal(err)
+			}
+			got, err := loadGlobalSettings(path)
+			if err != nil || got.Appearance != s.Appearance {
+				t.Fatalf("重载配色 %s / %s 失败: %v", palette, theme, err)
+			}
+		}
+	}
+	s.Appearance.Palette = "unknown"
+	if _, err := saveGlobalSettings(path, s); err == nil {
+		t.Fatal("不应保存无效配色")
+	}
+	if got, err := loadGlobalSettings(path); err != nil || got.Appearance.Palette != "default" {
+		t.Fatal("无效配色覆盖了已保存设置", err)
 	}
 }
 

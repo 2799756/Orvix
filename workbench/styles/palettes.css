@@ -1,0 +1,120 @@
+/* 明暗由现有 color-scheme 控制，默认配色继续使用 base.css。 */
+:root[data-palette=terracotta] {
+  --bg: light-dark(#faf8f4, #232220);
+  --bg-chat: light-dark(#fffefa, #252422);
+  --bg-subtle: light-dark(#f7f5f0, #2c2b28);
+  --side: light-dark(#f4f2ed, #1e1d1b);
+  --surface: light-dark(#fffefa, #302e2b);
+  --surface-2: light-dark(#edeae3, #3b3834);
+  --bubble-bg: light-dark(#f2efe9, #36332f);
+  --ink: light-dark(#302e2a, #efece6);
+  --ink-2: light-dark(#514c45, #d8d2c9);
+  --muted: light-dark(#70695f, #b5afa7);
+  --blue: light-dark(#9c4328, #f2a180);
+  --action-fill: light-dark(#b65334, #b55532);
+  --side-active-bg: light-dark(#f3e4da, #49342a);
+  --green: light-dark(#357656, #86caa8);
+  --red: light-dark(#ad4842, #efa394);
+}
+
+/* 会话标题、时间和状态色分别适配侧栏底色与选中底色。 */
+:root:not([data-palette]) .sidebar .sessionItem {
+  --ink-2: light-dark(#394454, #d2dae6);
+  --muted: light-dark(#536276, #b5c5dc);
+  --side-active-bg: light-dark(#dfeafb, #263e5e);
+  --side-active-fg: light-dark(#193f76, #e1efff);
+  --green: light-dark(#146747, #7cdaac);
+  --amber: light-dark(#8b4b0a, #ffca80);
+  --red: light-dark(#ab3542, #ffadb5);
+}
+:root:not([data-palette]) .sidebar .projRow.current {
+  --side-icon: light-dark(#3867a5, #96bff3);
+}
+
+:root[data-palette=terracotta] .sidebar .sessionItem {
+  --ink-2: light-dark(#48433e, #d9d3cc);
+  --muted: light-dark(#665f58, #c1b6ab);
+  --side-active-bg: light-dark(#ebdfd3, #46372f);
+  --side-active-fg: light-dark(#563325, #ffe1cc);
+  --green: light-dark(#286348, #91d5af);
+  --amber: light-dark(#884b13, #efbf79);
+  --red: light-dark(#9b3836, #ffaaa1);
+}
+:root[data-palette=terracotta] .sidebar .projRow.current {
+  --side-icon: light-dark(#9a5538, #e4a17f);
+}
+
+:root[data-palette=graphite] {
+  --bg: light-dark(#fafafa, #212121);
+  --bg-chat: light-dark(#fcfcfb, #242424);
+  --bg-subtle: light-dark(#f5f5f3, #292929);
+  --side: light-dark(#efefed, #1c1c1c);
+  --surface: light-dark(#fff, #2d2d2d);
+  --surface-2: light-dark(#e9e9e7, #383838);
+  --bubble-bg: light-dark(#ededeb, #333);
+  --ink: light-dark(#232322, #f1f1ef);
+  --ink-2: light-dark(#454544, #d5d5d3);
+  --muted: light-dark(#656563, #b3b3b0);
+  --blue: light-dark(#363634, #efefed);
+  --action-fill: light-dark(#434340, #626260);
+  --side-active-bg: light-dark(#dededb, #41413f);
+}
+
+:root[data-palette=graphite] .sidebar .sessionItem {
+  --ink-2: light-dark(#414341, #d5d7d5);
+  --muted: light-dark(#585b59, #c1c6c2);
+  --side-active-bg: light-dark(#dcdfdc, #3a3e3c);
+  --side-active-fg: light-dark(#242925, #f0f4f1);
+  --green: light-dark(#265f50, #97d5bf);
+  --amber: light-dark(#794d17, #ebc48b);
+  --red: light-dark(#963c44, #f7abb0);
+}
+:root[data-palette=graphite] .sidebar .projRow.current {
+  --side-icon: light-dark(#454f4a, #c4cec8);
+}
+
+:root[data-palette] {
+  --ink-body: var(--ink);
+  --muted-soft: var(--muted);
+  --on-composer: var(--ink-2);
+  --input-bg: var(--bg-chat);
+  --composer-bg: var(--surface);
+  --popover-bg: var(--surface);
+  --modal-bg: var(--bg);
+  --popover-glass: color-mix(in srgb, var(--surface) 90%, transparent);
+  --glass-composer: var(--popover-glass);
+  --segment-active: var(--surface);
+  --segment-bg: var(--surface-2);
+  --line: color-mix(in srgb, var(--ink) 11%, transparent);
+  --line-strong: color-mix(in srgb, var(--ink) 18%, transparent);
+  --code-bg: var(--bg-subtle);
+  --code-bar: var(--surface-2);
+  --code-ink: var(--ink);
+  --ctrl-grad-hover: linear-gradient(var(--bg-subtle), var(--surface-2));
+  --kbd-bg: var(--ctrl-grad);
+  --blue-soft: color-mix(in srgb, var(--blue) 11%, transparent);
+  --selected: var(--side-active-bg);
+  --side-active-fg: var(--blue);
+  --side-icon: var(--muted);
+  --nav-active-icon: var(--blue);
+  --side-icon-hover: var(--blue);
+  --notice-bg: var(--blue-soft);
+  --notice-fg: var(--blue);
+  --accent-border: color-mix(in srgb, var(--blue) 25%, transparent);
+  --focus-outline: var(--blue);
+  --focus-ring: 0 0 0 3px var(--accent-border);
+  --send-disabled-bg: var(--surface-2);
+  --send-disabled-fg: var(--muted);
+}
+
+:root[data-palette] .permissionOptionRow.active { background: var(--blue-soft); }
+.paletteDot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-inline-end: 5px;
+  border-radius: 50%;
+  background: light-dark(#1964d6, #78b6ff);
+}
+.paletteDot[data-swatch=terracotta] { background: light-dark(#b65334, #f2a180); }
+.paletteDot[data-swatch=graphite] { background: light-dark(#434340, #efefed); }

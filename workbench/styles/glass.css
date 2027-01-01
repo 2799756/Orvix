@@ -10,15 +10,7 @@
     .mainTop { background: color-mix(in srgb, var(--bg) 96%, transparent); }
     .appStatusBar { background: color-mix(in srgb, var(--side) 78%, var(--bg)); }
 
-    /* 输入框下方是纯色，直接绘制高光，避免常驻的背景模糊合成层。 */
-    .composerCard:not(.fullscreen) {
-      position: relative;
-      background: var(--composer-sheen), var(--glass-composer);
-    }
-    .composerCard:not(.fullscreen):focus-within {
-      border-color: color-mix(in srgb, var(--action-fill) 48%, var(--glass-border));
-      box-shadow: var(--composer-ring), var(--shadow-composer);
-    }
+    .composerCard:not(.fullscreen) { position: relative; }
 
     /* 小面积内容卡片与独立按钮保留轻玻璃镜面描边与微抬升，排除已嵌入顶栏大胶囊内的运行按钮。 */
     :is(.serviceProjectCard, .settingGroupCard, .agentHubCard, .taskCard, .planCard) {
@@ -38,7 +30,7 @@
   }
 }
 
-/* 对话框采用纯净实色底与柔和镜面顶边，保证表单阅读清晰。 */
+/* 对话框使用实色背景。 */
 .modalCard, .paletteCard {
   color: var(--ink);
   background: var(--modal-bg);
@@ -49,7 +41,7 @@
 }
 .modalCard:is(.reviewModal, .filePreviewModal, .mergeEditor, .treeResolve) { background: var(--bg); }
 
-/* 选择器与所有浮层菜单共用 Liquid Glass 镜面描边、顶高光和弥散投影。 */
+/* 选择器与浮层菜单共用描边和投影。 */
 .menuPopover, .contextMenu, .suggestMenu, .agentPopover, .sideModelMenu, .gitMenuList, .shellHistory {
   --red: var(--popover-danger);
   background: var(--popover-bg);
@@ -61,7 +53,7 @@
 /* 仅在菜单、选择器和提示浮层打开时启用背景模糊。 */
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-    .menuPopover, .contextMenu, .suggestMenu, .agentPopover, .sideModelMenu, .gitMenuList, .shellHistory, .toastBubble, .chatSearchBar, .scrollBottomBtn {
+    .menuPopover, .suggestMenu, .agentPopover, .sideModelMenu, .gitMenuList, .shellHistory, .toastBubble, .chatSearchBar, .scrollBottomBtn {
       background: var(--popover-glass);
       background-image: var(--sheen);
       backdrop-filter: blur(24px) saturate(185%);

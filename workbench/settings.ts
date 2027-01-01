@@ -9,7 +9,7 @@ import type { PanelState } from './panel'
 export function defaultGlobalSettings(): GlobalSettings {
   return {
     general: { autostart:false, trayResident:false, closeBehavior:'exit', startView:'chat', defaultOpener:'' },
-    appearance: { theme:'system', fontSize:'md', fontSans:'', fontMono:'', density:'normal' },
+    appearance: { theme:'system', palette:'default', fontSize:'md', fontSans:'', fontMono:'', density:'normal' },
     workbench: { sidebarOpen:true, sidebarWidth:256, dockOpen:false, dockHeight:220, fileDrawerOpen:false,
       windowW:0, windowH:0, windowX:0, windowY:0, rememberLayout:true },
     agent: { defaultLead:'Codex', defaultModels:{}, defaultEfforts:{}, defaultFast:'', sendKey:'enter', defaultWrite:false, defaultFull:false, steerByDefault:true, promptSuggestions:false, uiReview:true, parallelLimit:3, globalInstructions:'', customPrompts:[], recentModels:{} },
@@ -56,7 +56,8 @@ const settingsTabSpecs: TabSpec[] = [
       { id:'startView', section:'general', keywords:'启动时显示 默认页面 对话工作台 服务总览' },
       { id:'defaultOpener', section:'general', keywords:'默认外部打开 编辑器 工具 VS Code IDEA Fork 打开目录' },
       { id:'rememberLayout', section:'workbench', keywords:'记忆窗口与面板布局 重置布局 侧栏 抽屉 文件树' },
-      { id:'theme', section:'appearance', keywords:'主题 主题模式 深色 浅色 跟随系统' },
+      { id:'palette', section:'appearance', keywords:'主题配色 默认 暖陶 石墨' },
+      { id:'theme', section:'appearance', keywords:'主题 明暗模式 深色 浅色 跟随系统' },
       { id:'fontSize', section:'appearance', keywords:'界面字号 大小 小 标准 大' },
       { id:'density', section:'appearance', keywords:'界面密度 紧凑 适中 舒展' },
       { id:'fontSans', section:'appearance', keywords:'正文字体 字体' },
@@ -271,6 +272,8 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   function applyAppearance(s: GlobalSettings) {
     if(typeof document==='undefined') return
     const root=document.documentElement, a=s.appearance
+    if(a.palette && a.palette!=='default') root.dataset.palette=a.palette
+    else delete root.dataset.palette
     if(a.theme==='system') delete root.dataset.theme
     else root.dataset.theme=a.theme
     const dark=a.theme==='system' ? !!media?.matches : a.theme==='dark'

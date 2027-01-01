@@ -46,6 +46,7 @@ type globalSettings struct {
 	} `json:"general"`
 	Appearance struct {
 		Theme    string `json:"theme"`
+		Palette  string `json:"palette"`
 		FontSize string `json:"fontSize"`
 		FontSans string `json:"fontSans"`
 		FontMono string `json:"fontMono"`
@@ -139,6 +140,7 @@ func defaultGlobalSettings() globalSettings {
 	s.General.CloseBehavior = "exit"
 	s.General.StartView = "chat"
 	s.Appearance.Theme = "system"
+	s.Appearance.Palette = "default"
 	s.Appearance.FontSize = "md"
 	s.Appearance.Density = "normal"
 	s.Workbench.SidebarOpen = true
@@ -183,6 +185,10 @@ func defaultGlobalSettings() globalSettings {
 	return s
 }
 
+func knownPalette(name string) bool {
+	return slices.Contains([]string{"default", "terracotta", "graphite"}, name)
+}
+
 // normalizeSettings 补齐缺省项并校验设置，保留显式关闭的开关。
 func normalizeSettings(s globalSettings) (globalSettings, error) {
 	d := defaultGlobalSettings()
@@ -211,6 +217,12 @@ func normalizeSettings(s globalSettings) (globalSettings, error) {
 	}
 	if !slices.Contains([]string{"system", "light", "dark"}, s.Appearance.Theme) {
 		return d, fmt.Errorf("Appearance.Theme 设置无效")
+	}
+	if s.Appearance.Palette == "" {
+		s.Appearance.Palette = d.Appearance.Palette
+	}
+	if !knownPalette(s.Appearance.Palette) {
+		return d, fmt.Errorf("Appearance.Palette 设置无效")
 	}
 	if s.Appearance.FontSize == "" {
 		s.Appearance.FontSize = d.Appearance.FontSize
@@ -479,6 +491,15 @@ func decodeGlobalSettings(data []byte) (globalSettings, error) {
 			}
 			s.Shortcuts.Bindings[action] = key
 		}
+	}
+	// 仅在读盘时兼容未知配色。保留错误提示和首次写入前的原文件备份。
+	if s.Appearance.Palette != "" && !knownPalette(s.Appearance.Palette) {
+		s.Appearance.Palette = ""
+		recovered, err := normalizeSettings(s)
+		if err != nil {
+			return recovered, err
+		}
+		return recovered, errors.New("无法识别主题配色，已使用默认配色，其他设置已保留")
 	}
 	return normalizeSettings(s)
 }

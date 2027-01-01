@@ -3009,15 +3009,16 @@ test('全局设置独立预览外观，取消恢复系统主题并清除字体�
   assert.equal(Object.keys(vm.globalSettings).length,12)
   vm.openGlobalSettings('appearance')
   assert.equal(vm.globalTab,'general')
-  Object.assign(vm.globalDraft.appearance,{theme:'dark',fontSize:'lg',density:'compact',fontSans:' Example Sans ',fontMono:'Cascadia Mono'})
+  Object.assign(vm.globalDraft.appearance,{theme:'dark',palette:'terracotta',fontSize:'lg',density:'compact',fontSans:' Example Sans ',fontMono:'Cascadia Mono'})
   await vue.nextTick()
-  assert.deepEqual(dataset,{theme:'dark',fontSize:'lg',density:'compact'})
+  assert.deepEqual(dataset,{theme:'dark',palette:'terracotta',fontSize:'lg',density:'compact'})
   assert.equal(css.get('--custom-sans'),'"Example Sans"')
   assert.equal(css.get('--custom-mono'),'"Cascadia Mono"')
   assert.equal(css.get('--side-w'),'256px')
   assert.equal(css.get('--fs-term'),'12px')
   vm.closeGlobalSettings()
   assert.equal(dataset.theme,undefined)
+  assert.equal(dataset.palette,undefined)
   assert.equal(css.has('--custom-sans'),false)
   assert.equal(css.has('--custom-mono'),false)
 })
@@ -3979,6 +3980,31 @@ async function onlineSettings(save, init = () => {}) {
   await settings.initSettings(services)
   return {settings,state,services,messages}
 }
+
+test('设置配色保存失败可重试，期间的布局写入不带出预览或覆盖其他偏好',async()=>{
+  const writes=[]
+  const {settings,state,messages}=await onlineSettings(body=>{
+    writes.push(body)
+    if(writes.length===1) throw Error('模拟写入失败')
+    return body
+  },s=>{s.appearance.palette='terracotta';s.appearance.theme='dark';s.appearance.fontSize='lg'})
+  settings.openGlobalSettings()
+  settings.globalDraft.value.appearance.palette='graphite'
+  await settings.saveGlobalSettings()
+  assert.match(messages.at(-1),/模拟写入失败/)
+  assert.equal(settings.globalSettingsOpen.value,true)
+  assert.equal(settings.globalDraft.value.appearance.palette,'graphite')
+  assert.equal(settings.globalSettings.value.appearance.palette,'terracotta')
+  state.sidebarOpen.value=false
+  await settings.waitForSettings()
+  assert.equal(writes[1].appearance.palette,'terracotta')
+  await settings.saveGlobalSettings()
+  assert.equal(settings.globalSettingsOpen.value,false)
+  assert.equal(settings.globalSettings.value.appearance.palette,'graphite')
+  assert.equal(writes[2].workbench.sidebarOpen,false)
+  assert.equal(writes[2].appearance.theme,'dark')
+  assert.equal(writes[2].appearance.fontSize,'lg')
+})
 
 test('设置支持重置布局失败后保留原布局与草稿，重试成功再应用',async()=>{
   let fail=true

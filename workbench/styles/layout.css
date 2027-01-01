@@ -42,11 +42,11 @@
 /* 顶栏平级工作面切换胶囊（苹果分段滑块质感） */
 .workspaceSwitch {
   display: inline-flex; align-items: center; gap: 2px; padding: 3px; flex: none;
-  background: var(--segment-bg); border: none; border-radius: var(--radius-pill);
+  background: var(--segment-bg); border: none; border-radius: var(--radius-sm);
 }
 .workspaceSwitch button {
   display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px;
-  border-radius: var(--radius-pill); font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--muted); white-space: nowrap;
+  border-radius: var(--radius-kbd); font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--muted); white-space: nowrap;
 }
 .workspaceSwitch button:focus-visible { outline-offset: -1px; }
 .workspaceSwitch button:hover:not(.active) { color: var(--ink); }

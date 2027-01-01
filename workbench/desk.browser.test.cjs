@@ -822,6 +822,15 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       return
     }
     if(location.hash==='#collapse'){
+      const active=reachable('.projGroup .sessionItem.active')
+      if(getComputedStyle(active).backgroundColor==='rgba(0, 0, 0, 0)')throw Error('选中会话缺少底色')
+      for(const el of [active,active.closest('.sessionList')]){
+        if(parseFloat(getComputedStyle(el).borderLeftWidth)>0)throw Error('会话左侧出现竖线')
+        for(const pseudo of ['::before','::after']){
+          const style=getComputedStyle(el,pseudo)
+          if(style.content!=='none' && style.display!=='none' && parseFloat(style.width)<=4 && parseFloat(style.height)>8)throw Error('会话左侧出现装饰竖条')
+        }
+      }
       const pin=reachable('.projGroup .sessionIdentity .sessionPin')
       if(!pin.parentElement.querySelector('.sessionModel') || !$('.sessionIdentity:has(.sessionPin) .sessionDot'))throw Error('置顶遮盖模型或运行状态')
       const draft='折叠后继续编辑'
@@ -989,8 +998,82 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       if(!board.textContent.includes('192837')||board.scrollWidth>board.clientWidth+1)throw Error('远程授权信息异常或横向溢出')
       return
     }
+    // 浏览器对 color-mix 返回归一化的 color(srgb ...)，普通 rgb 则为 0–255。
+    function luminance(rgb){
+      const channels=rgb.match(/[\\d.]+/g).map(Number)
+      if(channels.length!==3)throw Error('对比度需要不透明颜色 '+rgb)
+      const scale=rgb.startsWith('color(srgb ')?1:255
+      return channels.reduce((sum,value,i)=>{
+        const c=value/scale
+        return sum+[.2126,.7152,.0722][i]*(c<=.04045?c/12.92:((c+.055)/1.055)**2.4)
+      },0)
+    }
+    if(location.hash==='#sidebarColors'){
+      const root=document.documentElement,side=$('.sidebar')
+      const row=$('.sessionItem').cloneNode(true),tag=row.querySelector('.sessionSubTag')
+      row.style.transition='none'
+      $('.sessionList').append(row)
+      for(const palette of ['default','terracotta','graphite']){
+        if(palette==='default')delete root.dataset.palette
+        else root.dataset.palette=palette
+        for(const mode of ['light','dark']){
+          root.style.colorScheme=mode
+          for(const active of [false,true]){
+            row.classList.toggle('active',active)
+            const bg=luminance(getComputedStyle(active?row:side).backgroundColor)+.05
+            for(const status of ['标题','','进行中','待确认','失败','已停止','草稿','等待中','超时']){
+              if(status)tag.dataset.status=status
+              else delete tag.dataset.status
+              const fg=luminance(getComputedStyle(status==='标题'?row.querySelector('.sessionTitle'):tag).color)+.05
+              if(Math.max(bg/fg,fg/bg)<4.5)throw Error([palette,mode,active?'选中':'普通',status||'时间','对比度不足'].join(' '))
+            }
+          }
+        }
+      }
+      row.remove()
+      return
+    }
+    if(location.hash==='#motion'||location.hash==='#reducedMotion'){
+      const side=$('.sidebar'), width=side.offsetWidth
+      const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
+      $('[aria-label="收起侧边栏"]').click();await frame()
+      if(side.offsetWidth||!side.inert)throw Error('侧栏未在首帧收起')
+      $('[aria-label="展开侧边栏"]').click();await frame()
+      if(side.getBoundingClientRect().right!==width||side.inert)throw Error('侧栏展开后没有立即恢复')
+      $('button[title^="设置"]').click();await frame()
+      const card=$('.globalSettingsModal'), veil=getComputedStyle(card.parentElement)
+      if(veil.opacity!=='1'||veil.backdropFilter!=='none'||getComputedStyle(card).transform!=='none')throw Error('设置首帧仍有遮罩过渡、模糊或缩放')
+      const tab=document.querySelectorAll('.settingsTabBtn')[1]
+      tab.focus();tab.click();await wait()
+      if(document.activeElement!==tab||getComputedStyle($('.settingsBody')).animationName!=='none')throw Error('切换分类仍有动画或丢失焦点')
+      if(location.hash==='#reducedMotion'&&[side,card].some(el=>getComputedStyle(el).animationName!=='none'))throw Error('未遵循减少动态效果偏好')
+      return
+    }
     if(location.hash.startsWith('#settings')){
       await click('设置')
+      const preview=$('.fontPreviewCard'),code=$('.fontPreviewCode')
+      if(code.scrollWidth>code.clientWidth+1||preview.scrollWidth>preview.clientWidth+1)throw Error('字体预览横向溢出')
+      const root=document.documentElement
+      const scheme=root.style.colorScheme,initialPalette=root.dataset.palette
+      const tabs=$('.settingsBody .segTabs')
+      for(const palette of ['default','terracotta','graphite']){
+        if(palette==='default')delete root.dataset.palette
+        else root.dataset.palette=palette
+        for(const mode of ['light','dark']){
+          root.style.colorScheme=mode
+          const bg=luminance(getComputedStyle(preview).backgroundColor)+.05
+          for(const token of code.children){
+            const fg=luminance(getComputedStyle(token).color)+.05
+            if(Math.max(fg/bg,bg/fg)<4.5)throw Error([palette,mode,token.className,'预览对比度不足'].join(' '))
+          }
+          const track=luminance(getComputedStyle(tabs).backgroundColor)+.05
+          const thumb=luminance(getComputedStyle(tabs,'::before').backgroundColor)+.05
+          if(thumb/track<1.1)throw Error([palette,mode,'选中底色难辨'].join(' '))
+        }
+      }
+      root.style.colorScheme=scheme
+      if(initialPalette)root.dataset.palette=initialPalette
+      else delete root.dataset.palette
       await find()
       const filter=reachable('.settingsFilter')
       filter.click();await wait()
@@ -999,6 +1082,21 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       await find()
       const search=reachable('.settingsSearch input')
       if(document.activeElement!==search)throw Error('未聚焦设置查找')
+      input(search,'主题');await wait()
+      for(const palette of ['terracotta','graphite','default']){
+        const swatch=reachable('[data-swatch="'+palette+'"]')
+        swatch.closest('button').click();await wait()
+        if((root.dataset.palette||'default')!==palette)throw Error('配色未预览 '+palette)
+        for(const [index,theme] of ['light','dark','system'].entries()){
+          const row=swatch.closest('.settingRow').nextElementSibling
+          row.querySelectorAll('button')[(index+1)%3].click();await wait()
+          if((root.dataset.theme||'system')!==theme||(root.dataset.palette||'default')!==palette)throw Error('明暗和配色互相覆盖')
+        }
+      }
+      input(search,'暖陶');await wait()
+      reachable('[data-swatch="terracotta"]').click();await wait()
+      await click('撤销本页修改')
+      if(root.dataset.palette||$('.settingsPending'))throw Error('撤销未恢复默认配色')
       input(search,'活跃会话上限');await wait()
       const sessions=()=>$('.settingsBody [aria-label="活跃会话上限"]')
       const limit=sessions().value
@@ -1027,9 +1125,12 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       await click('撤销本页修改')
       if(suggestions().checked!==initial)throw Error('撤销后未恢复')
       suggestions().click();await wait()
+      input(search,'石墨');await wait()
+      reachable('[data-swatch="graphite"]').click();await wait()
       await click('保存设置')
       await wait()
       await click('设置')
+      if(window.previewSettings.appearance.palette!=='graphite'||root.dataset.palette!=='graphite')throw Error('重新打开后配色丢失')
       input($('.settingsSearch input'),'下一句建议');await wait()
       if(suggestions().checked===initial)throw Error('重新打开后未保持设置')
       input($('.settingsSearch input'),'');await wait()
@@ -2144,6 +2245,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   check().then(()=>{if(!document.title.startsWith('ERROR'))document.title='CHECK_OK'}).catch(e=>document.title='ERROR '+e.message)
   </script>`)
   for(const [name,size] of [
+    ['sidebarColors','900,690'],['motion','900,690'],['reducedMotion','900,690'],
     ['projectEnv','1040,790'],['projectEnvSmall','560,660'],
     ['geminiPreview','570,700'],['geminiHY','570,700'],['peerCodex','1280,800'],['peerCodexSmall','540,680'],
     ['sideChat','1380,820'],['sideChatSmall','640,600'],
@@ -2187,6 +2289,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       sessionId=(await request('Target.attachToTarget',{targetId,flatten:true})).sessionId
       const [width,height]=size.split(',').map(Number)
       await request('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:name==='browserLayoutSmall'?1.25:1,mobile:false})
+      if(name==='reducedMotion')await request('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
       await request('Page.navigate',{url:require('node:url').pathToFileURL(html).href+'#'+name})
       let status=''
       for(let i=0;i<100&&!status;i++){

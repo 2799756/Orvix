@@ -3,7 +3,7 @@
   color:var(--ink); background:var(--modal-bg); background-image:var(--sheen);
   box-shadow:var(--shadow-modal);
   width:min(520px,94vw); max-height:88vh; overflow:auto; font:inherit;
-  animation:modalIn .22s var(--ease-apple);
+  animation:surfaceIn .08s ease-out;
 }
 @media (forced-colors: none) {
   .deskDialog[tabindex="-1"]:is(:focus, :focus-visible) { outline:none; }

@@ -72,7 +72,7 @@ export function createInteractiveTerminal(cb:Callbacks) {
     const ro=new ResizeObserver(layout)
     ro.observe(el)
     const mo=new MutationObserver(layout)
-    mo.observe(document.documentElement,{attributes:true,attributeFilter:['style','data-theme','class']})
+    mo.observe(document.documentElement,{attributes:true,attributeFilter:['style','data-theme','data-palette','class']})
     const ws=socket=new WebSocket('ws://'+location.host+'/api/terminal')
     ws.binaryType='arraybuffer'
     const resize=()=>{if(online.value && ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify({Cols:x.cols,Rows:x.rows}))}

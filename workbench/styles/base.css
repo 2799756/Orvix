@@ -43,8 +43,8 @@
   --line-strong: light-dark(rgb(0 0 0 / 11%), rgb(255 255 255 / 13%));
   --line-bright: light-dark(rgb(0 0 0 / 22%), rgb(255 255 255 / 24%));
   --rim-light: light-dark(rgb(255 255 255 / 90%), rgb(255 255 255 / 8%));
-  --sheen: linear-gradient(light-dark(rgb(255 255 255 / 50%), rgb(255 255 255 / 4.5%)), transparent 18px);
-  --ctrl-grad: linear-gradient(light-dark(#ffffff, #333339), light-dark(#f8f8fa, #2c2c32));
+  --sheen: none;
+  --ctrl-grad: linear-gradient(var(--surface), var(--surface));
   --ctrl-grad-hover: linear-gradient(light-dark(#ffffff, #3d3d45), light-dark(#f2f2f5, #34343c));
   --kbd-bg: linear-gradient(light-dark(#ffffff, #37373e), light-dark(#f3f3f6, #2d2d33));
 
@@ -59,13 +59,14 @@
   /* 主操作使用白字深蓝底，链接与选中项独立适配主题。 */
   --accent-fg: #ffffff;
   --accent-border: light-dark(rgb(0 92 214 / 20%), rgb(120 190 255 / 26%));
-  --accent-grad: linear-gradient(180deg, light-dark(#216be0, #2b70dd), var(--action-fill));
-  --accent-grad-hover: linear-gradient(180deg, #1b61cb, #1558bf);
+  --accent-grad: var(--action-fill);
+  --accent-grad-hover: color-mix(in srgb, var(--action-fill) 90%, black);
   --action-fill: light-dark(#1964d6, #286bd8);
   --action-fg: #ffffff;
   --blue: light-dark(#195ec6, #78b6ff);
   --blue-soft: light-dark(rgb(0 122 255 / 12%), rgb(10 132 255 / 22%));
   --side-icon: light-dark(#007aff, #3ca0ff);
+  --nav-active-icon: light-dark(#007aff, #74beff);
   --side-icon-hover: light-dark(#0062d6, #69b9ff);
   --side-active-bg: light-dark(#e1ebfc, #243d60);
   --side-active-fg: light-dark(#164fa7, #e6f1ff);
@@ -111,26 +112,26 @@
   --radius-2xs: 4px;
   --radius-kbd: 6px;
   --radius-xs: 7px;
-  --radius-sm: 9px;
-  --radius-row: 8px;
-  --radius-md: 13px;
-  --radius-pop: 15px;
-  --radius-lg: 20px;
+  --radius-sm: 8px;
+  --radius-row: 7px;
+  --radius-md: 11px;
+  --radius-pop: 12px;
+  --radius-lg: 15px;
   --radius-pill: 999px;
 
   /* 柔和弥散阴影体系：主框架保持平静，小卡片与悬浮浮层自然拉开立体层次。 */
   --shadow-rim: inset 0 1px 0 var(--rim-light);
   --shadow-sm: 0 1px 2px light-dark(rgb(0 0 0 / 4.5%), rgb(0 0 0 / 24%)), inset 0 1px 0 var(--rim-light);
-  --shadow-primary: 0 1px 3px rgb(15 60 130 / 16%), inset 0 1px 0 rgb(255 255 255 / 14%);
-  --shadow-primary-hover: 0 2px 5px rgb(15 60 130 / 22%), inset 0 1px 0 rgb(255 255 255 / 16%);
+  --shadow-primary: none;
+  --shadow-primary-hover: none;
   --shadow-danger: 0 2px 8px light-dark(rgb(224 49 49 / 22%), rgb(229 72 77 / 32%)), inset 0 1px 0 rgb(255 255 255 / 24%);
   --shadow-danger-hover: 0 4px 12px light-dark(rgb(224 49 49 / 30%), rgb(229 72 77 / 42%)), inset 0 1px 0 rgb(255 255 255 / 30%);
   --shadow-tool: 0 1px 4px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 24%)), inset 0 0 0 1px var(--line), inset 0 1px 0 var(--rim-light);
-  --shadow-segment: 0 1px 3px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 34%)), 0 0 0 0.5px light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 8%)), inset 0 1px 0 var(--rim-light);
+  --shadow-segment: 0 1px 3px light-dark(rgb(0 0 0 / 9%), rgb(0 0 0 / 32%));
   --shadow-card: 0 2px 8px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 24%)), 0 8px 22px light-dark(rgb(0 0 0 / 4.5%), rgb(0 0 0 / 20%)), inset 0 1px 0 var(--rim-light);
-  --shadow-composer: 0 2px 10px light-dark(rgb(20 40 75 / 6%), rgb(0 0 0 / 16%));
-  --shadow-pop: 0 14px 38px light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 52%)), 0 2px 6px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 28%)), inset 0 1px 0 var(--glass-rim);
-  --shadow-modal: 0 24px 64px light-dark(rgb(0 0 0 / 18%), rgb(0 0 0 / 62%)), 0 4px 14px light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 32%)), inset 0 1px 0 var(--glass-rim);
+  --shadow-composer: 0 2px 6px light-dark(rgb(36 19 0 / 4%), rgb(0 0 0 / 16%));
+  --shadow-pop: 0 8px 26px light-dark(rgb(32 23 9 / 10%), rgb(0 0 0 / 38%)), 0 2px 5px rgb(0 0 0 / 7%);
+  --shadow-modal: 0 18px 58px light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 50%));
   --shadow-inset: inset 0 1px 2px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 24%));
   --shadow-kbd: inset 0 1px 0 var(--rim-light), 0 1px 1px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 36%));
   --shadow-thumb: 0 2px 5px light-dark(rgb(0 0 0 / 24%), rgb(0 0 0 / 48%));
@@ -278,9 +279,11 @@ button {
   border: none;
   cursor: pointer;
   padding: 0;
-  transition: background-color .16s var(--ease-apple), color .16s var(--ease-apple), border-color .16s var(--ease-apple), opacity .16s var(--ease-apple), transform .14s var(--ease-apple), box-shadow .18s var(--ease-apple);
+  transition: background-color .16s var(--ease-apple), color .16s var(--ease-apple), border-color .16s var(--ease-apple), opacity .16s var(--ease-apple), transform .08s var(--ease-apple), box-shadow .18s var(--ease-apple);
 }
-button:active:not(:disabled) { transform: scale(.978); }
+@media (prefers-reduced-motion: no-preference) {
+  button.iconBtn:active:not(:disabled) { transform: scale(.96); }
+}
 button:disabled { opacity: .4; cursor: not-allowed; }
 svg { display: block; flex: none; }
 /* 激活态闭环图标采用 Apple SF Symbols 风格轻量双色填充，未激活保持纯净线框。 */
@@ -373,7 +376,7 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 
 /* 统一图标按钮 */
 .iconBtn {
-  width: 30px; height: 30px; border-radius: var(--radius-pill);
+  width: 30px; height: 30px; border-radius: var(--radius-row);
   display: inline-flex; align-items: center; justify-content: center;
   color: var(--ink-2);
 }
@@ -388,7 +391,7 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 
 /* 紧凑行内小按钮 */
 .tinyBtn {
-  min-width: 24px; height: 24px; padding: 0 6px; border-radius: var(--radius-pill);
+  min-width: 24px; height: 24px; padding: 0 6px; border-radius: var(--radius-row);
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; flex: none;
 }
@@ -404,7 +407,7 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 /* 文字操作按钮 */
 .textBtn {
   display: inline-flex; align-items: center; gap: 4px;
-  padding: 4px 8px; border-radius: var(--radius-pill);
+  padding: 4px 8px; border-radius: var(--radius-row);
   font-size: var(--fs-sm); color: var(--ink-2);
   white-space: nowrap;
 }
@@ -462,13 +465,13 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
   height: 25px; padding: 0 8px; border-radius: var(--radius-sm); font-size: var(--fs-xs);
 }
 
-/* 分段控件采用苹果风内凹胶囊轨道与滑动立体白/灰滑块（未测得尺寸时自动回退为按钮实底）。 */
+/* 未测得滑块尺寸时，使用按钮底色表示选中状态。 */
 .segTabs, .usageSwitch {
   display: inline-flex; gap: 2px; padding: 3px;
-  border: none; border-radius: var(--radius-pill); background: var(--segment-bg);
+  border: none; border-radius: var(--radius-sm); background: var(--bg-subtle); outline: 1px solid var(--line);
 }
 .segTabs button, .usageSwitch button {
-  padding: 4px 12px; border-radius: var(--radius-pill); font-size: var(--fs-control); line-height: 1.42;
+  padding: 4px 12px; border-radius: var(--radius-kbd); font-size: var(--fs-control); line-height: 1.42;
   font-weight: 500; color: var(--muted); white-space: nowrap;
 }
 :is(.segTabs, .usageSwitch, .workspaceSwitch, .serviceFilters, .dockModeSwitch, .browserLogsTabs) {
@@ -486,7 +489,7 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
   left: 0;
   width: var(--thumb-w, 0px);
   height: var(--thumb-h, calc(100% - 6px));
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-kbd);
   background: var(--segment-active);
   box-shadow: var(--shadow-segment);
   transform: translate3d(var(--thumb-x, 0px), 0, 0);
@@ -613,25 +616,16 @@ select option { background: var(--surface); color: var(--ink); }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 
-.veil-enter-active { transition: opacity .24s var(--ease-apple); }
-.veil-leave-active { transition: opacity .16s ease-out; pointer-events: none; }
-.veil-enter-from, .veil-leave-to { opacity: 0; }
-.veil-enter-active > .modalCard { transition: opacity .22s var(--ease-apple), transform .24s var(--ease-apple); }
-.veil-leave-active > .modalCard { transition: opacity .15s ease-out, transform .16s ease-out; }
-.veil-enter-from > .modalCard { opacity: 0; transform: translateY(10px) scale(.975); }
-.veil-leave-to > .modalCard { opacity: 0; transform: translateY(6px) scale(.98); }
-
-.pop-enter-active { transition: opacity .18s var(--ease-apple), transform .2s var(--ease-apple); }
-.pop-leave-active { transition: opacity .13s ease-out, transform .14s ease-out; pointer-events: none; }
-.pop-enter-from, .pop-leave-to { opacity: 0; transform: translateY(-4px) scale(.965); }
-
-.popUp-enter-active { transition: opacity .19s var(--ease-apple), transform .22s var(--ease-apple); }
-.popUp-leave-active { transition: opacity .14s ease-out, transform .15s ease-out; pointer-events: none; }
-.popUp-enter-from, .popUp-leave-to { opacity: 0; transform: translateY(6px) scale(.965); }
-
-.ctxPop-enter-active { transition: opacity .16s var(--ease-apple), transform .18s var(--ease-apple); }
-.ctxPop-leave-active { transition: opacity .12s ease-out, transform .13s ease-out; pointer-events: none; }
-.ctxPop-enter-from, .ctxPop-leave-to { opacity: 0; transform: scale(.96); }
+@keyframes surfaceIn { from { opacity: .82; } }
+@media (prefers-reduced-motion: no-preference) {
+  .modalVeil > .modalCard, .pop-enter-active, .popUp-enter-active, .ctxPop-enter-active {
+    animation: surfaceIn .08s ease-out;
+  }
+}
+.veil-leave-active, .pop-leave-active, .popUp-leave-active, .ctxPop-leave-active {
+  visibility: hidden;
+  pointer-events: none;
+}
 
 .drawerRight-enter-active { transition: opacity .2s var(--ease-apple), transform .24s var(--ease-apple); }
 .drawerRight-leave-active { transition: opacity .16s ease-out, transform .18s ease-out; pointer-events: none; }

@@ -729,7 +729,7 @@ export type PRCheck = { Name: string; State: string; Conclusion: string; URL: st
 export type PRInfo = { GHAvailable: boolean; Number: number; Title: string; URL: string; State: string; Draft: boolean; ChecksSummary: string; Checks: PRCheck[] | null; Error: string }
 export type GlobalSettings = {
   general: { autostart: boolean; trayResident: boolean; closeBehavior: string; startView: string; defaultOpener: string }
-  appearance: { theme: string; fontSize: string; fontSans: string; fontMono: string; density: string }
+  appearance: { theme: string; palette: string; fontSize: string; fontSans: string; fontMono: string; density: string }
   workbench: { projectSort?: ProjectSort; hiddenProjectIDs?: string[]; sidebarOpen: boolean; sidebarWidth: number; dockOpen: boolean; dockHeight: number; fileDrawerOpen: boolean; windowW: number; windowH: number; windowX: number; windowY: number; rememberLayout: boolean }
   agent: { modelOrder?:Record<string,string[]>; modelEfforts?:Record<string,string>; modelFast?:Record<string,boolean>; permissions?:Record<string,string>
     cliPaths?:Record<string,string>; defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultFast?: string; sendKey?: string; defaultWrite: boolean; defaultFull: boolean; steerByDefault: boolean; promptSuggestions?: boolean; uiReview: boolean; parallelLimit: number; globalInstructions: string; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }

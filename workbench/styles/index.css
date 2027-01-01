@@ -1,5 +1,6 @@
 @import "@xterm/xterm/css/xterm.css";
 @import "./base.css";
+@import "./palettes.css";
 @import "./sidebar.css";
 @import "./workspace.css";
 @import "./conversation.css";

@@ -89,9 +89,18 @@
             </div>
           </section>
 
-          <section v-if="hasVisibleSettings('theme','fontSize','density','fontSans','fontMono')" class="settingGroupCard">
+          <section v-if="hasVisibleSettings('palette','theme','fontSize','density','fontSans','fontMono')" class="settingGroupCard">
+            <div v-if="visibleSettings.has('palette')" class="settingRow">
+              <div class="settingLabel"><strong>主题配色</strong></div>
+              <div class="segTabs" role="group" aria-label="主题配色">
+                <button type="button" v-for="(label, key) in {default:'默认',terracotta:'暖陶',graphite:'石墨'}" :key="key"
+                        :aria-pressed="globalDraft.appearance.palette === key" @click="globalDraft.appearance.palette = key">
+                  <span class="paletteDot" :data-swatch="key" aria-hidden="true"></span>{{ label }}
+                </button>
+              </div>
+            </div>
             <div v-if="visibleSettings.has('theme')" class="settingRow">
-              <div class="settingLabel"><strong>主题</strong></div>
+              <div class="settingLabel"><strong>明暗模式</strong></div>
               <div class="segTabs">
                 <button type="button" :aria-pressed="globalDraft.appearance.theme === 'system'" @click="globalDraft.appearance.theme = 'system'">跟随系统</button>
                 <button type="button" :aria-pressed="globalDraft.appearance.theme === 'light'" @click="globalDraft.appearance.theme = 'light'">浅色</button>

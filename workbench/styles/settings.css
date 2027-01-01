@@ -100,6 +100,19 @@
   background: var(--surface);
   display: flex; flex-direction: column; gap: 11px;
 }
+.globalSettingsLayout .formStack > .settingGroupCard {
+  padding: 0; border: 0; border-radius: 0; background: transparent;
+}
+.globalSettingsLayout .formStack > .settingGroupCard + .settingGroupCard {
+  margin-top: 5px; padding-top: 19px; border-top: 1px solid var(--line);
+}
+.globalSettingsLayout .formStack .segTabs, .fontPreviewCard {
+  background: color-mix(in srgb, var(--ink) 5%, var(--bg));
+}
+.globalSettingsLayout .formStack .segTabs {
+  --segment-active: light-dark(#fff, color-mix(in srgb, var(--ink) 20%, var(--bg)));
+  outline: none;
+}
 .settingRow {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 3px 0;
@@ -108,7 +121,6 @@
 /* 外观设置实时排版与配色预览卡：同步呈现标题、对话正文、行内代码与语法高亮。 */
 .fontPreviewCard {
   padding: 10px 13px; border-radius: var(--radius-row);
-  background: var(--bg-subtle); border: 1px solid var(--line);
   display: flex; flex-direction: column; gap: 5px;
 }
 .fontPreviewHead {
@@ -117,12 +129,12 @@
 }
 .fontPreviewSample { margin: 0; }
 .fontPreviewCode {
+  --tok-com: var(--muted);
   display: block; align-self: stretch;
-  padding: 6px 10px; border-radius: var(--radius-sm);
-  background: var(--code-bg); border: 1px solid var(--line);
   font-family: var(--font-mono); font-size: var(--fs-code); line-height: var(--lh-code);
-  color: var(--code-ink); overflow-x: auto; white-space: pre;
+  color: var(--code-ink); white-space: pre-wrap; overflow-wrap: anywhere;
 }
+.fontPreviewCode .tok-str { white-space: nowrap; }
 .settingLabel { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .settingLabel strong { font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--ink); }
 .settingLabel code {
