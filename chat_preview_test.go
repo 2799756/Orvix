@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -105,6 +106,70 @@ func TestChatPreview(t *testing.T) {
 			t.Errorf("%s: %d", tc.path, out.Code)
 		}
 	}
+}
+
+func TestOpenChatDocument(t *testing.T) {
+	for _, tc := range []struct {
+		openErr, revealErr error
+		wantCalls          string
+	}{
+		{nil, nil, "open"},
+		{os.ErrInvalid, nil, "open reveal"},
+		{os.ErrInvalid, os.ErrPermission, "open reveal"},
+	} {
+		const path = "D:/输出/技术 汇报.pptx"
+		var calls []string
+		action := func(name string, err error) func(string) error {
+			return func(got string) error {
+				if got != path {
+					t.Fatalf("unexpected path %q", got)
+				}
+				calls = append(calls, name)
+				return err
+			}
+		}
+		err := openChatDocument(path, action("open", tc.openErr), action("reveal", tc.revealErr))
+		if strings.Join(calls, " ") != tc.wantCalls || !errors.Is(err, tc.revealErr) || err != nil && !errors.Is(err, tc.openErr) {
+			t.Errorf("calls=%v err=%v", calls, err)
+		}
+	}
+}
+
+func TestChatPreviewDocuments(t *testing.T) {
+	dir := t.TempDir()
+	d := dashboard{latest: workspacePacket{Selected: 1, State: workspaceState{dirs: map[string]string{standaloneChat: dir}}, Chats: []chatSession{{ID: 1, Project: standaloneChat}, {ID: 2, Project: standaloneChat}}}}
+	root := chatDir(dir, 1)
+	if err := os.MkdirAll(filepath.Join(root, "输出"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	check := func(id, name, resolve string, want bool) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/api/chat-preview?session="+id+"&path="+url.QueryEscape(name)+"&resolve="+resolve, nil)
+		out := httptest.NewRecorder()
+		var result struct{ Path string }
+		if ok := d.serveChatPreview(out, req); ok != want || ok && (json.Unmarshal(out.Body.Bytes(), &result) != nil || result.Path != filepath.Join(root, name)) {
+			t.Errorf("session %s path %q resolve %s: ok=%v path=%q", id, name, resolve, ok, result.Path)
+		}
+	}
+	for _, name := range []string{"输出/技术 汇报.PPTX", "输出/技术 汇报.pdf", "数据.xlsx", "报告.docx", "材料.zip"} {
+		check("1", name, "1", false)
+		if err := os.WriteFile(filepath.Join(root, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(filepath.Join(root, name), 13<<20); err != nil {
+			t.Fatal(err)
+		}
+		check("1", name, "1", true)
+		check("1", name, "", false)
+		check("1", "../1/"+name, "1", false)
+	}
+	check("1", "输出", "1", false)
+	d.latest.Chats[0].Detached = true
+	check("1", "报告.docx", "1", false)
+	d.latest.Chats[0].Detached = false
+	d.latest.Selected = 2
+	check("1", "报告.docx", "1", false)
+	check("2", "报告.docx", "1", false)
 }
 
 func TestChatSVGPreview(t *testing.T) {

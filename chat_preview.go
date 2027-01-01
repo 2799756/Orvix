@@ -85,6 +85,9 @@ func (d *dashboard) serveChatPreview(w http.ResponseWriter, r *http.Request) boo
 	if dir == "" || !reviewable(rel) {
 		return false
 	}
+	resolve := !demo && q.Get("resolve") == "1"
+	// 独立会话只在自己的工作目录内解析普通文件，绝对路径和预览仍按原类型限制。
+	sessionFile := resolve && !session.Detached && session.Project == standaloneChat && !filepath.IsAbs(name)
 	ext := strings.ToLower(filepath.Ext(rel))
 	switch ext {
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":
@@ -92,11 +95,13 @@ func (d *dashboard) serveChatPreview(w http.ResponseWriter, r *http.Request) boo
 			return false
 		}
 	case ".html", ".htm":
-		if !demo && q.Get("resolve") != "1" {
+		if !demo && !resolve {
 			return false
 		}
 	default:
-		return false
+		if !sessionFile {
+			return false
+		}
 	}
 	root, err := openProjectRoot(dir)
 	if err != nil {
@@ -104,14 +109,14 @@ func (d *dashboard) serveChatPreview(w http.ResponseWriter, r *http.Request) boo
 	}
 	defer root.Close()
 	info, err := projectEntryInfo(root, rel)
-	if q.Get("resolve") == "1" && errors.Is(err, os.ErrNotExist) {
+	if resolve && errors.Is(err, os.ErrNotExist) {
 		w.Header().Set("X-Preview-Error", "missing")
 	}
 	const limit = 12 << 20
-	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+	if err != nil || !info.Mode().IsRegular() || !sessionFile && info.Size() > limit {
 		return false
 	}
-	if !demo && q.Get("resolve") == "1" {
+	if resolve {
 		w.Header().Set("Content-Type", "application/json")
 		return json.NewEncoder(w).Encode(object{"Path": filepath.Join(dir, rel)}) == nil
 	}

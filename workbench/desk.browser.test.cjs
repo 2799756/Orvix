@@ -244,6 +244,10 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         {Label:'Antigravity',Body:'**Gemini Hydrogen (High)**（[\x60'+worker+'\x60](conversation://'+worker+')）已完成巡检。\\n\\n**工作区根目录**：\x60C:/Users/Test/AppData/Roaming/Orvix/chat-workspaces/123456789\x60 为空。'}
       ]})
     }
+    if(location.hash==='#chatDocs'){
+      Chats[0].Project=':chat'
+      Chats[0].Messages[1].Body='[下载最新版 PPT](./输出/技术 汇报.pptx)\\n\\n[查看最新版 PDF](./输出/技术 汇报.pdf)'
+    }
     if(location.hash.startsWith('#htmlDemo'))Chats[0].Messages[1].Body='已完成交互原型。 **[打开完整交互演示](D:/repo/build/demo.html)**'
     if(location.hash==='#fileLine')Chats[0].Messages[1].Body='请检查 [启动入口](main.go:42:3)。'
     if(location.hash==='#linkMenu')Object.assign(Chats[0].Messages[1],{Body:'请查看 [登录页预览](https://example.com/login?lang=zh&theme=light#form)。',Context:true})
@@ -1112,6 +1116,37 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       return
     }
     async function find(){document.dispatchEvent(new KeyboardEvent('keydown',{key:'f',ctrlKey:true,bubbles:true,cancelable:true}));await wait()}
+    if(location.hash==='#chatDocs'){
+      const original=window.fetch,opened=[]
+      let copied,revealed,missing=true
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{copied=text}}})
+      window.fetch=async(url,opt)=>{
+        if(url.startsWith('/api/chat-preview?')){
+          if(missing)return new Response('找不到文件',{status:404})
+          const q=new URLSearchParams(url.split('?')[1])
+          if(q.get('session')==='1'&&q.get('resolve')==='1')return Response.json({Path:'D:/chat/1/'+q.get('path')})
+        }
+        if(url==='/api/chat/open-local'){opened.push(JSON.parse(opt.body).path);return Response.json({})}
+        if(url==='/api/chat/reveal-local'){revealed=JSON.parse(opt.body).path;return Response.json({})}
+        return original(url,opt)
+      }
+      await click('下载最新版 PPT')
+      if(opened.length||!document.body.innerText.includes('找不到文件'))throw Error('缺失文档提示异常')
+      missing=false
+      await click('下载最新版 PPT')
+      await click('查看最新版 PDF')
+      if(opened.join('|')!=='D:/chat/1/输出/技术 汇报.pptx|D:/chat/1/输出/技术 汇报.pdf')throw Error('独立会话文档打开失败 '+opened.join('|'))
+      for(const [ext,label] of [['pptx','复制路径'],['pdf','在文件资源管理器中打开']]){
+        const link=reachable('[data-project-file$=".'+ext+'"]')
+        link.focus()
+        if(document.activeElement!==link)throw Error('文件链接无法聚焦')
+        link.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:350,clientY:300}))
+        await wait()
+        await click(label)
+      }
+      if(copied!==opened[0]||revealed!==opened[1])throw Error('文档菜单路径不一致')
+      return
+    }
     if(location.hash.startsWith('#htmlDemo')){
       const origin=[...document.querySelectorAll('button')].find(el=>el.textContent.trim()==='打开完整交互演示')
       await click('打开完整交互演示')
@@ -2069,7 +2104,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     ['remoteSettingsWorker','900,760'],['remoteSettingsPhone','900,720'],['remoteSettingsTail','900,720'],['remoteSettingsTailSmall','560,690'],['remoteSettingsTailError','560,640'],
     ['remoteSettingsAccount','900,720'],['remoteSettingsInstall','560,690'],['remoteSettingsLinked','900,720'],['remoteSettingsStart','900,720'],['remoteSettingsTransfer','900,720'],['remoteSettingsQR','900,720'],['remoteSettingsDark','560,640'],['remoteSettings','900,720'],['remoteSettingsSmall','560,640'],['settingsSmall','560,610'],['settings','1120,795'],['hubSmall','560,610'],['hub','1120,795'],['historyFindSmall','540,600'],
     ['automation','1110,740'],['automationInspect','1110,740'],['automationSmall','540,650'],
-    ['htmlDemo','1280,760'],['htmlDemoSmall','540,640'],
+    ['chatDocs','1280,760'],['htmlDemo','1280,760'],['htmlDemoSmall','540,640'],
     ['linkMenu','900,650'],
     ['services','1210,790'],['servicesFind','590,690'],['servicesTable','1120,720'],['fileLine','1050,730'],['historyFind','1120,720'],
     ['sentImages','710,710'],['sendReply','1150,810'],['collapse','1150,810'],

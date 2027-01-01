@@ -555,6 +555,14 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	}
 	if path == "/api/chat-preview" && r.Method == "GET" {
 		if !d.serveChatPreview(out, r) {
+			if r.URL.Query().Get("resolve") == "1" {
+				if out.Header().Get("X-Preview-Error") == "missing" {
+					fail(404, "找不到文件")
+				} else {
+					fail(404, "当前会话无法访问该文件")
+				}
+				return
+			}
 			fail(404, "图片已失效或不可访问")
 		}
 		return

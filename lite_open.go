@@ -196,10 +196,22 @@ func openChatLocalFile(ctx context.Context, name string) error {
 			return nil
 		}
 		fallthrough
-	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf", ".txt", ".md", ".log":
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".txt", ".md", ".log":
 		return shellExecuteOpen(path)
+	case ".pdf", ".pptx", ".docx", ".xlsx":
+		return openChatDocument(path, shellExecuteOpen, revealLocalFile)
 	}
 	return revealLocalFile(path)
+}
+
+// 默认应用不可用时仍能在资源管理器中找到交付文件。
+func openChatDocument(path string, open, reveal func(string) error) error {
+	if err := open(path); err != nil {
+		if revealErr := reveal(path); revealErr != nil {
+			return fmt.Errorf("无法打开或定位文档，请检查文件和默认应用：%w；%w", err, revealErr)
+		}
+	}
+	return nil
 }
 
 // projectFilePath 校验项目内普通文件，供复制路径和定位共用。

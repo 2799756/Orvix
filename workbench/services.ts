@@ -1576,7 +1576,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     // 复制相对路径前由宿主解析并校验项目文件。
     async function absolutePath() {
       if (data?.localFile) return data.localFile.replace(/\//g, '\\')
-      if (session?.Project === standaloneChat && /\.(svg|png|jpe?g|gif|webp|html?)$/i.test(path!)) {
+      if (session?.Project === standaloneChat && !session.Detached) {
         const query = new URLSearchParams({session:String(session.ID), path:path!, resolve:'1'})
         return (await apiRequest<{Path:string}>('/api/chat-preview?' + query)).Path
       }
