@@ -4,6 +4,7 @@
 
 | 模块 / 症状 | 修改后怎么验证 |
 | --- | --- |
+| 项目栏筛选菜单被短列表裁剪、关闭搜索丢焦点 | 用 chatStream.browser.test.cjs 的 historySearch 检查默认单行、135px 高列表底部排序可点击、菜单聚焦选中项、方向键不误选、关键词筛选失焦与 Esc 回焦、标题栏仅显示项目下拉与归档入口、一次点击打开归档并从原位返回后保留正文。项目下方仅展示独立对话，已移除项目的会话从全局搜索打开时须清除侧栏筛选、保持只读并显示重新关联入口。
 | 项目排序、启动选中错误或多出空草稿 | 把空项目移到首位，选中其他项目的会话后冷启动，确认恢复原会话。无有效记录时按侧栏顺序选项目，空项目多次刷新不创建草稿，手动新建仍可用。 |
 | AI 会话、恢复后仍显示失败 | 让失败会话续聊成功，切走再切回并重启，核对列表和详情的当前状态，保留历史失败记录。 |
 | 历史分页、测试请求次数多于预期 | 仅对 `/api/chat/history` 排队和计数，排除并发的项目提示词请求。验证退出查找后停止补页，读取失败后仅手动重试。 |
@@ -30,10 +31,13 @@
 
 | 模块 / 症状 | 修改后怎么验证 |
 | --- | --- |
-| 双击选词后侧聊按钮闪退、引用丢失 | 在真实浏览器双击正文，确认原生弹层在 click 后保留。用 desk.browser.test.cjs 的 sideChat、sideChatSmall 检查浮动按钮和右键入口、引用移除、草稿保留及失败恢复。首轮引用应紧邻输入框，焦点可直接输入，发送后检查输入框归底且未遮挡回答。 |
+| 双击选词后侧聊按钮闪退、引用丢失 | 在真实浏览器双击正文，确认原生弹层在 click 后保留。用 desk.browser.test.cjs 的 sideChat、sideChatSmall 检查浮动按钮和右键入口、引用移除、草稿保留及失败恢复。首轮引用在上方，输入框始终归底且未遮挡回答。确认无快捷提问、历史选择和原文跳转入口，切换引用时问题、回答与草稿相互隔离，重选原引用能恢复草稿和回答。 |
 | 断线后附件重复发送、漏收追加回执卡住输入框 | 用 `TestChatStreamReconnect` 压满慢订阅，重连后比对两路长正文和中断记录。用 `panel.test.cjs` 的断线迟到、漏收追加用例检查编辑中的新草稿及附件不被误删、旧附件不残留，轮次推进后解锁且不自动重发。 |
 | 停止或断线时缺少最后几个字 | 用 `TestACPInterruptedTail` 验证定时刷新前断线、取消、达到上限时只补齐正文，排除执行器错误。用 `TestSingleChatStopPendingDelta` 核对停止后仅保留当前任务在途正文，旧任务不得写入新轮次。 |
 | 中断重载后无法确认原生线程是否延续 | 用 `TestSingleChatResumeAfterStop` 检查三种助手的两轮完成、第三轮停止和第四轮续聊。界面快照只检查 Native，线程编号用重载后的会话和实际出队请求核对。未完成的用户输入仅作历史参考，中断残稿不进入新提示。分别设置 `ORVIX_TEST_CODEX=1` 和 `ORVIX_TEST_AGY_ACP=1` 运行 `TestLocalCodexStopResume` 和 `TestLocalACPStopResume`，用真实 CLI 连接本地模拟服务，核对每轮请求次数及残稿原文。 |
+| 开启 Computer Use 后内置浏览器请求被取消 | Codex 的细粒度 MCP 审批也会影响内置工具。完全访问时仅对内置浏览器保持原有调用方式，桌面应用仍逐次确认。设置 `ORVIX_TEST_CUA=1` 运行 `TestLocalComputerUse`，用真实 Codex 和本地模拟响应在同一轮调用浏览器、分步定位并截取测试窗口、再调用浏览器，覆盖拒绝、停止、重载续聊和组件损坏。普通命令保持隐藏桌面隔离。 |
+| 停止任务时仍发出排队的审批答复 | Go 的 select 在取消和答复同时就绪时可能选中答复。Codex 收到答复后再检查 ctx.Err()，用 `TestComputerUseStopWithPendingConsent` 验证已取消时不写回授权。 |
+| Computer Use 授权选项冲突或跨轮复用 | 有 approval 字段时，分别检查 enum、const 和 oneOf 对 once 的限制，不能合并选项。用 `TestComputerUseConsent` 验证冲突时取消，用 `TestLocalComputerUse/accept` 验证同线程下一轮重新询问、旧编号失效和拒绝生效。 |
 | Codex 认证失败回显原始错误 | 用 `TestTurnTerminalFrames` 和 `TestCodexTurnFailureDetail` 验证文本和结构化 401 均隐藏原文，仍能识别登录失效，普通配置错误保留变量名。 |
 | 单对话中断丢正文、重复排队变引导、路径回填误执行 | 用 `TestSingleChat` 核对中断重载、进展与正文分段、队列转引导只解码一次。用 `panel.test.cjs` 检查重复 Ctrl+Enter、历史隔离与超时重试，用 `chatStream.browser.test.cjs` 的 singleChat、nativeCommands、timeout 检查窄窗按钮、失败回填和原生命令。 |
 | Codex 引导被旧回复挤出视口、分段耗时联动展开 | 引导确认不代表回复结束。用 TestSteerQueuedFollow 核对失败保留原文、同一消息续写、新消息分段及重载。用 chatStream.browser.test.cjs 的 steer、steerOnlyBefore 检查引导前后正文各显示一次，运行和完成时各段独立折叠，纯正文段无空按钮。 |
@@ -54,7 +58,7 @@
 | 主 Agent 长时间无进展、自动派发的子线程不可见 | 主线程只按自身可见事件计时。Codex 按实例和父线程从 thread_spawn_edges 查直接子线程，不能用 open 判断仍在执行。Claude Code 通过 Agent/Task 的工具编号关联子消息和后台通知。用 TestCodexChildren、TestClaudeChildren 和 desk.browser.test.cjs 的 codexChild、codexChildSmall、claudeChild、claudeChildSmall 检查状态、消息、切回和恢复。窄屏收起分栏时 visibility 过渡会阻止输入框聚焦，用 childrenSmall 验证。 |
 | 协作者误带到下一轮、子代理切换时丢草稿 | 用「点名协作者」用例验证发送后立即清空选择、拒发恢复、旧回执保留新选择。用 geminiHY、geminiPreview 检查模型缩写、歧义拦截与发送前固定目标，避免清空草稿后回退默认模型。TestGeminiPing、TestCrossPlatformPeer 和 TestSubtaskCollaborationSpawnAndPersist 覆盖单次测试、跨平台派发、父线程只留最终回复和卡片。用 peerCodex、peerCodexSmall 检查账号与模型点名、焦点和发送参数。模型显示名可能以其他 CLI 别名开头，匹配后跳过该段的二次派发。用 TestCodexPeer 检查子线程独立绑定、本轮权限与重载续聊。自然语言未命中前端时，检查主线程实际收到的 orvix_list_agents、orvix_delegate 及开发者指令，验证非默认模型执行回执和失败后释放名额。用 desk.browser.test.cjs 的 children 和 childrenSmall 验证分屏内直接切换、独立草稿、窄屏覆盖时后台控件不可聚焦及关闭后恢复。用 childrenSingle 检查深色输入栏内的协作者，配合 childrenList 确认宽屏任务靠正文右上侧、不遮挡消息，分屏时标题只显示一次。 |
 | 自动化任务、巡检续聊变审核或丢失模型设置 | 核对任务重载、首轮入队与打开工作树续聊时的模型、强度、Fast 和权限。切换到不支持 Fast 的模型时清空速度，普通工作树不继承巡检写入权限。 |
-| 复测通过后仍提示验收失败，项目有图片就无法自动续做 | 用 TestCodexVerificationBroaderRetry 验证 gofmt 后接 Go 复测、精确筛选被分组筛选覆盖，无关测试不能清除失败。用 TestCompletionCheckRound 的 asset、changedAsset、external 核对未变二进制资源不阻塞，资源变化或外部编辑仍停止。 |
+| 复测通过后仍提示验收失败，项目有图片就无法自动续做 | 用 TestCompletionCheckRound 的 lateStop 和 lateStopSingleQuote 分别核对 PowerShell 双引号外层带分段引号、单引号外层带转义的命令。保留原始命令包装，确认增加 -v 后首次复测通过即停止续做。用 lateStopNested 回放双引号外层的子测试复测。用 TestCodexVerificationEmptyRetry 核对退出码为 0 但未运行用例时保留失败，实际通过后恢复，多包中部分空包不阻塞。用 TestCodexVerificationBroaderRetry 验证子测试路径分段引号、父测试覆盖子测试、省略当前包、增加 -v 和 -count=1、gofmt 后接 Go 复测、精确筛选被分组筛选覆盖。其他目录、包、兄弟用例或仅按子用例名筛选顶层测试不能清除失败。用 TestCompletionCheckRound 的 asset、changedAsset、external 核对未变二进制资源不阻塞，资源变化或外部编辑仍停止。 |
 | 自动验收后耗时变短、原总结丢失或重复复测 | 用 TestCompletionCheckRound/fresh 核对原起点、分轮用量及重载后的累计耗时和正文，用 TestCompletionCheckInterrupted 核对中断，浏览器用 chatStream 的 completion 检查展开。用 TestCodexVerificationBroaderRetry 覆盖包名在 -run 前及 -v -count=1，用 TestCodexVerificationPackageSummary 核对后接 Git 检查时的原始首行摘要，不能以组合命令退出码认定测试通过。 |
 
 ## 内置浏览器与外部打开
@@ -72,6 +76,13 @@
 
 | 模块 / 症状 | 修改后怎么验证 |
 | --- | --- |
+| Windows 原生异常只有退出码，缺少 DMP | 在 Windows amd64 用 GUI 参数运行 TestNativeDump 和 TestNativeDumpRetention，核对异常地址所在模块、故障线程上下文和栈、可恢复异常不生成文件、目录不可写时记录失败。Go 可能先于系统顶层筛选器退出，需在隔离的真实 WebView2 壳中触发原生故障验证转储和恢复。主进程与壳共用 CrashLogs 下最近 5 份 orvix-native-*.dmp，可能含敏感栈数据。强制终止 Job 不会经过异常处理器。 |
+| 工作台进程 0xC0000005 后主进程跟着退出 | 用 TestWebViewCallbackInterfaces、TestWindowMessageIntegerParam、TestShellRestart 检查回调只接受自身接口与 IUnknown、原生引用释放、窗口整数参数、重启限次和关闭取消。隔离 WebView2 数据目录，反复导航和关闭标签，通过测试壳专属 Job 模拟异常退出，确认后台继续运行、窗口重新加载且正常关闭不重开。模拟退出不能证明复现了原始内存错误。 |
+| WebView2 关闭时重入、迟到回调或退出后白屏 | 用 TestShellReleaseReentry、TestShellLateEnvironment、TestBrowserLateEnvironment 检查 Close 前撤下接口、关闭后拒绝旧回调和排队任务。用 TestShellWebViewFailureRecovery 验证短暂卡顿保留页面，渲染进程退出先延迟重载，重载失败、冷却期内再次退出或浏览器进程退出时限次重建。shell_webview_lost 对应退出码 72。page_timeout 的 StackFile 仅为宿主 Go 栈，不能推断页面脚本或原生异常位置。 |
+| 切换配色后侧栏时间或状态难辨 | 用 desk.browser.test.cjs 的 sidebarColors 检查默认、暖陶、石墨在深浅模式下的普通行和选中行，确保标题、时间和状态文字对比度至少为 4.5∶1。新增主题时同步扩展用例。 |
+| 设置去掉边框后选中项或代码注释难辨 | 用 desk.browser.test.cjs 的 settings、settingsSmall 检查三套配色的深浅模式。对照分段控件的实际滑块与轨道底色，按预览区底色核验代码高亮对比度至少为 4.5∶1，并检查窄窗换行。 |
+| 侧栏收放或设置弹窗卡顿 | 用 desk.browser.test.cjs 的 motion、reducedMotion 检查首帧布局、弹窗效果和分类焦点。逐帧比较侧栏右边界，避免用外边距或宽度动画让整个工作区持续重排。检查弹窗首帧可见性，避免全屏模糊、淡入和内容缩放叠加。 |
+| 升级后配色或其他偏好被重置 | 用 TestSettingsUnknownPalette 确认读到未知配色名时只回退配色，首次保存保留原文件备份。用 TestSettingsPaletteRestart 检查新进程恢复明暗、配色和布局。用工作台“设置配色保存失败”用例检查重试前后台布局保存不会带出未提交的预览。 |
 | 工作台卡死、鼠标保持手形且点击无效 | 查 CrashLogs 的 lifecycle 日志中 shell_health。window_timeout 表示原生消息未应答，按 StackFile 查壳进程 Go 堆栈。page_timeout 表示窗口仍应答但页面回执超时。LastPage 是最后一次回执，不能当作卡住后的实时状态。用 TestShellHealth 验证超时、恢复、去重与日志字段。临时 WebView2 窗口中阻塞页面 10 秒，确认可见但未获前台焦点时仍记录超时和恢复，最小化时暂停。 |
 | 点击对话外链后工作台冻结 | WebView2 新窗口会等待原生 UI 线程。桌面端在默认跳转前拦截 HTTP(S) 外链，走主进程 openExternal，避免浏览器继承壳的 Job。用 chatStream 的 external 场景验证失败重试与草稿焦点，用 TestShellDeferredActivationAndReload 确认 WM_ACTIVATE 内不调用 WebView2。 |
 | 连续缩放工作台时出现卡顿 | WM_SIZE、WM_SHOWWINDOW 和 DPI 变化会嵌套。用 TestShellResizeBurst 确认同批消息合并后按最终客户区布局，隐藏时暂停、恢复时重排。最大化状态未变时避免重复执行脚本，页面主动同步时仍需回传。 |
@@ -81,7 +92,7 @@
 
 | 模块 / 症状 | 修改后怎么验证 |
 | --- | --- |
-| Vim 终端测试偶发未保存或未退出 | 用 `TestTerminalVim -count=50` 检查 VimEnter 和 VimResized 确认就绪后再输入，等待命令行确认退出并核对落盘内容。起始画面或固定延时无法确认 Vim 已处理窗口变化。 |
+| Vim 终端测试偶发等待 resized.txt 超时、未保存或未退出 | 用 `TestTerminalVim -count=50` 复测。VimEnter 后通过交互命令确认 90×25，再等输出连续静默 50 ms 才调整窗口。用 Ctrl-L 触发重绘，等 VimResized 报告 100×30 再编辑，核对 cmd 退出标记和落盘内容。排查竞态可并发运行 4 个独立用例，仅把文件轮询缩至 1 ms。初始尺寸落盘后立即调整窗口可能漏掉通知，事后重复重绘也无法保证恢复。 |
 | 隐藏桌面内测试交互登录失败 | 用 `TestUsageDesktop` 比较调用方和交互子进程的实际桌面，默认受管 CLI 应另建隐藏桌面。宿主可能已在隐藏桌面运行。 |
 | Antigravity 并行测试结束后临时数据库仍被占用 | 设置 `ORVIX_TEST_AGY_ACP=1`，用 `TestLocalACPParallel -count=5` 验证一路停止、另一路引导续写和临时目录清理。任务完成后进程可能仍等待复用，清理前按测试会话 ID 取回进程、取消并等待退出。 |
 | 交互终端黑边、闪烁或抢焦点 | 用 desk.browser.test.cjs 的 shortTerminal 核对视口与面板同色，同项目快照刷新不重连、不打断输入和拖选，切换标签与手动重连仍可用。Vue 多源 watch 直接包含 shallowRef 时会强制触发回调。 |
