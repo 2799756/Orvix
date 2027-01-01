@@ -230,7 +230,7 @@ func TestShellWndProcFrameless(t *testing.T) {
 	// 非最大化（含半屏）状态 WM_NCCALCSIZE 保留左右与底部不可见缩放框，且不侵占顶部客户区。
 	fx, fy := shellFrameInsets(hwnd)
 	params := nccalcsizeParams{rgrc: [3]w.RECT{{Left: 100, Top: 100, Right: 1000, Bottom: 700}}}
-	if ret := shellWndProc(hwnd, w.WM_NCCALCSIZE, 1, unsafe.Pointer(&params)); ret != 0 {
+	if ret := shellWndProc(hwnd, w.WM_NCCALCSIZE, 1, uintptr(unsafe.Pointer(&params))); ret != 0 {
 		t.Fatalf("WM_NCCALCSIZE returned %d, want 0", ret)
 	}
 	got := params.rgrc[0]
@@ -249,7 +249,7 @@ func TestShellWndProcFrameless(t *testing.T) {
 
 	// 最小跟踪宽度应兼容 1536dp/1280dp 逻辑宽度屏幕的半屏贴靠。
 	var mi w.MINMAXINFO
-	shellWndProc(hwnd, w.WM_GETMINMAXINFO, 0, unsafe.Pointer(&mi))
+	shellWndProc(hwnd, w.WM_GETMINMAXINFO, 0, uintptr(unsafe.Pointer(&mi)))
 	if mi.PtMinTrackSize.X != 640 || mi.PtMinTrackSize.Y != 480 {
 		t.Fatalf("WM_GETMINMAXINFO minTrack = %+v, want {640 480}", mi.PtMinTrackSize)
 	}
@@ -277,11 +277,11 @@ func TestShellWndProcFrameless(t *testing.T) {
 	}
 
 	// WM_ACTIVATE 失焦与激活应同步更新宿主失焦标志，供前端与 DWM 外框柔化。
-	shellWndProc(hwnd, w.WM_ACTIVATE, 0, nil)
+	shellWndProc(hwnd, w.WM_ACTIVATE, 0, 0)
 	if !currentShell.inactive {
 		t.Fatal("WM_ACTIVATE(WA_INACTIVE) did not mark shell inactive")
 	}
-	shellWndProc(hwnd, w.WM_ACTIVATE, 1, nil)
+	shellWndProc(hwnd, w.WM_ACTIVATE, 1, 0)
 	if currentShell.inactive {
 		t.Fatal("WM_ACTIVATE(WA_ACTIVE) did not restore shell active")
 	}
@@ -298,11 +298,11 @@ func TestShellWndProcFrameless(t *testing.T) {
 	}
 
 	// 前端交互自愈回告 shellMarkActiveMsg 时，宿主失焦标志应立即复位。
-	shellWndProc(hwnd, w.WM_ACTIVATE, 0, nil)
+	shellWndProc(hwnd, w.WM_ACTIVATE, 0, 0)
 	if !currentShell.inactive {
 		t.Fatal("expected shell inactive before shellMarkActiveMsg")
 	}
-	shellWndProc(hwnd, shellMarkActiveMsg, 0, nil)
+	shellWndProc(hwnd, shellMarkActiveMsg, 0, 0)
 	if currentShell.inactive {
 		t.Fatal("shellMarkActiveMsg did not restore shell active")
 	}
@@ -327,7 +327,7 @@ func TestShellResizeBurst(t *testing.T) {
 	obj := &shellComObj{vtbl: table}
 	currentShell = &uiShell{hwnd: h, controller: obj, webview: obj}
 	for range 100 {
-		shellWndProc(h, w.WM_SIZE, 0, nil)
+		shellWndProc(h, w.WM_SIZE, 0, 0)
 	}
 	if bounds != 0 || scripts != 0 {
 		t.Fatalf("synchronous resize calls: bounds=%d scripts=%d", bounds, scripts)
@@ -339,7 +339,7 @@ func TestShellResizeBurst(t *testing.T) {
 			w.PeekMessage(&msg, h, shellLayoutMsg, shellLayoutMsg, w.PM_REMOVE) {
 			t.Fatal("expected one pending layout")
 		}
-		shellWndProc(h, shellLayoutMsg, 0, nil)
+		shellWndProc(h, shellLayoutMsg, 0, 0)
 	}
 	drain()
 	if bounds != 1 || scripts != 0 {
@@ -347,14 +347,14 @@ func TestShellResizeBurst(t *testing.T) {
 	}
 	currentShell.notifyMaximized(true)
 	w.ShowWindow(h, w.SW_HIDE)
-	shellWndProc(h, w.WM_SHOWWINDOW, 0, nil)
+	shellWndProc(h, w.WM_SHOWWINDOW, 0, 0)
 	drain()
 	if !currentShell.viewHidden || bounds != 1 || visibility != 1 {
 		t.Fatal("hidden window still rendering")
 	}
 	w.ShowWindow(h, w.SW_SHOWNOACTIVATE)
-	shellWndProc(h, w.WM_SHOWWINDOW, 1, nil)
-	shellWndProc(h, w.WM_SIZE, 0, nil)
+	shellWndProc(h, w.WM_SHOWWINDOW, 1, 0)
+	shellWndProc(h, w.WM_SIZE, 0, 0)
 	drain()
 	if currentShell.viewHidden || bounds != 2 || visibility != 2 || scripts != 1 {
 		t.Fatalf("restore: bounds=%d visibility=%d scripts=%d", bounds, visibility, scripts)
@@ -371,14 +371,14 @@ func TestShellDeferredActivationAndReload(t *testing.T) {
 	table[31] = syscall.NewCallback(func(_ uintptr) uintptr { reload++; return 0 })
 	obj := &shellComObj{vtbl: table}
 	currentShell = &uiShell{controller: obj, webview: obj, focusPending: true}
-	shellWndProc(0, w.WM_ACTIVATE, 0, nil)
-	shellWndProc(0, w.WM_ACTIVATE, 1, nil)
+	shellWndProc(0, w.WM_ACTIVATE, 0, 0)
+	shellWndProc(0, w.WM_ACTIVATE, 1, 0)
 	if focus != 0 || script != 0 {
 		t.Fatal("WM_ACTIVATE 同步进入 WebView2")
 	}
 	for range 2 {
-		shellWndProc(0, shellFocusMsg, 0, nil)
-		shellWndProc(0, shellReloadMsg, 0, nil)
+		shellWndProc(0, shellFocusMsg, 0, 0)
+		shellWndProc(0, shellReloadMsg, 0, 0)
 	}
 	if focus != 1 || script != 1 || reload != 1 {
 		t.Fatalf("focus=%d script=%d reload=%d", focus, script, reload)
@@ -408,17 +408,81 @@ func TestShellMoveNotifications(t *testing.T) {
 	table := &[128]uintptr{}
 	table[23] = syscall.NewCallback(func(_ uintptr) uintptr { calls++; return 0 })
 	currentShell = &uiShell{controller: &shellComObj{vtbl: table}}
-	shellWndProc(0, w.WM_ENTERSIZEMOVE, 0, nil)
+	shellWndProc(0, w.WM_ENTERSIZEMOVE, 0, 0)
 	for i := 0; i < 100; i++ {
-		shellWndProc(0, w.WM_MOVE, 0, nil)
+		shellWndProc(0, w.WM_MOVE, 0, 0)
 	}
 	if calls == 0 || calls >= 100 {
 		t.Fatalf("100 次连续移动触发 %d 次通知", calls)
 	}
 	before := calls
-	shellWndProc(0, w.WM_EXITSIZEMOVE, 0, nil)
-	shellWndProc(0, w.WM_MOVE, 0, nil)
+	shellWndProc(0, w.WM_EXITSIZEMOVE, 0, 0)
+	shellWndProc(0, w.WM_MOVE, 0, 0)
 	if calls != before+2 {
 		t.Fatal("拖动结束或普通移动未同步")
+	}
+}
+
+func TestShellWebViewFailureRecovery(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	hwnd := w.CreateWindowEx(0, u("STATIC"), nil, w.WS_POPUP, 0, 0, 1, 1, 0, 0, 0, nil)
+	if hwnd == 0 {
+		t.Fatal("test window")
+	}
+	defer w.DestroyWindow(hwnd)
+	prev := currentShell
+	defer func() { currentShell = prev }()
+	var kind int32
+	var reloads int
+	table := &[128]uintptr{}
+	table[3] = syscall.NewCallback(func(_ uintptr, k *int32) uintptr { *k = kind; return 0 })
+	table[31] = syscall.NewCallback(func(_ uintptr) uintptr { reloads++; return 0x80004005 })
+	obj := &shellComObj{vtbl: table}
+	s := &uiShell{hwnd: hwnd, webview: obj}
+	currentShell = s
+	h := &shellHandler{shell: s}
+	queued := func(m uint32) bool { var msg w.MSG; return w.PeekMessage(&msg, hwnd, m, m, w.PM_REMOVE) }
+	kind = 2
+	onShellProcessFailed(h, 0, obj)
+	if queued(shellReloadMsg) || queued(shellCloseMsg) {
+		t.Fatal("temporary stall lost page")
+	}
+	kind = 1
+	onShellProcessFailed(h, 0, obj)
+	if !queued(shellReloadMsg) || reloads != 0 {
+		t.Fatal("reload must be deferred")
+	}
+	shellWndProc(hwnd, shellReloadMsg, 0, 0)
+	if reloads != 1 || !queued(shellCloseMsg) {
+		t.Error("failed reload left a dead window")
+	}
+	if !s.rebuilding {
+		t.Error("missing replacement signal")
+	}
+	s = &uiShell{hwnd: hwnd, webview: obj}
+	currentShell, h.shell = s, s
+	table[31] = syscall.NewCallback(func(_ uintptr) uintptr { reloads++; return 0 })
+	onShellProcessFailed(h, 0, obj)
+	onShellProcessFailed(h, 0, obj)
+	if !queued(shellReloadMsg) || queued(shellReloadMsg) {
+		t.Error("duplicate renderer failure queued twice")
+	}
+	shellWndProc(hwnd, shellReloadMsg, 0, 0)
+	if reloads != 2 || queued(shellCloseMsg) {
+		t.Error("successful reload should keep the window")
+	}
+	onShellProcessFailed(h, 0, obj)
+	if !queued(shellCloseMsg) || !s.rebuilding {
+		t.Error("second renderer exit during cooldown left a dead window")
+	}
+	s = &uiShell{hwnd: hwnd, webview: obj}
+	currentShell = s
+	h.shell = s
+	kind = 0
+	onShellProcessFailed(h, 0, obj)
+	onShellProcessFailed(h, 0, obj)
+	if !queued(shellCloseMsg) || queued(shellCloseMsg) || queued(shellReloadMsg) {
+		t.Error("browser exit requires exactly one shell replacement")
 	}
 }

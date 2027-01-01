@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -25,6 +26,7 @@ import (
 
 const (
 	uiShellFlag        = "--ui-shell"
+	shellWebViewLost   = 72
 	shellActivateMsg   = 0x8021
 	shellThemeMsg      = 0x8022
 	shellCloseMsg      = 0x8023
@@ -52,6 +54,8 @@ const (
 		"--disable-component-update --disable-default-apps --disable-translate " +
 		"--disable-features=msEdgeSmartScreen,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion"
 )
+
+var errWebViewLost = errors.New("工作台 WebView2 进程退出且无法原地恢复")
 
 var (
 	dwmapiDLL               = windows.NewLazySystemDLL("dwmapi.dll")
@@ -122,9 +126,25 @@ type shellProcess struct {
 
 var (
 	shellLaunchMu sync.Mutex
+	// 启动、退出和延迟恢复由 shellLaunchMu 串行化。
+	shellStopped  bool
+	shellRecovery shellRestartPolicy
+	shellPending  *shellProcess
 	shellHostMu   sync.Mutex
 	activeProc    *shellProcess
 )
+
+type shellRestartPolicy struct {
+	recent [2]time.Time
+}
+
+func (r *shellRestartPolicy) allow(now time.Time) bool {
+	if now.Sub(r.recent[0]) < time.Minute {
+		return false
+	}
+	r.recent[0], r.recent[1] = r.recent[1], now
+	return true
+}
 
 // webviewRuntimePath 从系统或当前用户的稳定版注册信息定位对应架构的客户端。
 func webviewRuntimePath() (string, error) {
@@ -168,6 +188,9 @@ func shellBrowserEnv(base []string) []string {
 func openShellWindow() error {
 	shellLaunchMu.Lock()
 	defer shellLaunchMu.Unlock()
+	if shellStopped {
+		return nil
+	}
 
 	shellHostMu.Lock()
 	if activeProc != nil {
@@ -180,9 +203,16 @@ func openShellWindow() error {
 		if activeProc == p {
 			activeProc = nil
 		}
+		shellHostMu.Unlock()
+		notifyShellHostClosed()
+		notifyBrowserShellClosed()
+		return startShellLocked()
 	}
 	shellHostMu.Unlock()
+	return startShellLocked()
+}
 
+func startShellLocked() error {
 	if _, err := webviewRuntimePath(); err != nil {
 		return fmt.Errorf("无法使用 WebView2 运行时：%w", err)
 	}
@@ -220,6 +250,7 @@ func openShellWindow() error {
 	}
 	shellHostMu.Lock()
 	activeProc = p
+	shellPending = nil
 	shellHostMu.Unlock()
 	go func() {
 		scanner := bufio.NewScanner(out)
@@ -234,22 +265,59 @@ func openShellWindow() error {
 		if err != nil {
 			recordShellExit(cmd.Process.Pid, err)
 		}
-		if p.job != 0 {
-			_ = windows.CloseHandle(p.job)
-		}
-		shellHostMu.Lock()
-		if activeProc == p {
-			activeProc = nil
-			if err != nil {
-				w.PostMessage(wnd, w.WM_CLOSE, 0, 0)
-			}
-		}
-		shellHostMu.Unlock()
-		notifyShellHostClosed()
-		notifyBrowserShellClosed()
-		close(p.done)
+		shellExited(p, cmd.ProcessState.ExitCode())
 	}()
 	return nil
+}
+
+func shellExited(p *shellProcess, code int) {
+	shellLaunchMu.Lock()
+	defer shellLaunchMu.Unlock()
+	defer close(p.done)
+	if p.job != 0 {
+		_ = windows.CloseHandle(p.job)
+	}
+	shellHostMu.Lock()
+	current := activeProc == p
+	if current {
+		activeProc = nil
+	}
+	shellHostMu.Unlock()
+	if !current {
+		return
+	}
+	notifyShellHostClosed()
+	notifyBrowserShellClosed()
+	if code == 0 || shellStopped {
+		return
+	}
+	if code == shellWebViewLost {
+		lifecycle("shell_webview_lost")
+	}
+	// 1 表示已向用户报告初始化失败，避免循环弹窗。
+	if code == 1 || !shellRecovery.allow(time.Now()) {
+		lifecycle("shell_restart_paused exit_code=%d", code)
+		if code != 1 {
+			go warnNative(fmt.Errorf("工作台连续异常退出，后台仍在运行。请重新打开 Orvix 恢复窗口。"))
+		}
+		return
+	}
+	shellPending = p
+	lifecycle("shell_restart_scheduled exit_code=%d", code)
+	time.AfterFunc(time.Second, func() { restartShell(p) })
+}
+
+func restartShell(p *shellProcess) {
+	shellLaunchMu.Lock()
+	defer shellLaunchMu.Unlock()
+	if shellStopped || shellPending != p {
+		return
+	}
+	shellPending = nil
+	if err := startShellLocked(); err != nil {
+		lifecycle("shell_restart_failed")
+		go warnNative(fmt.Errorf("工作台恢复失败，后台仍在运行。请重新打开 Orvix：%w", err))
+	}
 }
 
 // attachKillOnCloseJob 绑定主进程退出自动清理的 Job Object，防止残留渲染子进程。
@@ -304,6 +372,10 @@ func syncShellTheme(dark bool) {
 
 // closeShellWindow 主进程退出时安全关闭渲染子进程并释放 WebView2 进程树。
 func closeShellWindow() {
+	shellLaunchMu.Lock()
+	defer shellLaunchMu.Unlock()
+	shellStopped = true
+	shellPending = nil
 	shellHostMu.Lock()
 	p := activeProc
 	activeProc = nil
@@ -311,6 +383,8 @@ func closeShellWindow() {
 	if p == nil {
 		return
 	}
+	notifyShellHostClosed()
+	notifyBrowserShellClosed()
 	_ = p.send(shellDirective{Op: "close"})
 	p.mu.Lock()
 	if p.in != nil {
@@ -346,6 +420,8 @@ type shellPendingDialog struct {
 }
 
 type uiShell struct {
+	closing       bool
+	rebuilding    bool
 	health        shellHealth
 	inSizeMove    bool
 	lastMove      time.Time
@@ -361,6 +437,7 @@ type uiShell struct {
 	layoutPending bool
 	maximized     bool
 	lastReload    time.Time
+	reloadPending bool
 	url           string
 	origin        string
 	dpi           int32
@@ -400,20 +477,13 @@ var (
 
 func initShellVtbls() {
 	shellVtblOnce.Do(func() {
-		qi := syscall.NewCallback(func(this *shellHandler, riid uintptr, ppv **shellHandler) uintptr {
-			if ppv != nil {
-				*ppv = this
-			}
-			return 0
-		})
-		ref := syscall.NewCallback(func(this *shellHandler) uintptr { return 1 })
-		shellEnvVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onEnvCompleted)}
-		shellCtrlVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onControllerCompleted)}
-		shellScriptVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onInitScriptCompleted)}
-		shellMsgVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onWebMessageReceived)}
-		shellPermVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onPermissionRequested)}
-		shellNewWVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onNewWindowRequested)}
-		shellFailedVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onShellProcessFailed)}
+		shellEnvVtbl = webViewCallback("4e8a3389-c9d8-4bd2-b6b5-124fee6cc14d", onEnvCompleted)
+		shellCtrlVtbl = webViewCallback("6c4819f3-c9b7-4260-8127-c9f5bde7f68c", onControllerCompleted)
+		shellScriptVtbl = webViewCallback("b99369f3-9b11-47b5-bc6f-8e7895fcea17", onInitScriptCompleted)
+		shellMsgVtbl = webViewCallback("57213f19-00e6-49fa-8e07-898ea01ecbd2", onWebMessageReceived)
+		shellPermVtbl = webViewCallback("15e1c6a3-c72a-4df3-91d7-d097fbec6bfd", onPermissionRequested)
+		shellNewWVtbl = webViewCallback("d4c185fe-c81c-4989-97af-2d3fa7ab5651", onNewWindowRequested)
+		shellFailedVtbl = webViewCallback("79e0aea4-990b-42d9-aa1d-0fcc2e5bc7f1", onShellProcessFailed)
 	})
 }
 
@@ -438,6 +508,9 @@ func onInitScriptCompleted(this *shellHandler, hr uintptr, id *uint16) uintptr {
 // onEnvCompleted 创建窗口控制器，同步和异步初始化错误均通知消息循环退出。
 func onEnvCompleted(this *shellHandler, hr uintptr, env *shellComObj) uintptr {
 	s := this.shell
+	if s.closing {
+		return 0
+	}
 	if int32(hr) < 0 || env == nil {
 		w.PostQuitMessage(1)
 		return 0
@@ -452,6 +525,12 @@ func onEnvCompleted(this *shellHandler, hr uintptr, env *shellComObj) uintptr {
 
 func onControllerCompleted(this *shellHandler, hr uintptr, ctrl *shellComObj) uintptr {
 	s := this.shell
+	if s.closing {
+		if ctrl != nil {
+			syscall.SyscallN(ctrl.vtbl[24], uintptr(unsafe.Pointer(ctrl)))
+		}
+		return 0
+	}
 	if int32(hr) < 0 || ctrl == nil {
 		w.PostQuitMessage(1)
 		return 0
@@ -476,7 +555,7 @@ func onControllerCompleted(this *shellHandler, hr uintptr, ctrl *shellComObj) ui
 		return 0
 	}
 	wvPtr := uintptr(unsafe.Pointer(wv))
-	syscall.SyscallN(wv.vtbl[1], wvPtr) // AddRef
+	// get_CoreWebView2 已返回一个引用，由 releaseCOM 释放。
 	s.webview = wv
 
 	// 首次导航前配置工作台，独立浏览器保留自己的网页交互。
@@ -574,7 +653,7 @@ func shellEventURI(args *shellComObj) string {
 
 func onPermissionRequested(this *shellHandler, sender uintptr, args *shellComObj) uintptr {
 	s := this.shell
-	if args == nil {
+	if args == nil || s.closing {
 		return 0
 	}
 	argsPtr := uintptr(unsafe.Pointer(args))
@@ -589,20 +668,42 @@ func onPermissionRequested(this *shellHandler, sender uintptr, args *shellComObj
 }
 
 func onShellProcessFailed(this *shellHandler, sender uintptr, args *shellComObj) uintptr {
-	if args == nil || this.shell.webview == nil {
+	s := this.shell
+	if args == nil || s.webview == nil || s.rebuilding {
 		return 0
 	}
 	var kind int32
 	hr, _, _ := syscall.SyscallN(args.vtbl[3], uintptr(unsafe.Pointer(args)), uintptr(unsafe.Pointer(&kind)))
-	// 只在主渲染进程退出时恢复，短暂无响应时保留当前页面与输入。
-	if int32(hr) >= 0 && kind == 1 { // RENDER_PROCESS_EXITED
-		w.PostMessage(this.shell.hwnd, shellReloadMsg, 0, 0)
+	if int32(hr) < 0 {
+		return 0
+	}
+	// 仅处理确认的进程退出。短暂无响应时保留页面和输入。
+	switch kind {
+	case 0: // BROWSER_PROCESS_EXITED，原控制器已失效
+		s.requestRebuild()
+	case 1: // RENDER_PROCESS_EXITED
+		if s.reloadPending {
+			break
+		}
+		if time.Since(s.lastReload) <= 30*time.Second {
+			// 已经重载过，不能在冷却期内留下无法交互的空窗口。
+			s.requestRebuild()
+		} else {
+			s.reloadPending = w.PostMessage(s.hwnd, shellReloadMsg, 0, 0) != 0
+		}
 	}
 	return 0
 }
 
+func (s *uiShell) requestRebuild() {
+	// 离开 COM 回调后再销毁窗口，跳过用户关闭通知，复用主进程的限次恢复。
+	if !s.closing && !s.rebuilding {
+		s.rebuilding = w.PostMessage(s.hwnd, shellCloseMsg, 0, 0) != 0
+	}
+}
+
 func onNewWindowRequested(this *shellHandler, sender uintptr, args *shellComObj) uintptr {
-	if args == nil {
+	if args == nil || this.shell.closing {
 		return 0
 	}
 	argsPtr := uintptr(unsafe.Pointer(args))
@@ -656,7 +757,7 @@ func (s *uiShell) setViewHidden(hidden bool) {
 // onWebMessageReceived 将前端窗口操作转交宿主消息线程。
 func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj) uintptr {
 	s := this.shell
-	if args == nil {
+	if args == nil || s.closing {
 		return 0
 	}
 	argsPtr := uintptr(unsafe.Pointer(args))
@@ -910,27 +1011,36 @@ func (s *uiShell) notifyActive(active bool) {
 }
 
 func (s *uiShell) releaseCOM() {
-	if s.browser != nil {
-		s.browser.release()
-		s.browser = nil
+	if s.closing {
+		return
 	}
-	if s.controller != nil {
-		syscall.SyscallN(s.controller.vtbl[24], uintptr(unsafe.Pointer(s.controller))) // Close
-		syscall.SyscallN(s.controller.vtbl[2], uintptr(unsafe.Pointer(s.controller)))  // Release
-		s.controller = nil
+	s.closing = true
+	// Close 可能同步派发窗口消息，先撤下全部接口再进入原生代码。
+	controller, controller2, view, browser := s.controller, s.controller2, s.webview, s.browser
+	s.controller, s.controller2, s.webview, s.browser = nil, nil, nil, nil
+	browser.release()
+	closeWebView(controller, controller2, view)
+}
+
+func closeWebView(controller, controller2, view *shellComObj) {
+	if controller != nil {
+		syscall.SyscallN(controller.vtbl[24], uintptr(unsafe.Pointer(controller))) // Close
 	}
-	if s.controller2 != nil {
-		syscall.SyscallN(s.controller2.vtbl[2], uintptr(unsafe.Pointer(s.controller2)))
-		s.controller2 = nil
-	}
-	if s.webview != nil {
-		syscall.SyscallN(s.webview.vtbl[2], uintptr(unsafe.Pointer(s.webview)))
-		s.webview = nil
+	for _, obj := range []*shellComObj{controller, controller2, view} {
+		if obj != nil {
+			syscall.SyscallN(obj.vtbl[2], uintptr(unsafe.Pointer(obj)))
+		}
 	}
 }
 
+// 仅在 Win32 明确传入结构体地址的消息分支读取 LPARAM 的指针值，
+// 该地址只在本次窗口回调内有效。其他消息的整数参数不能交给 GC 扫描。
+func windowMessageData[T any](param uintptr) *T {
+	return *(**T)(unsafe.Pointer(&param))
+}
+
 // shellWndProc 处理无边框宿主窗口的非客户区计算、8 向缩放、深浅背景与释放。
-func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
+func shellWndProc(h w.HWND, msg uint32, a, b uintptr) uintptr {
 	s := currentShell
 	switch msg {
 	case shellProbeMsg:
@@ -949,10 +1059,10 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		}
 		return 0
 	case w.WM_NCCALCSIZE:
-		if a != 0 && b != nil {
+		if a != 0 && b != 0 {
 			// 保留系统左右与底部不可见缩放框以兼容半屏贴靠和原生阴影，仅最大化时扣除顶部溢出。
 			fx, fy := shellFrameInsets(h)
-			params := (*nccalcsizeParams)(b)
+			params := windowMessageData[nccalcsizeParams](b)
 			rc := &params.rgrc[0]
 			if rc.Right-rc.Left > fx*2 {
 				rc.Left += fx
@@ -972,14 +1082,13 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		if w.IsZoomed(h) {
 			return w.HTCLIENT
 		}
-		if hit := w.DefWindowProc(h, msg, a, uintptr(b)); hit != w.HTCLIENT {
+		if hit := w.DefWindowProc(h, msg, a, b); hit != w.HTCLIENT {
 			return hit
 		}
-		lp := uintptr(b)
-		return shellHitTest(h, s, int32(int16(lp)), int32(int16(lp>>16)))
+		return shellHitTest(h, s, int32(int16(b)), int32(int16(b>>16)))
 	case w.WM_GETMINMAXINFO:
-		if b != nil && s != nil {
-			mi := (*w.MINMAXINFO)(b)
+		if b != 0 && s != nil {
+			mi := windowMessageData[w.MINMAXINFO](b)
 			// 兼容高分屏 1536dp/1280dp 逻辑宽度下的半屏贴靠，避免最小宽度超出半屏。
 			mi.PtMinTrackSize = w.POINT{X: s.px(640), Y: s.px(480)}
 			return 0
@@ -1034,10 +1143,10 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		}
 		return 0
 	case 0x02E0: // WM_DPICHANGED
-		if s != nil && b != nil {
+		if s != nil && b != 0 {
 			s.dpi = int32(a & 0xFFFF)
 			s.updateIcons()
-			rc := (*w.RECT)(b)
+			rc := windowMessageData[w.RECT](b)
 			w.SetWindowPos(h, 0, rc.Left, rc.Top, rc.Right-rc.Left, rc.Bottom-rc.Top, w.SWP_NOZORDER|w.SWP_NOACTIVATE)
 			s.queueLayout()
 		}
@@ -1077,7 +1186,7 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		return 0
 	case w.WM_ACTIVATE:
 		active := a&0xFFFF != 0
-		if !active && b != nil && isShellWindowOrOwned(h, w.HWND(uintptr(b))) {
+		if !active && b != 0 && isShellWindowOrOwned(h, w.HWND(b)) {
 			active = true
 		}
 		if s != nil {
@@ -1099,9 +1208,13 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		}
 		return 0
 	case shellReloadMsg:
-		if s != nil && s.webview != nil && time.Since(s.lastReload) > 30*time.Second {
+		if s != nil && !s.rebuilding && s.webview != nil && time.Since(s.lastReload) > 30*time.Second {
+			s.reloadPending = false
 			s.lastReload = time.Now()
-			syscall.SyscallN(s.webview.vtbl[31], uintptr(unsafe.Pointer(s.webview))) // Reload
+			hr, _, _ := syscall.SyscallN(s.webview.vtbl[31], uintptr(unsafe.Pointer(s.webview))) // Reload
+			if int32(hr) < 0 {
+				s.requestRebuild()
+			}
 		}
 		return 0
 	case shellActivateMsg:
@@ -1215,7 +1328,7 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		w.PostQuitMessage(0)
 		return 0
 	}
-	return w.DefWindowProc(h, msg, a, uintptr(b))
+	return w.DefWindowProc(h, msg, a, b)
 }
 
 // enqueueDialog 串行接收主进程对话框请求，已有模态框打开时立即返回繁忙状态。
@@ -1430,6 +1543,7 @@ func runUIShell() error {
 	stopHealth := make(chan struct{})
 	defer close(stopHealth)
 	go s.health.watch(hwnd, stopHealth)
+	browser := s.browser // 管道线程只向固定队列投递，不读取 UI 线程正在释放的字段。
 	go func() {
 		for {
 			line, err := reader.ReadBytes('\n')
@@ -1468,8 +1582,8 @@ func runUIShell() error {
 				s.enqueueDialog(cmd.ID, cmd.Op, cmd.Payload)
 			case "browser":
 				var req browserShellReq
-				if json.Unmarshal(cmd.Payload, &req) == nil && s.browser != nil {
-					s.browser.enqueue(cmd.ID, req)
+				if json.Unmarshal(cmd.Payload, &req) == nil && browser != nil {
+					browser.enqueue(cmd.ID, req)
 				} else if cmd.ID != 0 {
 					writeShellOutbound(shellOutbound{Kind: "resp", ID: cmd.ID, Error: "浏览器指令格式无效"})
 				}
@@ -1484,6 +1598,9 @@ func runUIShell() error {
 	for w.GetMessage(&msg, 0, 0, 0) > 0 {
 		w.TranslateMessage(&msg)
 		w.DispatchMessage(&msg)
+	}
+	if s.rebuilding {
+		return errWebViewLost
 	}
 	if msg.WParam != 0 {
 		return fmt.Errorf("无法初始化 WebView2 控件")

@@ -324,6 +324,7 @@ type browserShell struct {
 
 	pickerActive bool
 	queueMu      sync.Mutex
+	closed       bool
 	queue        []browserPendingOp
 }
 
@@ -355,7 +356,7 @@ func newBrowserShell(ui *uiShell) *browserShell {
 	return b
 }
 
-func browserHostWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
+func browserHostWndProc(h w.HWND, msg uint32, a, b uintptr) uintptr {
 	switch msg {
 	case w.WM_ERASEBKGND:
 		if currentShell != nil && a != 0 {
@@ -370,28 +371,21 @@ func browserHostWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintp
 			}
 		}
 	}
-	return w.DefWindowProc(h, msg, a, uintptr(b))
+	return w.DefWindowProc(h, msg, a, b)
 }
 
 func initBrowserVtbls() {
 	browserVtblOnce.Do(func() {
-		qi := syscall.NewCallback(func(this *browserComHandler, riid uintptr, ppv **browserComHandler) uintptr {
-			if ppv != nil {
-				*ppv = this
-			}
-			return 0
-		})
-		ref := syscall.NewCallback(func(this *browserComHandler) uintptr { return 1 })
-		browserSuspendVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onBrowserSuspend)}
-		browserEnvVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onBrowserEnvCompleted)}
-		browserCtrlVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onBrowserCtrlCompleted)}
-		browserNavBegVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onBrowserNavStarting)}
-		browserNavEndVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onBrowserNavCompleted)}
-		browserSrcVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onBrowserSourceChanged)}
-		browserTitleVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onBrowserTitleChanged)}
-		browserNewWinVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onBrowserNewWindow)}
-		browserCDPCallTbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onBrowserCDPCompleted)}
-		browserCDPEvtTbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onBrowserCDPEvent)}
+		browserSuspendVtbl = webViewCallback("00f206a7-9d17-4605-91f6-4e8e4de192e3", onBrowserSuspend)
+		browserEnvVtbl = webViewCallback("4e8a3389-c9d8-4bd2-b6b5-124fee6cc14d", onBrowserEnvCompleted)
+		browserCtrlVtbl = webViewCallback("6c4819f3-c9b7-4260-8127-c9f5bde7f68c", onBrowserCtrlCompleted)
+		browserNavBegVtbl = webViewCallback("9adbe429-f36d-432b-9ddc-f8881fbd76e3", onBrowserNavStarting)
+		browserNavEndVtbl = webViewCallback("d33a35bf-1c49-4f98-93ab-006e0533fe1c", onBrowserNavCompleted)
+		browserSrcVtbl = webViewCallback("3c067f9f-5388-4772-8b48-79f7ef1ab37c", onBrowserSourceChanged)
+		browserTitleVtbl = webViewCallback("f5f2b923-953e-4042-9f95-f3a118e1afd4", onBrowserTitleChanged)
+		browserNewWinVtbl = webViewCallback("d4c185fe-c81c-4989-97af-2d3fa7ab5651", onBrowserNewWindow)
+		browserCDPCallTbl = webViewCallback("5c4889f0-5ef6-4c5a-952c-d8f1b92d0574", onBrowserCDPCompleted)
+		browserCDPEvtTbl = webViewCallback("e2fda4be-5456-406c-a261-3d452138362c", onBrowserCDPEvent)
 	})
 }
 
@@ -403,10 +397,7 @@ func (b *browserShell) enqueue(id uint64, req browserShellReq) {
 		}
 		return
 	}
-	b.queueMu.Lock()
-	b.queue = append(b.queue, browserPendingOp{id: id, req: req})
-	b.queueMu.Unlock()
-	w.PostMessage(b.ui.hwnd, shellBrowserMsg, 0, 0)
+	b.queueOp(browserPendingOp{id: id, req: req})
 }
 
 // postUI 将任意闭包安全投递回 Win32 STA UI 线程执行，避免后台定时器跨线程调用 COM。
@@ -414,9 +405,16 @@ func (b *browserShell) postUI(fn func()) {
 	if b == nil || b.ui == nil || b.ui.hwnd == 0 || fn == nil {
 		return
 	}
+	b.queueOp(browserPendingOp{fn: fn})
+}
+
+func (b *browserShell) queueOp(op browserPendingOp) {
 	b.queueMu.Lock()
-	b.queue = append(b.queue, browserPendingOp{fn: fn})
-	b.queueMu.Unlock()
+	defer b.queueMu.Unlock()
+	if b.closed {
+		return
+	}
+	b.queue = append(b.queue, op)
 	w.PostMessage(b.ui.hwnd, shellBrowserMsg, 0, 0)
 }
 
@@ -430,6 +428,9 @@ func (b *browserShell) drainQueue() {
 	b.queue = nil
 	b.queueMu.Unlock()
 	for _, op := range ops {
+		if b.closed {
+			return
+		}
 		if op.fn != nil {
 			op.fn()
 			continue
@@ -518,6 +519,10 @@ func (b *browserShell) emitPicked(el browserPickedElement) {
 
 // ensureEnv 惰性初始化使用独立数据目录的预览 WebView2 环境。
 func (b *browserShell) ensureEnv(done func(error)) {
+	if b.closed {
+		done(fmt.Errorf("内置浏览器已关闭"))
+		return
+	}
 	if b.env != nil {
 		done(nil)
 		return
@@ -536,7 +541,7 @@ func (b *browserShell) ensureEnv(done func(error)) {
 	dataDir := filepath.Join(b.ui.cacheDir, "Orvix", "WebView2Browser")
 	b.envHandler = (&browserComHandler{vtbl: &browserEnvVtbl, shell: b}).pin()
 	hr, _, _ := syscall.SyscallN(b.ui.createEnvProc, 1, 0, uintptr(unsafe.Pointer(u(dataDir))), 0, uintptr(unsafe.Pointer(b.envHandler)))
-	if int32(hr) < 0 {
+	if int32(hr) < 0 && b.envLoading {
 		b.restoreEnvArgs()
 		b.finishEnv(fmt.Errorf("创建内置浏览器环境失败: 0x%x", uint32(hr)))
 	}
@@ -552,6 +557,10 @@ func (b *browserShell) restoreEnvArgs() {
 
 func (b *browserShell) finishEnv(err error) {
 	b.envLoading = false
+	if b.envHandler != nil {
+		b.envHandler.unpin()
+		b.envHandler = nil
+	}
 	waiters := b.envWaiters
 	b.envWaiters = nil
 	for _, fn := range waiters {
@@ -561,6 +570,9 @@ func (b *browserShell) finishEnv(err error) {
 
 func onBrowserEnvCompleted(this *browserComHandler, hr uintptr, env *shellComObj) uintptr {
 	b := this.shell
+	if b.closed || b.envHandler != this {
+		return 0
+	}
 	b.restoreEnvArgs()
 	if int32(hr) < 0 || env == nil {
 		b.finishEnv(fmt.Errorf("初始化内置浏览器环境失败: 0x%x", uint32(hr)))
@@ -732,7 +744,7 @@ func onBrowserCtrlCompleted(this *browserComHandler, hr uintptr, ctrl *shellComO
 	delete(b.creating, this)
 	defer this.unpin()
 	tab := this.tab
-	if tab == nil || tab.closing || tab.controller != nil {
+	if b.closed || tab == nil || tab.closing || tab.controller != nil {
 		if ctrl != nil {
 			syscall.SyscallN(ctrl.vtbl[24], uintptr(unsafe.Pointer(ctrl)))
 		}
@@ -1059,11 +1071,16 @@ func (b *browserShell) syncLayout() {
 }
 
 func (tab *browserTab) closeCOM() {
+	if tab.closing {
+		return
+	}
+	tab.closing = true
+	controller, controller2, view := tab.controller, tab.controller2, tab.webview
+	tab.controller, tab.controller2, tab.webview = nil, nil, nil
 	if tab.idle != nil {
 		tab.idle.Stop()
 		tab.idle = nil
 	}
-	tab.closing = true
 	tab.finishReady(fmt.Errorf("标签页已关闭"))
 	tab.finishNav(fmt.Errorf("标签页已关闭"))
 	for _, recv := range tab.receivers {
@@ -1072,19 +1089,7 @@ func (tab *browserTab) closeCOM() {
 		}
 	}
 	tab.receivers = nil
-	if tab.controller != nil {
-		syscall.SyscallN(tab.controller.vtbl[24], uintptr(unsafe.Pointer(tab.controller))) // Close
-		syscall.SyscallN(tab.controller.vtbl[2], uintptr(unsafe.Pointer(tab.controller)))  // Release
-		tab.controller = nil
-	}
-	if tab.controller2 != nil {
-		syscall.SyscallN(tab.controller2.vtbl[2], uintptr(unsafe.Pointer(tab.controller2)))
-		tab.controller2 = nil
-	}
-	if tab.webview != nil {
-		syscall.SyscallN(tab.webview.vtbl[2], uintptr(unsafe.Pointer(tab.webview)))
-		tab.webview = nil
-	}
+	closeWebView(controller, controller2, view)
 	for _, h := range tab.handlers {
 		h.unpin()
 	}
@@ -1121,6 +1126,19 @@ func (b *browserShell) release() {
 	if b == nil {
 		return
 	}
+	b.queueMu.Lock()
+	if b.closed {
+		b.queueMu.Unlock()
+		return
+	}
+	b.closed = true
+	b.queue = nil
+	b.queueMu.Unlock()
+	if b.envLoading {
+		b.restoreEnvArgs()
+		b.envLoading = false
+	}
+	b.envWaiters = nil
 	for h := range b.suspends {
 		delete(b.suspends, h)
 		h.unpin()

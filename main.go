@@ -177,6 +177,9 @@ func main() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == uiShellFlag {
 		if err := runUIShell(); err != nil {
+			if err == errWebViewLost {
+				os.Exit(shellWebViewLost)
+			}
 			warnNative(fmt.Errorf("工作台初始化失败：%w", err))
 			os.Exit(1)
 		}
@@ -287,7 +290,7 @@ func runDesktop(name *uint16) {
 	}
 	lifecycle("dashboard_ready")
 	ok, _, _ := procRegisterHotKey.Call(uintptr(wnd), 1, 0x4003, 68)
-	openDashboard()
+	openDashboard(true)
 	syncSnipKeys()
 	defer unregisterSnipKeys()
 	if ok == 0 {
@@ -318,7 +321,7 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 		}
 		fallthrough
 	case wakeMsg:
-		openDashboard()
+		openDashboard(false)
 	case profileDialogMsg:
 		select {
 		case q := <-profileDialogs:
@@ -357,13 +360,15 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 	return 0
 }
 
-// openDashboard 打开或恢复工作台，启动失败时提示并退出主消息循环。
-func openDashboard() {
+// 仅首次启动失败时退出。恢复窗口失败不能连带停止已有任务。
+func openDashboard(initial bool) {
 	go func() {
 		if err := openShellWindow(); err != nil {
 			lifecycle("shell_open_failed")
 			warnNative(err)
-			w.PostMessage(wnd, w.WM_CLOSE, 0, 0)
+			if initial {
+				w.PostMessage(wnd, w.WM_CLOSE, 0, 0)
+			}
 		}
 	}()
 }

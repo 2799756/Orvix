@@ -161,7 +161,8 @@ func (h *shellHealth) watch(hwnd w.HWND, stop <-chan struct{}) {
 					Enabled: w.IsWindowEnabled(hwnd), Foreground: w.GetForegroundWindow() == hwnd,
 					NativeMisses: history.nativeMisses, PageMisses: history.pageMisses, LastPage: page,
 				}
-				if changed && history.state == "window_timeout" {
+				// 页面失去回执也可能早于原生异常。只在进入超时时记录一次宿主栈。
+				if changed && (history.state == "window_timeout" || history.state == "page_timeout") {
 					report.StackFile = writeShellTimeoutStack()
 				}
 				data, _ := json.Marshal(report)
