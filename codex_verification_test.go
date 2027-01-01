@@ -57,6 +57,13 @@ func TestCodexVerificationBroaderRetry(t *testing.T) {
 	dir, ok, fail := t.TempDir(), 0, 1
 	for _, tc := range []struct{ failed, retry, unrelated string }{
 		{"go test ./pkg", "go test ./pkg -count=1", "go test -run TestX ./pkg"},
+		{`powershell.exe -Command "go test -run '"'^TestSubtaskLateStop$'"' -count=1 ."`, `go test -v -run '^TestSubtaskLateStop$' .`, `powershell.exe -Command "go test -v -run '"'^TestSubtaskLateStopOther$'"' ."`},
+		{`powershell.exe -Command 'go test -run '"'^TestCompletionCheckRound$/''^lateStop$'"' -count=1 .'`, `go test -v -run '^TestCompletionCheckRound$/^lateStop$' .`, `go test -run '^TestCompletionCheckRound$/^fresh$' .`},
+		{`go test -run '^TestCompletionCheckRound$/^lateStop$' .`, `go test -run '^TestCompletionCheckRound$' .`, `go test -run lateStop .`},
+		{`powershell.exe -Command 'go test -run ''^TestSubtaskLateStop$'' -count=1 .'`, `go test -v -run '^TestSubtaskLateStop$' .`, `go test -run '^TestSubtaskLateStop$' ./other`},
+		{`go test -run '^TestSubtaskLateStop$'`, `pwsh.exe -Command 'go test -v -run '\''^TestSubtaskLateStop$'\'' -count=1 .'`, `go test -run '^TestSubtaskLateStopOther$' .`},
+		{`go test -run '^TestSubtaskLateStop$' .`, `powershell.exe -Command "go test -run \"^TestSubtaskLateStop$\" -v ."`, `go test -run '^TestSubtaskLateStop$' -count=0 .`},
+		{`go test -run '^TestSubtaskLateStop$' .`, `pwsh -Command 'go test -run '"'"'^TestSubtaskLateStop$'"'"' .'`, `go test -run ''^TestSubtaskLateStop$'' .`},
 		{"go test ./pkg -run TestX", "go test -v -run TestX ./pkg -count=1", "go test ./pkg -run TestX -short"},
 		{"go test ./internal/mobileusage -run TestWindowUnitBoundary", "go test ./internal/mobileusage -run TestWindowUnitBoundary -v -count=1", "go test ./internal/mobileusage -run TestWindowUnitBoundary -count=0"},
 		{`.\.tools\go\bin\go.exe test -run 'Test(CompletionCheck|Relay)'`, `.\.tools\go\bin\gofmt.exe -w agents.go relay_test.go; .\.tools\go\bin\go.exe test -run 'Test(CompletionCheck|Relay)'`, `.\.tools\go\bin\go.exe test -run 'TestRelay'`},
@@ -74,6 +81,31 @@ func TestCodexVerificationBroaderRetry(t *testing.T) {
 		if v := tests.record(dir, dir, tc.retry, "completed", "", &ok); v == nil || v.Status != "passed" {
 			t.Errorf("扩大范围复测后仍失败 %s: %+v", tc.retry, v)
 		}
+	}
+}
+
+func TestCodexVerificationEmptyRetry(t *testing.T) {
+	dir, ok, fail := t.TempDir(), 0, 1
+	const cmd = `go test -run '^TestCompletionCheckRound$/^lateStop$' -count=1 .`
+	for _, output := range []string{"ok  \torvix\t2.1s [no tests to run]\r\n", "?   \torvix\t[no test files]\n"} {
+		var tests codexTests
+		if v := tests.record(dir, dir, cmd, "completed", output, &ok); v == nil || v.Status != "unverified" || v.Hint == "" {
+			t.Fatal("空测试应提示未验证", v)
+		}
+		failed := tests.record(dir, dir, cmd, "failed", "", &fail)
+		var e agentEvent
+		tests.verify(&e, dir, dir, cmd, "completed", output, &ok)
+		if failed == nil || e.verification != failed || e.testPassed || len(tests.failures) != 1 {
+			t.Fatalf("未执行用例却清除了失败: %+v", e.verification)
+		}
+		if v := tests.record(dir, dir, cmd, "completed", "ok  \torvix\t2.1s\n", &ok); v == nil || v.Status != "passed" || len(tests.failures) != 0 {
+			t.Fatal("实际复测未恢复", v)
+		}
+	}
+	var tests codexTests
+	mixed := "?   \torvix/tools\t[no test files]\nok  \torvix\t(cached)\n"
+	if v := tests.record(dir, dir, "go test ./...", "completed", mixed, &ok); v == nil || v.Status != "passed" {
+		t.Fatal("空包不应阻塞其他包的通过结果", v)
 	}
 }
 

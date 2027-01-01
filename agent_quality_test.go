@@ -53,6 +53,9 @@ func TestCompletionCheckRound(t *testing.T) {
 		{"asset", []string{"retry", "done"}, false, false},
 		{"changedAsset", []string{"retry"}, false, true},
 		{"tasks", []string{"done", "done"}, false, false},
+		{"lateStop", []string{"done", "done"}, false, false},
+		{"lateStopNested", []string{"done", "done"}, false, false},
+		{"lateStopSingleQuote", []string{"done", "done"}, false, false},
 		{"fresh", []string{"retry", "retry", "done"}, true, false},
 		{"test", []string{"done", "done", "done"}, true, false},
 		{"stale", []string{"done", "done", "done"}, false, false},
@@ -133,14 +136,32 @@ func TestCompletionCheckRound(t *testing.T) {
 					}
 					emit(agentEvent{ID: 5, Agent: q.Lead, tasks: []agentTask{{Step: "验证", Status: status}}})
 				}
-				if tc.name == "test" || tc.name == "stale" && i != 1 {
+				if tc.name == "test" || tc.name == "stale" && i != 1 || strings.HasPrefix(tc.name, "lateStop") {
 					code := 1
 					if i == 2 {
 						code = 0
 					}
 					item := beginActivity(id(), "command", "test")
 					e := agentEvent{ID: 5, Agent: q.Lead, ActivityItem: item.finish(nil)}
-					c.tests.verify(&e, dir, dir, "go test ./...", "completed", "", &code)
+					cmd := "go test ./..."
+					switch tc.name {
+					case "lateStopSingleQuote":
+						cmd = `powershell.exe -Command '.\.tools\go\bin\go.exe test -run ''^TestSubtaskLateStop$'' -count=1 .'`
+						if i == 1 {
+							cmd = `.\.tools\go\bin\go.exe test -v -run '^TestSubtaskLateStop$' -count=1 .`
+							code = 0
+						}
+					case "lateStop", "lateStopNested":
+						cmd = `"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command ".\\.tools\\go\\bin\\go.exe test -run '"'^TestSubtaskLateStop$'"' -count=1 ."`
+						if tc.name == "lateStopNested" {
+							cmd = strings.Replace(cmd, "^TestSubtaskLateStop$", "^TestCompletionCheckRound$/''^lateStop$", 1)
+						}
+						if i == 1 {
+							cmd = strings.Replace(cmd, " test -run ", " test -v -run ", 1)
+							code = 0
+						}
+					}
+					c.tests.verify(&e, dir, dir, cmd, "completed", "", &code)
 					emit(e)
 				}
 				if tc.name != "nochange" {

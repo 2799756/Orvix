@@ -35,7 +35,7 @@ type failedTest struct {
 var testSelector = regexp.MustCompile(`^([^\s'"]+ (?:test|--test)(?: -v)?) (-run|--test-name-pattern)[ =](?:"([^"]+)"|'([^']+)'|([\pL\pN_]+))((?: [^\s'"]+)*)$`)
 var simpleSelector = regexp.MustCompile(`^[\pL\pN_ ]+(?:\|[\pL\pN_ ]+)*$`)
 var goGroup = regexp.MustCompile(`^([\pL\pN_]*)\(([\pL\pN_]+(?:\|[\pL\pN_]+)+)\)$`)
-var goExact = regexp.MustCompile(`^\^[\pL\pN_]+\$$`)
+var goExact = regexp.MustCompile(`^\^[\pL\pN_]+\$(?:/\^[\pL\pN_]+\$)*$`)
 
 // 只推断纯文本名称和简单分支的包含关系，复杂正则仍要求原命令复测。
 func testScope(root, name, cmd string) ([32]byte, []string) {
@@ -44,7 +44,11 @@ func testScope(root, name, cmd string) ([32]byte, []string) {
 		// 只忽略不改变测试范围的参数，不跨越 -args 或改写引号中的内容。
 		if m := goRetryArgs.FindStringSubmatch(cmd); m != nil && (m[2] == "" || m[4] == "") {
 			// 将包路径移到筛选器后，与 go test -run TestX ./pkg 统一。
-			cmd = m[1] + m[3] + m[2] + m[4]
+			pkg := m[2] + m[4]
+			if pkg == " ." {
+				pkg = ""
+			}
+			cmd = m[1] + m[3] + pkg
 		}
 	}
 	if name == "go" || name == "node" {
@@ -82,8 +86,10 @@ func (f failedTest) coveredBy(scope [32]byte, names []string) bool {
 	}
 	for _, old := range f.names {
 		covered := len(names) == 0
+		parent, _, subtest := strings.Cut(old, "/")
 		for _, name := range names {
-			if strings.Contains(old, name) {
+			// 无斜杠的筛选只匹配顶层测试，不能靠子测试名清除失败。
+			if strings.Contains(parent, name) || subtest && (old == name || strings.HasPrefix(old, name+"/")) {
 				covered = true
 				break
 			}
@@ -122,6 +128,45 @@ var (
 	nodeSummary    = regexp.MustCompile(`(?m)^[#ℹ] pass (\d+)\r?\n[#ℹ] fail (\d+)\r?\n[#ℹ] cancelled (\d+)\r?$`)
 )
 
+// goRetryCommand 仅为范围比较还原 -Command 外层引号的转义，保留原始失败记录和自动合并判定。
+func goRetryCommand(command, cmd string) string {
+	_, tail, wrapped := strings.Cut(strings.TrimSpace(command), " -Command ")
+	if !wrapped || !strings.Contains(cmd, " -run") {
+		return cmd
+	}
+	tail = strings.TrimSpace(tail)
+	if len(tail) < 2 || tail[0] != tail[len(tail)-1] || (tail[0] != '\'' && tail[0] != '"') {
+		return cmd
+	}
+	// CLI 在两种外层引号下都可能分段引用精确路径，如 '"'^TestA$/''^child$'"'。
+	if prefix, rest, ok := strings.Cut(cmd, ` -run '"'`); ok {
+		path, suffix, closed := strings.Cut(rest, `'"'`)
+		path = strings.ReplaceAll(path, `$/''^`, `$/^`)
+		if closed && goExact.MatchString(path) {
+			decoded := prefix + " -run '" + path + "'" + suffix
+			if goRetryArgs.MatchString(decoded) {
+				return decoded
+			}
+		}
+	}
+	var decoded string
+	switch tail[0] {
+	case '\'':
+		for _, escaped := range []string{`'\''`, `'"'"'`, `''`} {
+			if strings.Count(cmd, escaped) == 2 {
+				decoded = strings.ReplaceAll(cmd, escaped, "'")
+				break
+			}
+		}
+	case '"':
+		decoded = strings.ReplaceAll(cmd, `\"`, `"`)
+	}
+	if decoded != "" && goRetryArgs.MatchString(decoded) {
+		return decoded
+	}
+	return cmd
+}
+
 // verificationCommand 只拆除已知检查、格式化前缀和末尾过滤器，保留引号内的测试正则。
 func verificationCommand(command string) (string, bool) {
 	if cmd := directCommand(command); cmd != "" {
@@ -134,6 +179,25 @@ func verificationCommand(command string) (string, bool) {
 		return "", false
 	}
 	return cmd, cmd != body
+}
+
+// 多包测试允许部分包没有用例。仅在有空包摘要且没有实际通过的包时拦截。
+func goTestEmpty(output string) bool {
+	if !strings.Contains(output, "[no test") {
+		return false
+	}
+	empty := false
+	for line := range strings.SplitSeq(output, "\n") {
+		line = strings.TrimSpace(line)
+		if goPackageOK.MatchString(line) {
+			return false
+		}
+		if strings.HasPrefix(line, "ok ") && strings.HasSuffix(line, "[no tests to run]") ||
+			strings.HasPrefix(line, "? ") && strings.HasSuffix(line, "[no test files]") {
+			empty = true
+		}
+	}
+	return empty
 }
 
 // record 根据退出码或测试摘要更新结果，只清除同目录内被复测覆盖的失败。
@@ -188,6 +252,9 @@ func (tests *codexTests) record(dir, cwd, command, status, output string, exitCo
 		}
 	}
 	key := sha256.Sum256([]byte(root + "\x00" + cmd))
+	if name == "go" {
+		cmd = goRetryCommand(command, cmd)
+	}
 	switch {
 	case status == "declined" || status == "cancelled":
 		result.Hint = "测试未执行或已取消。"
@@ -208,6 +275,8 @@ func (tests *codexTests) record(dir, cwd, command, status, output string, exitCo
 			tests.overflow = result
 		}
 		return result
+	case name == "go" && !packageOK && goTestEmpty(output):
+		result.Hint = "Go 未运行任何测试，请检查包路径和用例筛选条件。"
 	case root != "" && exitCode != nil && *exitCode == 0 && (status == "completed" || status == ""):
 		result.Status = "passed"
 		delete(tests.failures, key)
